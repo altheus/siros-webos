@@ -74,19 +74,37 @@ export function displayHdrReady(timeoutMs = 1500): Promise<void> {
 }
 
 /**
- * "exact" once the TV has answered, as Android sends for a successful display probe. Silo
- * refuses HDR output on "unknown", so without it the answer above would change nothing.
+ * The browser's own answer: true or false where it understands `(dynamic-range: …)`, null where
+ * it doesn't (Chrome 87 on webOS 22 matches neither value). webOS 26 refuses the config service to
+ * an app that declares `requiredACG`, and LG lists no permission group for it, so on newer TVs
+ * this is the answer (#267: an LG G4 on webOS 26 matched "high").
+ */
+export function mediaQueryHdr(match: (query: string) => boolean = defaultMatch): boolean | null {
+  try {
+    if (match("(dynamic-range: high)")) return true;
+    if (match("(dynamic-range: standard)")) return false;
+  } catch { /* no matchMedia */ }
+  return null;
+}
+
+function defaultMatch(query: string) {
+  return typeof matchMedia === "function" && matchMedia(query).matches;
+}
+
+/**
+ * "exact" once the TV or the browser has answered, as Android sends for a successful display
+ * probe. Silo refuses HDR output on "unknown", so without it the answers would change nothing.
  */
 export function displayHdrEvidence(): "exact" | "unknown" {
-  return configSaysHdr != null ? "exact" : "unknown";
+  return configSaysHdr != null || mediaQueryHdr() != null ? "exact" : "unknown";
 }
 
 export function displaySupportsHdr(): boolean {
-  if (configSaysHdr != null) return configSaysHdr;
-  try { return typeof matchMedia === "function" && matchMedia("(dynamic-range: high)").matches; } catch { return false; }
+  return configSaysHdr ?? mediaQueryHdr() ?? false;
 }
 
-/** What the TV last said, for the playback log. */
+/** What the TV and the browser said, for the playback log. */
 export function displayHdrDetail(): string {
-  return detail;
+  const query = mediaQueryHdr();
+  return `${detail}; media query ${query == null ? "not understood" : query ? "high" : "standard"}`;
 }
