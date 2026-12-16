@@ -4815,6 +4815,7 @@ html[data-accent="true"] .settings-toggle.is-on:not(:focus) strong { opacity: 1;
 .settings-privacy-dialog p { margin: 0; max-width: 620px; font-size: 1.625rem; line-height: 36px; color: rgba(255,255,255,.7); }
 .settings-privacy-dialog strong { font-size: 1.5rem; font-weight: calc(500 + var(--font-weight-boost)); }
 .settings-privacy-qr { width: 320px; height: 320px; background: white; padding: 10px; border-radius: 8px; }
+.settings-privacy-qr.is-large { width: 560px; height: 560px; }
 .tv-button.destructive { color: #D22F3F; }
 .tv-button.destructive:focus { background: #D22F3F; color: #fff; }
 

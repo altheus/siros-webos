@@ -33,8 +33,9 @@ Open an issue at
 (a free GitHub account is needed). Search the existing issues first: someone may have asked already.
 
 To report a problem from the TV, open Settings → Diagnostics → Report a Problem and scan the QR code
-with your phone. It opens the bug report form with Hopper's version and your TV model and webOS
-version already filled in.
+with your phone. It opens the bug report form with Hopper's version, your TV model and webOS
+version, and a short summary of recent playback already filled in. For a playback problem, play the
+title first, then open Report a Problem without closing Hopper.
 
 When reporting a problem, include:
 
