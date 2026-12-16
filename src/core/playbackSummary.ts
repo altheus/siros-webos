@@ -10,7 +10,7 @@ export type SummaryPlan = {
   delivery?: string;
   stream?: { container?: string };
   decision_reason?: string;
-  source?: { container?: string; video_codec?: string; height?: number; dynamic_range?: string; dolby_vision_profile?: number; dv_bl_compat_id?: number; bitrate_kbps?: number };
+  source?: { container?: string; video_codec?: string; audio_codec?: string; height?: number; dynamic_range?: string; dolby_vision_profile?: number; dv_bl_compat_id?: number; bitrate_kbps?: number };
   effective_recipe?: { video_codec?: string; audio_codec?: string; height?: number; dynamic_range?: string };
 };
 
@@ -19,6 +19,7 @@ const MAX_EVENTS = 4;
 
 let tvHdr: string | null = null;
 let display: string | null = null;
+let audioProbe: string | null = null;
 let plans: string[] = [];
 let events: string[] = [];
 
@@ -37,6 +38,11 @@ export function noteTvHdr(detail: string) {
   tvHdr = detail;
 }
 
+/** What the browser said about DTS, and whether direct play claims it (#273). */
+export function noteAudioProbe(detail: string) {
+  audioProbe = detail;
+}
+
 /** The display half of the last playback request, and the player settings that shape it. */
 export function noteDisplayOutput(output: { hdrEvidence: string; hdr10: boolean; hlg: boolean; dolbyVisionProfiles: number[]; hdrPassthrough: boolean; dolbyVision: boolean }) {
   const profiles = output.dolbyVisionProfiles.length ? output.dolbyVisionProfiles.join("/") : "none";
@@ -48,7 +54,7 @@ function sourceText(source: SummaryPlan["source"]) {
   const range = source.dolby_vision_profile
     ? `DV${source.dolby_vision_profile}${source.dv_bl_compat_id != null ? `.${source.dv_bl_compat_id}` : ""}`
     : source.dynamic_range || "sdr";
-  return [source.container, source.video_codec, source.height ? `${source.height}p` : "", range, source.bitrate_kbps ? `${Math.round(source.bitrate_kbps / 100) / 10}M` : ""]
+  return [source.container, source.video_codec, source.height ? `${source.height}p` : "", range, source.audio_codec ?? "", source.bitrate_kbps ? `${Math.round(source.bitrate_kbps / 100) / 10}M` : ""]
     .filter(Boolean).join(" ");
 }
 
@@ -80,6 +86,7 @@ export function playbackSummaryLines(): string[] {
   const lines: string[] = [];
   if (tvHdr) lines.push(`TV HDR: ${tvHdr}`);
   if (display) lines.push(`Sent: ${display}`);
+  if (audioProbe) lines.push(`DTS: ${audioProbe}`);
   for (const plan of plans) lines.push(`Plan ${plan}`);
   for (const event of events) lines.push(`Event ${event}`);
   return lines;
@@ -89,6 +96,7 @@ export function playbackSummaryLines(): string[] {
 export function resetPlaybackSummary() {
   tvHdr = null;
   display = null;
+  audioProbe = null;
   plans = [];
   events = [];
 }
