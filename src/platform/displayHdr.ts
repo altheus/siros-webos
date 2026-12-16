@@ -48,7 +48,7 @@ export function probeDisplayHdr(): Promise<void> {
   if (probe) return probe;
   if (!lunaAvailable()) {
     detail = "no Luna bridge";
-    noteTvHdr(detail);
+    noteTvHdr(displayHdrDetail());
     probe = Promise.resolve();
     return probe;
   }
@@ -59,7 +59,7 @@ export function probeDisplayHdr(): Promise<void> {
       const read = readHdrConfig(reply);
       if (read.value != null) configSaysHdr = read.value;
       detail = read.detail;
-      noteTvHdr(attempt > 1 ? `${read.detail} (ask ${attempt})` : read.detail);
+      noteTvHdr(displayHdrDetail() + (attempt > 1 ? ` (ask ${attempt})` : ""));
       console.info("[Hopper] display HDR", { attempt, answer: read.value, detail: read.detail, ms: Date.now() - started });
       // Only a lost reply is worth asking again; a refusal or an odd value will be the same.
       if (reply) break;
