@@ -60,6 +60,14 @@ body:
     validations:
       required: true
   - type: textarea
+    id: playback
+    attributes:
+      label: Playback details
+      description: Filled in by Report a Problem on the TV. How the TV answered about HDR, what Hopper told the server, and the route of the last few videos. No titles or server details. Edit or delete anything you'd rather not share.
+      render: text
+    validations:
+      required: false
+  - type: textarea
     id: more
     attributes:
       label: Anything else
