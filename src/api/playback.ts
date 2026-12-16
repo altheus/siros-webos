@@ -6,6 +6,7 @@ import { clientIdentity } from "../platform/device";
 import type { Session, SiloItem } from "../types";
 import { getDeviceId } from "../platform/device";
 import { requestV2 } from "./silo";
+import { noteDisplayOutput } from "../core/playbackSummary";
 import { getEffectiveSettings } from "./settings";
 import { freshProbeKbps, notePlaybackStarted } from "../core/bandwidthProbe";
 import { BUFFERING_QUALITY_V1_FEATURE, LEARNED_LIMIT_IGNORE, withKeptStepDownEstimate, type BufferingQualityMode, type BufferingQualityReplan, type KeptStepDownEstimate } from "../core/bufferingQuality";
@@ -188,6 +189,14 @@ function logDisplayOutput(capabilities: ReturnType<typeof snapshot>) {
     dolbyVisionProfiles: hdr_details.dolby_vision_profiles,
     hdrPassthrough: localHdrEnabled(),
     tvAnswer: displayHdrDetail()
+  });
+  noteDisplayOutput({
+    hdrEvidence: display.hdr_evidence,
+    hdr10: hdr_details.hdr10,
+    hlg: hdr_details.hlg,
+    dolbyVisionProfiles: hdr_details.dolby_vision_profiles,
+    hdrPassthrough: localHdrEnabled(),
+    dolbyVision: localDolbyVisionEnabled()
   });
 }
 
