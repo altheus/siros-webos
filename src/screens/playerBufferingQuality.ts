@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { PlaybackPlan } from "../api/playback";
+import { degradationCodes, type PlaybackPlan } from "../api/playback";
 import { BufferingQualityController, RENDERER_WAIT_BUFFER_MS, RENDERER_WAIT_MAX_MS, type BufferingQualityMode, type BufferingQualityNotice, type BufferingQualityPill, type BufferingQualityReplan } from "../core/bufferingQuality";
 
 /** How often a renderer wait is checked to see whether it has become the network's. */
@@ -20,7 +20,7 @@ export function bufferingPlanOf(plan: PlaybackPlan, adoptionId: string, quality:
     deliveredKbps: plan.effective_recipe?.bitrate_kbps ?? plan.source?.bitrate_kbps ?? null,
     quality,
     availableQualities: (plan.available_qualities ?? []).map(rung => ({ label: rung.label, bitrateKbps: rung.bitrate_kbps ?? 0 })),
-    qualityReductionUnavailable: (plan.degradation_warnings ?? []).includes("quality_reduction_unavailable"),
+    qualityReductionUnavailable: degradationCodes(plan).includes("quality_reduction_unavailable"),
     activeQuality: plan.active_quality ?? null
   };
 }

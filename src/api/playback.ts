@@ -1,5 +1,5 @@
 import { localDolbyVisionEnabled, localHdrEnabled } from "../core/playerSettings";
-import { displayHdrEvidence, displaySupportsHdr } from "../platform/displayHdr";
+import { displayHdrDetail, displayHdrEvidence, displayHdrReady, displaySupportsHdr } from "../platform/displayHdr";
 import { advertisableDolbyVisionProfiles } from "../platform/dolbyVision";
 import { probePlaybackCapabilities } from "../platform/capabilities";
 import { clientIdentity } from "../platform/device";
@@ -62,7 +62,10 @@ export type PlaybackPlan = {
   source?: { dolby_vision_profile?: number; bitrate_kbps?: number };
   /** What the server delivers. `audio_codec` differs from the source when the server converts the audio. */
   effective_recipe?: { bitrate_kbps?: number; height?: number; audio_codec?: string };
-  degradation_warnings?: string[];
+  /** Why Silo chose this route, for example `validated_original_playback` or `hls_packaging_required`. */
+  decision_reason?: string;
+  /** `{ code, message }` objects per the contract; older fixtures carry bare codes. */
+  degradation_warnings?: (string | { code?: string; message?: string })[];
   /** The available_qualities label the plan delivers, from a server with plan_active_quality_v1. */
   active_quality?: string;
 };
@@ -173,6 +176,26 @@ function snapshot() {
   const client_capabilities = { video_evidence: "declared", audio_evidence: "declared", codecs_video: video, codecs_video_hardware: [], codecs_audio: audio, containers: ["hls", "mpegts", "fmp4", ...DIRECT_PLAY_CONTAINERS], max_resolution: "2160p", hdr: hdrOutput, video_decode: [] };
   const client_playback_context = { protocol_version: 3, form_factor: "tv", app_version: clientIdentity.version, device: { platform: "webos", manufacturer: "LG", platform_details: { user_agent: navigator.userAgent.slice(0, 128) } }, output: { display: { hdr_evidence: displayHdrEvidence(), hdr_types: hdr_details }, hdr_details }, deliveries: { original_http: direct, progressive: unavailable, hls: delivery(["hls", "mpegts", "fmp4", "mp4"]) } };
   return { client_capabilities, client_playback_context };
+}
+
+/** The display half of a playback request, logged so Diagnostics shows what Silo was told (#267). */
+function logDisplayOutput(capabilities: ReturnType<typeof snapshot>) {
+  const { display, hdr_details } = capabilities.client_playback_context.output;
+  console.info("[Hopper] playback display", {
+    hdrEvidence: display.hdr_evidence,
+    hdr10: hdr_details.hdr10,
+    hlg: hdr_details.hlg,
+    dolbyVisionProfiles: hdr_details.dolby_vision_profiles,
+    hdrPassthrough: localHdrEnabled(),
+    tvAnswer: displayHdrDetail()
+  });
+}
+
+/** The codes of a plan's degradation warnings, whichever shape the server sent. */
+export function degradationCodes(plan: Pick<PlaybackPlan, "degradation_warnings"> | undefined): string[] {
+  return (plan?.degradation_warnings ?? [])
+    .map(warning => typeof warning === "string" ? warning : warning?.code ?? "")
+    .filter(Boolean);
 }
 
 function resolutionHeight(resolution?: string): number {
@@ -524,12 +547,16 @@ export async function startPlaybackV3(session: Session, detail: WatchDetail, ver
   notePlaybackStarted();
   // First: it also tells this function what the server supports, which the fields below depend on.
   const installationId = await playbackInstallationId(session);
+  // Silo treats the screen as SDR until the TV has said otherwise (#267).
+  await displayHdrReady();
+  const capabilities = snapshot();
+  logDisplayOutput(capabilities);
   const buffering = {
     // A current speed-test reading (core/bandwidthProbe), as Android sends it with source "probe".
     ...(bandwidthEstimateKbps != null && bandwidthEstimateKbps > 0 ? { bandwidth_estimate_kbps: Math.round(bandwidthEstimateKbps), ...(bufferingFeatureOn() ? { bandwidth_estimate_source: "probe" } : {}) } : {}),
     ...(bufferingFeatureOn() && bufferingMode === "never" ? { learned_limit: LEARNED_LIMIT_IGNORE } : {})
   };
-  const body = { installation_id: installationId, protocol_version: 3, client_features: clientFeatures(), ...buffering, file_id: version.file_id, profile_id: session.profileId, playback_attempt_id: playbackAttemptId, quality_preference: quality, subtitle_fidelity_preference: "compatible", progress_persistence: "server", start_position: startPosition ?? detail.user_data?.position_seconds ?? 0, ...(audioIndex == null ? {} : { audio_track_id: `file:${version.file_id}:audio:${audioIndex}`, audio_track_index: audioIndex }), ...subtitle, metered: false, ...snapshot() };
+  const body = { installation_id: installationId, protocol_version: 3, client_features: clientFeatures(), ...buffering, file_id: version.file_id, profile_id: session.profileId, playback_attempt_id: playbackAttemptId, quality_preference: quality, subtitle_fidelity_preference: "compatible", progress_persistence: "server", start_position: startPosition ?? detail.user_data?.position_seconds ?? 0, ...(audioIndex == null ? {} : { audio_track_id: `file:${version.file_id}:audio:${audioIndex}`, audio_track_index: audioIndex }), ...subtitle, metered: false, ...capabilities };
   const decision = await requestV2<Decision>(session, "/playback/start", { method: "POST", body: JSON.stringify(body) });
   noteServerFeatures(decision);
   return { plan: requirePlan(decision), playbackAttemptId, planAttemptId: uuid("plan") };
