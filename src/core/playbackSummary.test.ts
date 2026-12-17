@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { noteAudioProbe, noteDisplayOutput, notePlan, notePlaybackEvent, noteTvHdr, playbackSummaryLines, resetPlaybackSummary } from "./playbackSummary";
+import { noteAudioProbe, summaryCode, summaryText, noteDisplayOutput, notePlan, notePlaybackEvent, noteTvHdr, playbackSummaryLines, resetPlaybackSummary } from "./playbackSummary";
 
 describe("playbackSummary (#269)", () => {
   beforeEach(resetPlaybackSummary);
@@ -35,5 +35,15 @@ describe("playbackSummary (#269)", () => {
     const lines = playbackSummaryLines();
     expect(lines.filter(line => line.startsWith("Plan")).map(line => line.split(" ")[2].replace(";", ""))).toEqual(["d2", "d3", "d4", "d5"]);
     expect(lines[lines.length - 1]).toMatch(/direct play failed: \[URL\]$/);
+  });
+
+  it("keeps provider text to codes and strips addresses (#269)", () => {
+    expect(summaryCode("server_remux_hls")).toBe("server_remux_hls");
+    expect(summaryCode("Bob's Movie (2020) at http://10.0.0.2")).toBe("bobsmovie2020athttp10.0.0.2".slice(0, 40));
+    expect(summaryCode(42)).toBeUndefined();
+    expect(summaryText("refused: see https://nas.local/x for me@example.com on 192.168.1.20:8096", 200)).toBe("refused: see [URL] for [email] on [IP]");
+    expect(summaryText("Hopper 1.0.574", 200)).toBe("Hopper 1.0.574");
+    notePlan({ delivery: "original_http", decision_reason: "Watching Interstellar now!" }, ["hdr_tone_mapped", "<b>x</b>"]);
+    expect(playbackSummaryLines().slice(-1)[0]).toMatch(/why watchinginterstellarnow; warn hdr_tone_mapped,bxb$/);
   });
 });

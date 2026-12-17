@@ -186,16 +186,22 @@ function snapshot() {
 }
 
 /** The display half of a playback request, logged so Diagnostics shows what Silo was told (#267). */
-function logDisplayOutput(capabilities: ReturnType<typeof snapshot>) {
+/**
+ * Logged on every start and replan, so the summary's "Sent:" line matches the latest request. A
+ * phone's borrowed sign-in (`session.temporary`) is logged but kept out of the report (#269).
+ */
+function logDisplayOutput(capabilities: ReturnType<typeof snapshot>, session: Session) {
   const { display, hdr_details } = capabilities.client_playback_context.output;
   console.info("[Hopper] playback display", {
     hdrEvidence: display.hdr_evidence,
     hdr10: hdr_details.hdr10,
     hlg: hdr_details.hlg,
-    dolbyVisionProfiles: hdr_details.dolby_vision_profiles,
+    // Not "dolbyVisionProfiles": a key with "profile" in it is redacted by the client log.
+    dolbyVision: hdr_details.dolby_vision_profiles,
     hdrPassthrough: localHdrEnabled(),
     tvAnswer: displayHdrDetail()
   });
+  if (session.temporary) return;
   noteDisplayOutput({
     hdrEvidence: display.hdr_evidence,
     hdr10: hdr_details.hdr10,
@@ -565,7 +571,7 @@ export async function startPlaybackV3(session: Session, detail: WatchDetail, ver
   // Silo treats the screen as SDR until the TV has said otherwise (#267).
   await displayHdrReady();
   const capabilities = snapshot();
-  logDisplayOutput(capabilities);
+  logDisplayOutput(capabilities, session);
   const buffering = {
     // A current speed-test reading (core/bandwidthProbe), as Android sends it with source "probe".
     ...(bandwidthEstimateKbps != null && bandwidthEstimateKbps > 0 ? { bandwidth_estimate_kbps: Math.round(bandwidthEstimateKbps), ...(bufferingFeatureOn() ? { bandwidth_estimate_source: "probe" } : {}) } : {}),
@@ -600,7 +606,10 @@ export async function replanPlaybackV3(session: Session, state: { plan: Playback
     ...(gated && fields.request.bandwidthEstimateKbps != null && fields.request.bandwidthEstimateSource ? { bandwidth_estimate_source: fields.request.bandwidthEstimateSource } : {}),
     ...(gated && fields.request.learnedLimit ? { learned_limit: fields.request.learnedLimit } : {})
   };
-  const body = { installation_id: await playbackInstallationId(session), protocol_version: 3, client_features: clientFeatures(), ...buffering, operation, playback_attempt_id: state.playbackAttemptId, replan_request_id: uuid("replan"), failed_plan_id: state.plan.plan_id, plan_attempt_id: state.planAttemptId, plan_attempt_key: state.plan.plan_attempt_key, attempted_plan_keys: attemptedKeys, attempt_count: attemptedKeys.length, quality_preference: quality, position_seconds: position, metered: false, selected_tracks: selected, local_mutations: [], ...(failure ? { failure } : {}), ...snapshot() };
+  // The same snapshot is sent and recorded, so the report shows what this replan told Silo.
+  const capabilities = snapshot();
+  logDisplayOutput(capabilities, session);
+  const body = { installation_id: await playbackInstallationId(session), protocol_version: 3, client_features: clientFeatures(), ...buffering, operation, playback_attempt_id: state.playbackAttemptId, replan_request_id: uuid("replan"), failed_plan_id: state.plan.plan_id, plan_attempt_id: state.planAttemptId, plan_attempt_key: state.plan.plan_attempt_key, attempted_plan_keys: attemptedKeys, attempt_count: attemptedKeys.length, quality_preference: quality, position_seconds: position, metered: false, selected_tracks: selected, local_mutations: [], ...(failure ? { failure } : {}), ...capabilities };
   const decision = await requestV2<Decision>(session, `/playback/${encodeURIComponent(state.plan.session_id)}/replan`, { method: "POST", body: JSON.stringify(body) });
   noteServerFeatures(decision);
   return { plan: requirePlan(decision), playbackAttemptId: state.playbackAttemptId, planAttemptId: uuid("plan"), attemptedKeys: operation === "failure_recovery" ? attemptedKeys : [] };

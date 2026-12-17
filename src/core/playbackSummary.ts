@@ -33,9 +33,33 @@ function push(list: string[], line: string, max: number) {
   return next.slice(-max);
 }
 
+/*
+ * The report promises no titles, addresses or identity details, so nothing from Silo or the TV goes
+ * in as it came (#269). A field Silo sends as a code ("server_remux_hls", "hevc") is cut down to the
+ * characters a code uses; free text (the TV's refusal, a player error) loses addresses, email
+ * addresses and IP addresses; numbers must be numbers.
+ */
+export function summaryCode(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const cleaned = value.toLowerCase().replace(/[^a-z0-9_.-]/g, "").slice(0, 40);
+  return cleaned || undefined;
+}
+
+export function summaryText(value: string, max: number): string {
+  return value
+    .replace(/\b[a-z][a-z0-9+.-]*:\/\/\S+/gi, "[URL]")
+    .replace(/[^\s@]+@[^\s@]+\.[^\s@]+/g, "[email]")
+    .replace(/\b\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?\b/g, "[IP]")
+    .slice(0, max);
+}
+
+function summaryNumber(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) ? value : undefined;
+}
+
 /** What the TV's config service said about HDR, or why it said nothing. */
 export function noteTvHdr(detail: string) {
-  tvHdr = detail;
+  tvHdr = summaryText(detail, 200);
 }
 
 /** What the browser said about DTS, and whether direct play claims it (#273). */
@@ -64,7 +88,24 @@ function deliveredText(recipe: SummaryPlan["effective_recipe"]) {
 }
 
 /** A plan the player installed. `warnings` are the codes of its degradation warnings. */
-export function notePlan(plan: SummaryPlan, warnings: string[]) {
+export function notePlan(raw: SummaryPlan, rawWarnings: string[]) {
+  const source = raw.source;
+  const recipe = raw.effective_recipe;
+  const plan: SummaryPlan = {
+    delivery: summaryCode(raw.delivery),
+    stream: { container: summaryCode(raw.stream?.container) },
+    decision_reason: summaryCode(raw.decision_reason),
+    source: source && {
+      container: summaryCode(source.container), video_codec: summaryCode(source.video_codec), audio_codec: summaryCode(source.audio_codec), height: summaryNumber(source.height),
+      dynamic_range: summaryCode(source.dynamic_range), dolby_vision_profile: summaryNumber(source.dolby_vision_profile),
+      dv_bl_compat_id: summaryNumber(source.dv_bl_compat_id), bitrate_kbps: summaryNumber(source.bitrate_kbps)
+    },
+    effective_recipe: recipe && {
+      video_codec: summaryCode(recipe.video_codec), audio_codec: summaryCode(recipe.audio_codec),
+      height: summaryNumber(recipe.height), dynamic_range: summaryCode(recipe.dynamic_range)
+    }
+  };
+  const warnings = rawWarnings.map(summaryCode).filter((value): value is string => Boolean(value));
   const delivered = deliveredText(plan.effective_recipe);
   const parts = [
     `${clock()} ${plan.delivery ?? "?"}${plan.stream?.container ? `/${plan.stream.container}` : ""}`,
@@ -78,7 +119,7 @@ export function notePlan(plan: SummaryPlan, warnings: string[]) {
 
 /** Something the player did on its own: a direct-play fallback, a recovery, a stream error. */
 export function notePlaybackEvent(text: string) {
-  events = push(events, `${clock()} ${text.replace(/\bhttps?:\/\/\S+/gi, "[URL]").slice(0, 120)}`, MAX_EVENTS);
+  events = push(events, `${clock()} ${summaryText(text, 120)}`, MAX_EVENTS);
 }
 
 /** The summary as lines, oldest first within each part. Empty before anything was recorded. */

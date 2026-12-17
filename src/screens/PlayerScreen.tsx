@@ -507,7 +507,8 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
       planId: next.plan.plan_id,
       streamUrl
     });
-    notePlan(next.plan, degradationCodes(next.plan));
+    // A phone's borrowed sign-in plays as that phone's profile: its routes stay out of this TV's report (#269).
+    if (!session.temporary) notePlan(next.plan, degradationCodes(next.plan));
     clientDiagnostic("installing playback-v3 plan", {
       delivery: next.plan.delivery,
       reason: next.plan.decision_reason,
@@ -1652,7 +1653,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     // A file the TV would not play as it is: play it again over HLS, before any other recovery.
     if (isDirectPlay(active.plan)) {
       clientDiagnostic("direct play failed; starting again over HLS", { reason });
-      notePlaybackEvent(`direct play failed, HLS instead: ${String(reason)}`);
+      if (!session.temporary) notePlaybackEvent(`direct play failed, HLS instead: ${String(reason)}`);
       allowDirectPlay(false);
       setError("");
       void resumeAfterOutage(sourcePosition());
@@ -1667,7 +1668,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     if (failures.count > (dolby ? 2 : 1)) return false;
     const withoutDolby = dolby && failures.count === 2;
     clientDiagnostic("recovering the stream after a playback failure", { reason, classification: failure.classification, attempt: failures.count, withoutDolby });
-    notePlaybackEvent(`stream failed (${failure.classification}), restart ${failures.count}${withoutDolby ? " without Dolby audio" : ""}: ${String(reason)}`);
+    if (!session.temporary) notePlaybackEvent(`stream failed (${failure.classification}), restart ${failures.count}${withoutDolby ? " without Dolby audio" : ""}: ${String(reason)}`);
     setError("");
     if (withoutDolby) {
       allowDolbyAudio(false);
