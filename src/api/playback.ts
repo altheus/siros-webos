@@ -50,6 +50,8 @@ export function catalogSubtitleUnplayable(track: SubtitleTrack) {
 }
 export type PlaybackPlan = {
   protocol_version: number; plan_id: string; plan_attempt_key: string; session_id: string; delivery: string;
+  /** The file Silo is playing, which can differ from the one asked for (#275). Opaque in the contract; sent as a number. */
+  effective_media_file_id?: number | string;
   stream: { url: string; protocol: string; container?: string; mime_type?: string; headers?: Record<string, string> };
   timeline: { source_start_seconds: number; player_start_seconds: number; timeline_offset_seconds: number; can_seek_anywhere: boolean };
   selected_tracks: { audio?: TrackIdentity; subtitle?: TrackIdentity };
@@ -61,7 +63,7 @@ export type PlaybackPlan = {
   };
   available_qualities: Quality[];
   claims?: { video?: { dolby_vision?: boolean }; audio?: { codec?: string } };
-  source?: { dolby_vision_profile?: number; bitrate_kbps?: number };
+  source?: { video_codec?: string; dolby_vision_profile?: number; bitrate_kbps?: number };
   /** What the server delivers. `audio_codec` differs from the source when the server converts the audio. */
   effective_recipe?: { bitrate_kbps?: number; height?: number; audio_codec?: string };
   /** Why Silo chose this route, for example `validated_original_playback` or `hls_packaging_required`. */
@@ -160,10 +162,34 @@ const DIRECT_PLAY_VIDEO = ["h264", "hevc"];
 const DIRECT_PLAY_AUDIO = ["aac", "ac3", "eac3"];
 let directPlayAllowed = true;
 export function allowDirectPlay(allowed: boolean) { directPlayAllowed = allowed; }
+/**
+ * The file a plan plays: the plan's `effective_media_file_id`, else the version Hopper asked for.
+ * Subtitles downloaded, translated or synced are stored against a file, and the plan's subtitle list
+ * is the playing file's, so subtitle work must name that file (#275), as Android TV does.
+ */
+export function playingFileId(plan: Pick<PlaybackPlan, "effective_media_file_id"> | undefined, requested: number | undefined): number | undefined {
+  const effective = Number(plan?.effective_media_file_id);
+  return plan?.effective_media_file_id != null && plan.effective_media_file_id !== "" && Number.isInteger(effective) && effective > 0 ? effective : requested;
+}
 export const isDirectPlay = (plan: PlaybackPlan | undefined) => plan?.delivery === "original_http";
 export const isDolbyAudio = (codec?: string) => /^(e?-?ac-?3|ec-3)$/i.test(codec ?? "");
 
-function snapshot() {
+/** A file with audio and no video: a music track or an audiobook (#280). */
+export function isAudioOnlyFile(version: Pick<FileVersion, "codec_video" | "audio_tracks">): boolean {
+  return !version.codec_video?.trim() && Boolean(version.audio_tracks?.length);
+}
+
+/** A plan for such a file, for replans: Silo described its source and found no video. */
+export function isAudioOnlyPlan(plan: Pick<PlaybackPlan, "source">): boolean {
+  return plan.source != null && !plan.source.video_codec?.trim();
+}
+
+/**
+ * `audioOnly`: the file has no video. Silo plans such a file only as the original or as a progressive
+ * MP4 (`planAudioOnly` in the server), never over HLS, so the progressive delivery is offered for it
+ * (#280). Video titles keep it off, so their routes are unchanged.
+ */
+function snapshot(audioOnly = false) {
   const detected = probePlaybackCapabilities();
   const video = Object.entries(detected.codecs).filter(([name, ok]) => ok && ["h264", "hevc", "vp9", "av1"].includes(name)).map(([name]) => name);
   const audio = Object.entries(detected.codecs).filter(([name, ok]) => ok && ["aac", "ac3", "eac3", "opus"].includes(name) && (dolbyAudioAllowed || !isDolbyAudio(name))).map(([name]) => name);
@@ -174,6 +200,7 @@ function snapshot() {
   const subtitles = { embedded_text: false, sidecar_text: true, ass_styling: false, embedded_bitmap: false, sidecar_bitmap: false, font_attachments: false };
   const delivery = (containers: string[]) => ({ enabled: true, supported_on_device: true, containers, video_codecs: video, audio_decode_codecs: audio, audio_passthrough_codecs: [], max_channels: 8, subtitles, features: [], auth_header_refresh: false, validated_claims: [], transformations: [] });
   const unavailable = { ...delivery([]), enabled: false, supported_on_device: false, failure_reason: "webos_html_video_requires_hls_execution" };
+  const progressive = audioOnly ? { ...delivery(["mp4"]), video_codecs: [] } : unavailable;
   const direct = directPlayAllowed
     ? { ...delivery(DIRECT_PLAY_CONTAINERS), video_codecs: video.filter(codec => DIRECT_PLAY_VIDEO.includes(codec)), audio_decode_codecs: deviceAudio.filter(codec => DIRECT_PLAY_AUDIO.includes(codec) || codec === "dts") }
     : unavailable;
@@ -181,7 +208,7 @@ function snapshot() {
   const dolbyProfiles = advertisableDolbyVisionProfiles(localDolbyVisionEnabled());
   const hdr_details = { hdr10: hdrOutput, hdr10_plus: false, hlg: hdrOutput, dolby_vision_profiles: dolbyProfiles.map(entry => entry.profile), ...(dolbyProfiles.length ? { dolby_vision_profile_levels: dolbyProfiles } : {}) };
   const client_capabilities = { video_evidence: "declared", audio_evidence: "declared", codecs_video: video, codecs_video_hardware: [], codecs_audio: deviceAudio, containers: ["hls", "mpegts", "fmp4", ...DIRECT_PLAY_CONTAINERS], max_resolution: "2160p", hdr: hdrOutput, video_decode: [] };
-  const client_playback_context = { protocol_version: 3, form_factor: "tv", app_version: clientIdentity.version, device: { platform: "webos", manufacturer: "LG", platform_details: { user_agent: navigator.userAgent.slice(0, 128) } }, output: { display: { hdr_evidence: displayHdrEvidence(), hdr_types: hdr_details }, hdr_details }, deliveries: { original_http: direct, progressive: unavailable, hls: delivery(["hls", "mpegts", "fmp4", "mp4"]) } };
+  const client_playback_context = { protocol_version: 3, form_factor: "tv", app_version: clientIdentity.version, device: { platform: "webos", manufacturer: "LG", platform_details: { user_agent: navigator.userAgent.slice(0, 128) } }, output: { display: { hdr_evidence: displayHdrEvidence(), hdr_types: hdr_details }, hdr_details }, deliveries: { original_http: direct, progressive, hls: delivery(["hls", "mpegts", "fmp4", "mp4"]) } };
   return { client_capabilities, client_playback_context };
 }
 
@@ -570,7 +597,7 @@ export async function startPlaybackV3(session: Session, detail: WatchDetail, ver
   const installationId = await playbackInstallationId(session);
   // Silo treats the screen as SDR until the TV has said otherwise (#267).
   await displayHdrReady();
-  const capabilities = snapshot();
+  const capabilities = snapshot(isAudioOnlyFile(version));
   logDisplayOutput(capabilities, session);
   const buffering = {
     // A current speed-test reading (core/bandwidthProbe), as Android sends it with source "probe".
@@ -607,7 +634,7 @@ export async function replanPlaybackV3(session: Session, state: { plan: Playback
     ...(gated && fields.request.learnedLimit ? { learned_limit: fields.request.learnedLimit } : {})
   };
   // The same snapshot is sent and recorded, so the report shows what this replan told Silo.
-  const capabilities = snapshot();
+  const capabilities = snapshot(isAudioOnlyPlan(state.plan));
   logDisplayOutput(capabilities, session);
   const body = { installation_id: await playbackInstallationId(session), protocol_version: 3, client_features: clientFeatures(), ...buffering, operation, playback_attempt_id: state.playbackAttemptId, replan_request_id: uuid("replan"), failed_plan_id: state.plan.plan_id, plan_attempt_id: state.planAttemptId, plan_attempt_key: state.plan.plan_attempt_key, attempted_plan_keys: attemptedKeys, attempt_count: attemptedKeys.length, quality_preference: quality, position_seconds: position, metered: false, selected_tracks: selected, local_mutations: [], ...(failure ? { failure } : {}), ...capabilities };
   const decision = await requestV2<Decision>(session, `/playback/${encodeURIComponent(state.plan.session_id)}/replan`, { method: "POST", body: JSON.stringify(body) });
