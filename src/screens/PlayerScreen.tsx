@@ -2130,7 +2130,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
   const episodeCode = detail?.season_number != null && detail.episode_number != null ? episodeLabel(detail.episode_labels, detail.air_date, `S${detail.season_number}:E${detail.episode_number}`) : "";
   const eyebrowText = (detail?.series_title || item.SeriesName)
     ? [detail?.series_title ?? item.SeriesName, episodeCode].filter(Boolean).join(" · ")
-    : "Movie";
+    : item.Type?.toLowerCase() === "audiobook" ? "Audiobook" : isAudioOnly(item.Type, version) ? "Music" : "Movie";
   const audioTracks = version?.audio_tracks ?? [];
   const plannedAudioIndex = Number(plan?.selected_tracks.audio?.id.match(/audio:(\d+)$/)?.[1]);
   const effectiveAudioIndex = Number.isFinite(plannedAudioIndex) ? plannedAudioIndex : version?.effective_audio_track_index;
