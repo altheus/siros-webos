@@ -48,6 +48,8 @@ export function catalogSubtitleUnplayable(track: SubtitleTrack) {
 }
 export type PlaybackPlan = {
   protocol_version: number; plan_id: string; plan_attempt_key: string; session_id: string; delivery: string;
+  /** The file Silo is playing, which can differ from the one asked for (#275). Opaque in the contract; sent as a number. */
+  effective_media_file_id?: number | string;
   stream: { url: string; protocol: string; container?: string; mime_type?: string; headers?: Record<string, string> };
   timeline: { source_start_seconds: number; player_start_seconds: number; timeline_offset_seconds: number; can_seek_anywhere: boolean };
   selected_tracks: { audio?: TrackIdentity; subtitle?: TrackIdentity };
@@ -154,6 +156,15 @@ const DIRECT_PLAY_VIDEO = ["h264", "hevc"];
 const DIRECT_PLAY_AUDIO = ["aac", "ac3", "eac3"];
 let directPlayAllowed = true;
 export function allowDirectPlay(allowed: boolean) { directPlayAllowed = allowed; }
+/**
+ * The file a plan plays: the plan's `effective_media_file_id`, else the version Hopper asked for.
+ * Subtitles downloaded, translated or synced are stored against a file, and the plan's subtitle list
+ * is the playing file's, so subtitle work must name that file (#275), as Android TV does.
+ */
+export function playingFileId(plan: Pick<PlaybackPlan, "effective_media_file_id"> | undefined, requested: number | undefined): number | undefined {
+  const effective = Number(plan?.effective_media_file_id);
+  return plan?.effective_media_file_id != null && plan.effective_media_file_id !== "" && Number.isInteger(effective) && effective > 0 ? effective : requested;
+}
 export const isDirectPlay = (plan: PlaybackPlan | undefined) => plan?.delivery === "original_http";
 export const isDolbyAudio = (codec?: string) => /^(e?-?ac-?3|ec-3)$/i.test(codec ?? "");
 
