@@ -7,6 +7,8 @@ import { pinFocusedRailItem } from "../navigation/spatial";
 import { notePlan, notePlaybackEvent } from "../core/playbackSummary";
 import { allowDirectPlay, degradationCodes, isDirectPlay, allowDolbyAudio, pickedAudioIndex, playbackServerEnd, playbackServerEndNotice, setBufferingQualityMode, selectPlaybackVersion, getMarkers, isDolbyAudio, getTrickplay, getWatchDetail, playbackUrl, replanPlaybackV3, reportProgress, saveAudioPreference, saveSubtitlePreference, startPlaybackV3, stopPlayback, stopPlaybackKeepalive, type AudioTrack, type FileMarkers, subtitleUnplayable, type PlaybackChoices, type PlaybackFailure, type PlaybackPlan, type Quality, type SubtitleInventory, type Trickplay, type WatchDetail } from "../api/playback";
 import { classifyPlaybackFailure } from "./playbackFailure";
+import { isAudioOnly, nowPlayingByline } from "./playerAudio";
+import { thumbhashToDataURL } from "../core/artwork";
 import type { HomeRail, Session, SiloItem } from "../types";
 import { getEffectiveSettings, putScopedSetting } from "../api/settings";
 import { artUrl, getHomeRails, getShuffle, skipShuffle } from "../api/silo";
@@ -2137,7 +2139,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
   const episodeCode = detail?.season_number != null && detail.episode_number != null ? episodeLabel(detail.episode_labels, detail.air_date, `S${detail.season_number}:E${detail.episode_number}`) : "";
   const eyebrowText = (detail?.series_title || item.SeriesName)
     ? [detail?.series_title ?? item.SeriesName, episodeCode].filter(Boolean).join(" · ")
-    : "Movie";
+    : item.Type?.toLowerCase() === "audiobook" ? "Audiobook" : isAudioOnly(item.Type, version) ? "Music" : "Movie";
   const audioTracks = version?.audio_tracks ?? [];
   const plannedAudioIndex = Number(plan?.selected_tracks.audio?.id.match(/audio:(\d+)$/)?.[1]);
   const effectiveAudioIndex = Number.isFinite(plannedAudioIndex) ? plannedAudioIndex : version?.effective_audio_track_index;
@@ -2250,6 +2252,13 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     }
   };
 
+  // Music and audiobooks: cover art, title and progress where the picture would be (#253). The
+  // backdrop is the poster's ThumbHash scaled up, which is soft without a CSS blur.
+  const audioOnly = isAudioOnly(item.Type, version);
+  const coverUrl = item.PosterUrl ?? item.BackdropUrl;
+  const coverWash = audioOnly ? thumbhashToDataURL(item.PosterThumbhash ?? item.BackdropThumbhash) : null;
+  const byline = audioOnly ? nowPlayingByline(item) : undefined;
+
   return <main className="player-shell" onMouseMove={() => revealHud()}>
     {subtitleCss ? <style>{subtitleCss}</style> : null}
     <video ref={videoRef} className={upNextRect ? "player player-in-next-up" : "player"} style={{ objectFit: aspectMode === "Stretch" ? "fill" : aspectMode === "Zoom" ? "cover" : "contain", ...(upNextRect ? { left: upNextRect.left, top: upNextRect.top, width: upNextRect.width, height: upNextRect.height } : {}) }} playsInline
@@ -2277,6 +2286,18 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
         setBufferedAhead(Math.max(0, video.buffered.length ? video.buffered.end(video.buffered.length - 1) - video.currentTime : 0));
       }}
       onError={handleMediaError} />
+    {audioOnly ? <div className="player-now-playing" aria-hidden="true">
+      {coverWash ? <img className="player-now-playing-wash" src={coverWash} alt="" /> : null}
+      <div className="player-now-playing-body">
+        {coverUrl ? <img className="player-now-playing-cover" src={coverUrl} alt="" /> : <div className="player-now-playing-cover is-empty">♪</div>}
+        <div className="player-now-playing-text">
+          <h1>{detail?.title ?? item.Name}</h1>
+          {byline ? <p>{byline}</p> : null}
+          {duration > 0 ? <div className="player-now-playing-progress"><b style={{ transform: `scaleX(${Math.min(1, Math.max(0, position / duration))})` }} /></div> : null}
+          {duration > 0 ? <small>{formatClock(position)} / {formatClock(duration)}</small> : null}
+        </div>
+      </div>
+    </div> : null}
 
     <div className={`player-chrome ${hud ? "visible" : ""}`}>
       <div className="player-scrim" />
