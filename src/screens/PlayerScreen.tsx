@@ -618,9 +618,10 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
         hls.attachMedia(video);
       }).catch((reason) => setError(reason instanceof Error ? reason.message : "Could not load HLS playback support."));
     } else {
-      // Direct play: the TV's player fetches the file itself and cannot send headers, so the
-      // access token goes in the server's `token` parameter (see allowDirectPlay).
-      video.src = isDirectPlay(next.plan) && session.accessToken ? withQueryParam(streamUrl, "token", session.accessToken) : streamUrl;
+      // Direct play, and the progressive MP4 Silo makes of an audio-only file (#280): the TV's player
+      // fetches the file itself and cannot send headers, so the access token goes in the server's
+      // `token` parameter (see allowDirectPlay).
+      video.src = session.accessToken ? withQueryParam(streamUrl, "token", session.accessToken) : streamUrl;
       video.load();
       video.onloadedmetadata = beginNative;
     }
