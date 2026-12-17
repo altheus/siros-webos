@@ -3,6 +3,7 @@ import { setTitleArtEnabled } from "../core/titleArt";
 import { setThemeMusicPreferences } from "../core/themeMusic";
 import { ProfileAvatar } from "../components/TopNav";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { playbackSummaryLines } from "../core/playbackSummary";
 import QRCode from "qrcode";
 import { serverRegistry } from "../core/serverRegistry";
 import { setCardOverlaysEnabled, useCardOverlays } from "../core/cardOverlayStore";
@@ -358,7 +359,10 @@ export function SettingsScreen({
   const [showPrivacyPolicy, setShowPrivacyPolicy] = useState(false);
   const [privacyQr, setPrivacyQr] = useState("");
   const [showReport, setShowReport] = useState(false);
-  const [report, setReport] = useState<{ qr: string; tv: string } | null>(null);
+  // Whether the code carries the playback summary. GitHub receives what the link carries as soon as
+  // the phone opens it, so the viewer chooses here, before scanning (#269).
+  const [reportPlayback, setReportPlayback] = useState(true);
+  const [report, setReport] = useState<{ qr: string; tv: string; large?: boolean; details?: string } | null>(null);
   const [subtitleAppearance, setSubtitleAppearance] = useState<SubtitleAppearance>(DEFAULT_SUBTITLE_APPEARANCE);
   const [subtitleDeviceOnly, setSubtitleDeviceOnly] = useState(false);
   const [subtitleMatchesDevice, setSubtitleMatchesDeviceState] = useState(() => getSubtitleMatchesDevice(session.profileId));
@@ -404,18 +408,22 @@ export function SettingsScreen({
 
   // Report a Problem (#234): a QR code for the GitHub bug form, with the version and TV filled in.
   useEffect(() => {
-    if (!showReport) return;
+    // Closing resets the dialog. Switching the summary keeps the old code (and focus) until the new one is drawn.
+    if (!showReport) { setReport(null); setReportPlayback(true); return; }
     let alive = true;
-    setReport(null);
     getTvInfo()
       .then(async info => {
         const tv = describeTv(info);
-        const qr = await QRCode.toDataURL(reportProblemUrl(clientIdentity, tv), { width: 320, margin: 2, errorCorrectionLevel: "M" });
-        if (alive) setReport({ qr, tv });
+        const details = reportPlayback ? playbackSummaryLines() : [];
+        const url = reportProblemUrl(clientIdentity, tv, details);
+        // A long link makes a denser code: draw it larger so a phone can read it from the sofa.
+        const large = url.length > 600;
+        const qr = await QRCode.toDataURL(url, { width: large ? 560 : 320, margin: 2, errorCorrectionLevel: "M" });
+        if (alive) setReport({ qr, tv, large, details: new URLSearchParams(url.split("?")[1]).get("playback") ?? "" });
       })
       .catch(() => { if (alive) setReport({ qr: "", tv: "" }); });
     return () => { alive = false; };
-  }, [showReport]);
+  }, [showReport, reportPlayback]);
 
   useEffect(() => {
     let alive = true;
@@ -1329,11 +1337,12 @@ export function SettingsScreen({
             event.preventDefault(); event.stopPropagation(); setShowReport(false); refocus("report-problem");
           }
         }}>
-          <div className="details-more settings-privacy-dialog" role="dialog" aria-label="Report a Problem" onClick={event => event.stopPropagation()}>
+          <div className={`details-more settings-privacy-dialog${report?.large ? " is-wide" : ""}`} role="dialog" aria-label="Report a Problem" onClick={event => event.stopPropagation()}>
             <h2>Report a Problem</h2>
             <p>Scan this code with your phone to open Hopper's bug report form. Say what happened and the steps that lead to it, then send it from your phone. The TV sends nothing.</p>
-            {report?.qr ? <img className="settings-privacy-qr" src={report.qr} alt="QR code for Hopper's bug report form" /> : report ? <p>Couldn't make the code. Open github.com/wjbeckett/hopper-webos/issues on your phone instead.</p> : <LoadingState />}
-            {report ? <p>Filled in for you: Hopper {clientIdentity.version}{clientIdentity.commit ? ` (${clientIdentity.commit})` : ""}{report.tv ? `, ${report.tv}` : ""}.</p> : null}
+            {report?.qr ? <img className={`settings-privacy-qr${report.large ? " is-large" : ""}`} src={report.qr} alt="QR code for Hopper's bug report form" /> : report ? <p>Couldn't make the code. Open github.com/wjbeckett/hopper-webos/issues on your phone instead.</p> : <LoadingState />}
+            {report ? <p>Filled in for you: Hopper {clientIdentity.version}{clientIdentity.commit ? ` (${clientIdentity.commit})` : ""}{report.tv ? `, ${report.tv}` : ""}{report.details ? ", and how playback went since Hopper started (no titles or server details). GitHub receives it when the form opens on your phone, where you can still edit or remove it before sending" : ""}.</p> : null}
+            {report && (report.details || !reportPlayback) ? <TvButton onClick={() => setReportPlayback(value => !value)}>{reportPlayback ? "Leave Out Playback Details" : "Include Playback Details"}</TvButton> : null}
             <TvButton autoFocus onClick={() => { setShowReport(false); refocus("report-problem"); }}>Done</TvButton>
           </div>
         </div>
