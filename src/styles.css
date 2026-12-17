@@ -1422,6 +1422,87 @@ textarea:hover:not(:focus) {
 
 /* Bottom scrim + overlay column (TvPlayerIdleOverlay): 270dp gradient, then
    eyebrow / title / scrubber / transport at the 48dp side + 26dp bottom insets. */
+/* Music and audiobooks (#253): cover art, title and progress over a soft wash of the cover. The
+   wash is the poster's ThumbHash scaled up, so it needs no CSS blur. */
+.player-now-playing {
+  position: absolute;
+  inset: 0;
+  background: #000;
+  pointer-events: none;
+}
+.player-now-playing-wash {
+  position: absolute;
+  left: 0; top: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  opacity: .5;
+}
+.player-now-playing-body {
+  position: absolute;
+  left: 160px; right: 160px; top: 150px;
+  display: flex;
+  align-items: center;
+}
+.player-now-playing-cover {
+  flex: none;
+  width: 440px;
+  height: 440px;
+  object-fit: cover;
+  border-radius: 14px;
+  box-shadow: 0 24px 60px rgba(0,0,0,.55);
+  background: rgba(255,255,255,.08);
+}
+.player-now-playing-cover.is-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 160px;
+  color: rgba(255,255,255,.5);
+}
+.player-now-playing-text {
+  flex: 1;
+  min-width: 0;
+  margin-left: 64px;
+  color: #fff;
+}
+.player-now-playing-text h1 {
+  margin: 0;
+  font-size: 56px;
+  line-height: 64px;
+  font-weight: 700;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.player-now-playing-text p {
+  margin: 12px 0 0;
+  font-size: 28px;
+  line-height: 34px;
+  color: rgba(255,255,255,.75);
+}
+.player-now-playing-progress {
+  margin-top: 40px;
+  height: 6px;
+  border-radius: 3px;
+  background: rgba(255,255,255,.22);
+}
+.player-now-playing-progress b {
+  display: block;
+  height: 100%;
+  transform-origin: left center;
+  background: var(--server-accent, #fff);
+}
+.player-now-playing-text small {
+  display: block;
+  margin-top: 12px;
+  font-size: 22px;
+  line-height: 28px;
+  color: rgba(255,255,255,.7);
+  font-variant-numeric: tabular-nums;
+}
+
 .player-scrim {
   position: absolute;
   left: 0; right: 0; bottom: 0;
@@ -4815,6 +4896,11 @@ html[data-accent="true"] .settings-toggle.is-on:not(:focus) strong { opacity: 1;
 .settings-privacy-dialog p { margin: 0; max-width: 620px; font-size: 1.625rem; line-height: 36px; color: rgba(255,255,255,.7); }
 .settings-privacy-dialog strong { font-size: 1.5rem; font-weight: calc(500 + var(--font-weight-boost)); }
 .settings-privacy-qr { width: 320px; height: 320px; background: white; padding: 10px; border-radius: 8px; }
+.settings-privacy-qr.is-large { width: 560px; height: 560px; }
+/* The large code beside the text, so the dialog fits on a 1080p screen (#269). */
+.settings-privacy-dialog.is-wide { width: 1480px; max-width: 92vw; grid-template-columns: 580px 1fr; column-gap: 48px; justify-items: start; align-items: center; text-align: left; }
+.settings-privacy-dialog.is-wide .settings-privacy-qr { grid-column: 1; grid-row: 1 / span 6; }
+.settings-privacy-dialog.is-wide > :not(.settings-privacy-qr) { grid-column: 2; }
 .tv-button.destructive { color: #D22F3F; }
 .tv-button.destructive:focus { background: #D22F3F; color: #fff; }
 

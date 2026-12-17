@@ -4,8 +4,11 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "
 import { connectionStatus, holdConnectionDialog, NetworkError, onceReachable, reportNetworkFailure, subscribeConnection } from "../api/connection";
 import type Hls from "hls.js";
 import { pinFocusedRailItem } from "../navigation/spatial";
-import { allowDirectPlay, isDirectPlay, allowDolbyAudio, pickedAudioIndex, playbackServerEnd, playbackServerEndNotice, setBufferingQualityMode, selectPlaybackVersion, getMarkers, isDolbyAudio, getTrickplay, getWatchDetail, playbackUrl, replanPlaybackV3, reportProgress, saveAudioPreference, saveSubtitlePreference, startPlaybackV3, stopPlayback, stopPlaybackKeepalive, type AudioTrack, type FileMarkers, subtitleUnplayable, type PlaybackChoices, type PlaybackFailure, type PlaybackPlan, type Quality, type SubtitleInventory, type Trickplay, type WatchDetail } from "../api/playback";
+import { notePlan, notePlaybackEvent } from "../core/playbackSummary";
+import { allowDirectPlay, degradationCodes, isDirectPlay, allowDolbyAudio, pickedAudioIndex, playbackServerEnd, playbackServerEndNotice, setBufferingQualityMode, selectPlaybackVersion, getMarkers, isDolbyAudio, getTrickplay, getWatchDetail, playbackUrl, replanPlaybackV3, reportProgress, saveAudioPreference, saveSubtitlePreference, startPlaybackV3, stopPlayback, stopPlaybackKeepalive, type AudioTrack, type FileMarkers, subtitleUnplayable, type PlaybackChoices, type PlaybackFailure, type PlaybackPlan, type Quality, type SubtitleInventory, type Trickplay, type WatchDetail } from "../api/playback";
 import { classifyPlaybackFailure } from "./playbackFailure";
+import { isAudioOnly, nowPlayingByline } from "./playerAudio";
+import { thumbhashToDataURL } from "../core/artwork";
 import type { HomeRail, Session, SiloItem } from "../types";
 import { getEffectiveSettings, putScopedSetting } from "../api/settings";
 import { artUrl, getHomeRails, getShuffle, skipShuffle } from "../api/silo";
@@ -498,14 +501,20 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     hlsRef.current = null;
     console.info("[Hopper] installing playback-v3 plan", {
       delivery: next.plan.delivery,
+      reason: next.plan.decision_reason,
+      warnings: degradationCodes(next.plan),
       protocol: next.plan.stream.protocol,
       container: next.plan.stream.container,
       mimeType: next.plan.stream.mime_type,
       planId: next.plan.plan_id,
       streamUrl
     });
+    // A phone's borrowed sign-in plays as that phone's profile: its routes stay out of this TV's report (#269).
+    if (!session.temporary) notePlan(next.plan, degradationCodes(next.plan));
     clientDiagnostic("installing playback-v3 plan", {
       delivery: next.plan.delivery,
+      reason: next.plan.decision_reason,
+      warnings: degradationCodes(next.plan),
       protocol: next.plan.stream.protocol,
       container: next.plan.stream.container,
       mimeType: next.plan.stream.mime_type,
@@ -1647,6 +1656,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     // A file the TV would not play as it is: play it again over HLS, before any other recovery.
     if (isDirectPlay(active.plan)) {
       clientDiagnostic("direct play failed; starting again over HLS", { reason });
+      if (!session.temporary) notePlaybackEvent(`direct play failed, HLS instead: ${String(reason)}`);
       allowDirectPlay(false);
       setError("");
       void resumeAfterOutage(sourcePosition());
@@ -1661,6 +1671,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     if (failures.count > (dolby ? 2 : 1)) return false;
     const withoutDolby = dolby && failures.count === 2;
     clientDiagnostic("recovering the stream after a playback failure", { reason, classification: failure.classification, attempt: failures.count, withoutDolby });
+    if (!session.temporary) notePlaybackEvent(`stream failed (${failure.classification}), restart ${failures.count}${withoutDolby ? " without Dolby audio" : ""}: ${String(reason)}`);
     setError("");
     if (withoutDolby) {
       allowDolbyAudio(false);
@@ -2129,7 +2140,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
   const episodeCode = detail?.season_number != null && detail.episode_number != null ? episodeLabel(detail.episode_labels, detail.air_date, `S${detail.season_number}:E${detail.episode_number}`) : "";
   const eyebrowText = (detail?.series_title || item.SeriesName)
     ? [detail?.series_title ?? item.SeriesName, episodeCode].filter(Boolean).join(" · ")
-    : "Movie";
+    : item.Type?.toLowerCase() === "audiobook" ? "Audiobook" : isAudioOnly(item.Type, version) ? "Music" : "Movie";
   const audioTracks = version?.audio_tracks ?? [];
   const plannedAudioIndex = Number(plan?.selected_tracks.audio?.id.match(/audio:(\d+)$/)?.[1]);
   const effectiveAudioIndex = Number.isFinite(plannedAudioIndex) ? plannedAudioIndex : version?.effective_audio_track_index;
@@ -2242,6 +2253,13 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     }
   };
 
+  // Music and audiobooks: cover art, title and progress where the picture would be (#253). The
+  // backdrop is the poster's ThumbHash scaled up, which is soft without a CSS blur.
+  const audioOnly = isAudioOnly(item.Type, version);
+  const coverUrl = item.PosterUrl ?? item.BackdropUrl;
+  const coverWash = audioOnly ? thumbhashToDataURL(item.PosterThumbhash ?? item.BackdropThumbhash) : null;
+  const byline = audioOnly ? nowPlayingByline(item) : undefined;
+
   return <main className="player-shell" onMouseMove={() => revealHud()}>
     {subtitleCss ? <style>{subtitleCss}</style> : null}
     <video ref={videoRef} className={upNextRect ? "player player-in-next-up" : "player"} style={{ objectFit: aspectMode === "Stretch" ? "fill" : aspectMode === "Zoom" ? "cover" : "contain", ...(upNextRect ? { left: upNextRect.left, top: upNextRect.top, width: upNextRect.width, height: upNextRect.height } : {}) }} playsInline
@@ -2269,6 +2287,18 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
         setBufferedAhead(Math.max(0, video.buffered.length ? video.buffered.end(video.buffered.length - 1) - video.currentTime : 0));
       }}
       onError={handleMediaError} />
+    {audioOnly ? <div className="player-now-playing" aria-hidden="true">
+      {coverWash ? <img className="player-now-playing-wash" src={coverWash} alt="" /> : null}
+      <div className="player-now-playing-body">
+        {coverUrl ? <img className="player-now-playing-cover" src={coverUrl} alt="" /> : <div className="player-now-playing-cover is-empty">♪</div>}
+        <div className="player-now-playing-text">
+          <h1>{detail?.title ?? item.Name}</h1>
+          {byline ? <p>{byline}</p> : null}
+          {duration > 0 ? <div className="player-now-playing-progress"><b style={{ transform: `scaleX(${Math.min(1, Math.max(0, position / duration))})` }} /></div> : null}
+          {duration > 0 ? <small>{formatClock(position)} / {formatClock(duration)}</small> : null}
+        </div>
+      </div>
+    </div> : null}
 
     <div className={`player-chrome ${hud ? "visible" : ""}`}>
       <div className="player-scrim" />
@@ -2432,6 +2462,8 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
             <div className="player-hud-readonly"><span>Route</span><strong>{plan?.delivery || "—"}</strong></div>
             <div className="player-hud-readonly"><span>Protocol</span><strong>{plan?.stream.protocol?.toUpperCase() || "—"}</strong></div>
             {plan?.stream.container ? <div className="player-hud-readonly"><span>Container</span><strong>{plan.stream.container.toUpperCase()}</strong></div> : null}
+            {plan?.decision_reason ? <div className="player-hud-readonly"><span>Reason</span><strong>{plan.decision_reason.replace(/_/g, " ")}</strong></div> : null}
+            {degradationCodes(plan).map(code => <div key={code} className="player-hud-readonly"><span>Warning</span><strong>{code.replace(/_/g, " ")}</strong></div>)}
           </div>
           <div><div className="player-hud-eyebrow">Playback</div>
             {playerStats.resolution ? <div className="player-hud-readonly"><span>Resolution</span><strong>{playerStats.resolution}</strong></div> : null}

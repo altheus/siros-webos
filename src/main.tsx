@@ -15,7 +15,7 @@ if (/Web0S|webOS/i.test(navigator.userAgent)) document.documentElement.classList
 // webOS 6 (Chrome 79) has no flex gap; it gets a stand-in stylesheet (platform/flexGap).
 loadFlexGapFallback();
 // Asked now so the answer is in before the first playback request (platform/displayHdr).
-probeDisplayHdr();
+void probeDisplayHdr();
 
 // Sign-in tokens are encrypted at rest (core/secureStore). Decrypt them before anything reads
 // a session; the static splash in index.html is already on screen meanwhile.

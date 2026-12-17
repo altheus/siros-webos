@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { reportProblemUrl } from "./reportProblem";
+import { MAX_REPORT_URL, reportProblemUrl } from "./reportProblem";
 import { describeTv, webosName } from "../platform/tvInfo";
 
 describe("reportProblemUrl", () => {
@@ -20,6 +20,22 @@ describe("reportProblemUrl", () => {
 
   it("stays short enough for a QR code a phone reads across a room", () => {
     expect(reportProblemUrl({ version: "1.0.412", commit: "abc1234" }, "LG OLED65G4WLA, webOS 24 (9.2.0)").length).toBeLessThan(200);
+  });
+});
+
+describe("reportProblemUrl with a playback summary (#269)", () => {
+  it("puts the summary in the playback field", () => {
+    const url = new URL(reportProblemUrl({ version: "1.0.570" }, "LG", ["TV HDR: answered true", "Plan 21:30 original_http/mkv"]));
+    expect(url.searchParams.get("playback")).toBe("TV HDR: answered true\nPlan 21:30 original_http/mkv");
+  });
+
+  it("drops the oldest plans first to stay within the QR code's size", () => {
+    const plans = Array.from({ length: 30 }, (_, i) => `Plan 21:${String(i).padStart(2, "0")} server_transcode_hls/hls; src mkv hevc 2160p DV8.1 40M; why dynamic_range_unsupported`);
+    const url = reportProblemUrl({ version: "1.0.570" }, "LG", ["TV HDR: no reply", "Sent: unknown, hdr10 false", ...plans]);
+    expect(url.length).toBeLessThanOrEqual(MAX_REPORT_URL);
+    const kept = new URL(url).searchParams.get("playback")!.split("\n");
+    expect(kept.slice(0, 2)).toEqual(["TV HDR: no reply", "Sent: unknown, hdr10 false"]);
+    expect(kept[kept.length - 1]).toBe(plans[29]);
   });
 });
 
