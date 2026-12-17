@@ -401,7 +401,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
   const [dolbyApplying, setDolbyApplying] = useState(false);
   const subtitleDelayRef = useRef(subtitleDelayMs);
   subtitleDelayRef.current = subtitleDelayMs;
-  const [subtitleSearch, setSubtitleSearch] = useState<{ language: string } | null>(null);
+  const [subtitleSearch, setSubtitleSearch] = useState<{ language: string; fileId: number } | null>(null);
   const [aiDialog, setAiDialog] = useState<{ language: string } | null>(null);
   const [aiStatus, setAiStatus] = useState<AiStatus | null>(null);
   /** Whether "Search online" is offered (#204): null until the first answer, when it stays hidden. */
@@ -1303,10 +1303,13 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     return languageSearchCode(language);
   }
   async function openSubtitleSearch() {
+    const fileId = aiFileId;
+    if (fileId == null) return;
     const language = await preferredSubtitleLanguage();
     setPanel(null);
     setHudPicker(null);
-    setSubtitleSearch({ language });
+    // The results are found for this file, and a pick is saved to it, even if Silo moves on (#276).
+    setSubtitleSearch({ language, fileId });
   }
   async function openAiTranslate() {
     const language = await preferredSubtitleLanguage();
@@ -1343,11 +1346,24 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
   aiPositionRef.current = sourcePosition;
   // Subtitle work names the file Silo is playing, which can differ from the one asked for (#275).
   const aiFileId = playingFileId(plan, version?.file_id);
+  const aiFileIdRef = useRef(aiFileId);
+  aiFileIdRef.current = aiFileId;
+  // Results found for one file mean nothing for another: close the search if Silo switches files (#276).
+  useEffect(() => {
+    if (subtitleSearch && aiFileId != null && subtitleSearch.fileId !== aiFileId) closeSubtitleSearch();
+  }, [aiFileId, subtitleSearch]);
   useEffect(() => {
     if (aiFileId == null) return;
+    const fileId = aiFileId;
     const store = createAiTranslateStore(session, aiFileId, () => aiPositionRef.current(), () => refreshAfterDownloadRef.current());
     aiStore.current = { fileId: aiFileId, store };
-    return () => { store.dispose(); if (aiStore.current?.store === store) aiStore.current = null; };
+    return () => {
+      // Silo switched files with a job running: cancel it rather than lose track of it (#276). The
+      // job was for the old file and can't be adopted into this one. Leaving the player keeps the job.
+      if (aiFileIdRef.current !== fileId) store.cancel();
+      store.dispose();
+      if (aiStore.current?.store === store) aiStore.current = null;
+    };
   }, [session, aiFileId]);
   useEffect(() => {
     if (!panel || hudTab !== "Subtitles" || aiStatusRequested.current) return;
@@ -2414,7 +2430,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
       {onDeckItems.length ? <div className="player-on-deck"><h3>On Deck</h3><div className="player-on-deck-row" data-slide="true"><div className="rail-strip">{onDeckItems.map(candidate => <button key={candidate.Id} data-tv-focusable="true" className="player-on-deck-card" onClick={() => { setUpNextCard(null); onPlayNext?.(candidate, 0); }}><span className="player-on-deck-art">{!hidesArt(candidate) && artUrl(session, candidate) ? <img src={artUrl(session, candidate)} alt="" /> : null}</span><strong>{candidate.SeriesName || candidate.Name}</strong><small>{candidate.ParentIndexNumber != null && candidate.IndexNumber != null ? `${episodeLabel(candidate.EpisodeLabels, candidate.AirDate, `S${candidate.ParentIndexNumber}·E${candidate.IndexNumber}`)} — ${candidate.Name}` : candidate.ProductionYear ?? ""}</small></button>)}</div></div></div> : null}
     </section> : null}
 
-    {subtitleSearch && aiFileId != null ? <SubtitleSearchDialog session={session} mediaFileId={aiFileId} defaultLanguage={subtitleSearch.language} onClose={closeSubtitleSearch} onDownloaded={refreshAfterSubtitleDownload} /> : null}
+    {subtitleSearch ? <SubtitleSearchDialog session={session} mediaFileId={subtitleSearch.fileId} defaultLanguage={subtitleSearch.language} onClose={closeSubtitleSearch} onDownloaded={refreshAfterSubtitleDownload} /> : null}
     {aiDialog && aiStatus && aiStore.current ? <AiTranslateDialog store={aiStore.current.store} status={aiStatus} defaultTargetLanguage={aiDialog.language} onClose={closeAiTranslate}
       subtitleSources={subtitles.filter(track => !/pgs|hdmv|dvd|vobsub|dvb/i.test(track.codec ?? "")).map((track): AiSource => ({ label: `${subtitleName(track)}${track.codec ? ` ${track.codec.toUpperCase()}` : ""}${track.source === "external" ? " (External)" : ""}`, index: track.combined_index, language: track.language ?? "" }))}
       audioSources={audioTracks.map((track, i): AiSource => ({ label: audioTrackDescription(track, i), index: track.index ?? i, language: track.language ?? "" }))} /> : null}
