@@ -79,8 +79,35 @@ function audioLayout(track: AudioTrack) {
   }
 }
 
+/** Words that mark a track title as the encoder's description, not a name (Android TV's `usefulAudioTitle`, #264). */
+const TECHNICAL_AUDIO_TERMS = ["atsc", "a/52", "ac-3", "e-ac-3", "eac3", "truehd", "dts", "aac", "flac"];
+
+/** A track title worth showing: "Commentary", not "ATSC A/52B (AC-3, E-AC-3)". */
+function usefulAudioTitle(track: AudioTrack) {
+  const title = track.title?.trim() || track.embedded_title?.trim();
+  if (!title) return undefined;
+  const lowered = title.toLowerCase();
+  return TECHNICAL_AUDIO_TERMS.some(term => lowered.includes(term)) ? undefined : title;
+}
+
+function namesLanguage(title: string, language?: string) {
+  const lowered = title.toLowerCase();
+  return lowered === languageName(language)?.toLowerCase() || lowered === cleanLanguage(language);
+}
+
 export function audioTitle(track: AudioTrack, ordinal: number) {
-  return languageName(track.language) ?? track.title?.trim() ?? track.embedded_title?.trim() ?? `Track ${ordinal + 1}`;
+  return languageName(track.language) ?? usefulAudioTitle(track) ?? `Track ${ordinal + 1}`;
+}
+
+/**
+ * A track's label in the player's audio picker, as Android TV builds it (`audioChoiceLabelForOrdinal`):
+ * "French · EAC3 · 5.1", then a useful title that adds something, then "Default" (#264).
+ */
+export function audioChoiceLabel(track: AudioTrack, ordinal: number) {
+  const summary = audioSummary(track, ordinal);
+  const title = usefulAudioTitle(track);
+  const qualifier = title && !summary.includes(title) && !namesLanguage(title, track.language) ? title : "";
+  return [summary, qualifier, track.default ? "Default" : ""].filter(Boolean).join(" · ");
 }
 
 function audioSummary(track: AudioTrack, ordinal: number) {
@@ -89,7 +116,7 @@ function audioSummary(track: AudioTrack, ordinal: number) {
 }
 
 function audioRowDetail(track: AudioTrack, ordinal: number) {
-  const title = track.title?.trim() ?? track.embedded_title?.trim();
+  const title = usefulAudioTitle(track);
   return [
     title && title !== audioTitle(track, ordinal) ? title : "",
     audioCodecLabel(track.codec),
