@@ -79,9 +79,12 @@ The link in it carries the app's version, the TV's model and webOS version, and 
 how playback went since Hopper started: whether the TV said it can show HDR, what Hopper told your
 server about the screen, and how the last few videos were delivered (for example played directly or
 converted, and the server's reason). The summary has no titles, server address, account or profile
-names, and is kept in the TV's memory only, until Hopper closes. The form opens with these filled
-in. Nothing is sent from the TV: the form opens on your phone, where you can edit or delete any of
-it, and only what you choose to send reaches GitHub.
+names, and is kept in the TV's memory only, until Hopper closes. Playback started from a phone signed in as
+another profile is left out. The form opens with these filled
+in. Nothing is sent from the TV. Because the details are part of the link, GitHub receives them when
+your phone opens it, even if you then delete them or never send the report; the dialog has a button
+to leave the playback summary out of the code before you scan it. On your phone you can edit or delete
+any of it, and only what you send becomes a public report.
 
 ## Children
 
