@@ -5,6 +5,8 @@ import { connectionStatus, holdConnectionDialog, NetworkError, onceReachable, re
 import type Hls from "hls.js";
 import { pinFocusedRailItem } from "../navigation/spatial";
 import { allowDirectPlay, playingFileId, isDirectPlay, allowDolbyAudio, pickedAudioIndex, playbackServerEnd, playbackServerEndNotice, setBufferingQualityMode, selectPlaybackVersion, getMarkers, isDolbyAudio, getTrickplay, getWatchDetail, playbackUrl, replanPlaybackV3, reportProgress, saveAudioPreference, saveSubtitlePreference, startPlaybackV3, stopPlayback, stopPlaybackKeepalive, type AudioTrack, type FileMarkers, subtitleUnplayable, type PlaybackChoices, type PlaybackFailure, type PlaybackPlan, type Quality, type SubtitleInventory, type Trickplay, type WatchDetail } from "../api/playback";
+import { notePlan, notePlaybackEvent } from "../core/playbackSummary";
+import { allowDirectPlay, degradationCodes, isDirectPlay, allowDolbyAudio, pickedAudioIndex, playbackServerEnd, playbackServerEndNotice, setBufferingQualityMode, selectPlaybackVersion, getMarkers, isDolbyAudio, getTrickplay, getWatchDetail, playbackUrl, replanPlaybackV3, reportProgress, saveAudioPreference, saveSubtitlePreference, startPlaybackV3, stopPlayback, stopPlaybackKeepalive, type AudioTrack, type FileMarkers, subtitleUnplayable, type PlaybackChoices, type PlaybackFailure, type PlaybackPlan, type Quality, type SubtitleInventory, type Trickplay, type WatchDetail } from "../api/playback";
 import { classifyPlaybackFailure } from "./playbackFailure";
 import type { HomeRail, Session, SiloItem } from "../types";
 import { getEffectiveSettings, putScopedSetting } from "../api/settings";
@@ -498,14 +500,20 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     hlsRef.current = null;
     console.info("[Hopper] installing playback-v3 plan", {
       delivery: next.plan.delivery,
+      reason: next.plan.decision_reason,
+      warnings: degradationCodes(next.plan),
       protocol: next.plan.stream.protocol,
       container: next.plan.stream.container,
       mimeType: next.plan.stream.mime_type,
       planId: next.plan.plan_id,
       streamUrl
     });
+    // A phone's borrowed sign-in plays as that phone's profile: its routes stay out of this TV's report (#269).
+    if (!session.temporary) notePlan(next.plan, degradationCodes(next.plan));
     clientDiagnostic("installing playback-v3 plan", {
       delivery: next.plan.delivery,
+      reason: next.plan.decision_reason,
+      warnings: degradationCodes(next.plan),
       protocol: next.plan.stream.protocol,
       container: next.plan.stream.container,
       mimeType: next.plan.stream.mime_type,
@@ -1663,6 +1671,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     // A file the TV would not play as it is: play it again over HLS, before any other recovery.
     if (isDirectPlay(active.plan)) {
       clientDiagnostic("direct play failed; starting again over HLS", { reason });
+      if (!session.temporary) notePlaybackEvent(`direct play failed, HLS instead: ${String(reason)}`);
       allowDirectPlay(false);
       setError("");
       void resumeAfterOutage(sourcePosition());
@@ -1677,6 +1686,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     if (failures.count > (dolby ? 2 : 1)) return false;
     const withoutDolby = dolby && failures.count === 2;
     clientDiagnostic("recovering the stream after a playback failure", { reason, classification: failure.classification, attempt: failures.count, withoutDolby });
+    if (!session.temporary) notePlaybackEvent(`stream failed (${failure.classification}), restart ${failures.count}${withoutDolby ? " without Dolby audio" : ""}: ${String(reason)}`);
     setError("");
     if (withoutDolby) {
       allowDolbyAudio(false);
@@ -2448,6 +2458,8 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
             <div className="player-hud-readonly"><span>Route</span><strong>{plan?.delivery || "—"}</strong></div>
             <div className="player-hud-readonly"><span>Protocol</span><strong>{plan?.stream.protocol?.toUpperCase() || "—"}</strong></div>
             {plan?.stream.container ? <div className="player-hud-readonly"><span>Container</span><strong>{plan.stream.container.toUpperCase()}</strong></div> : null}
+            {plan?.decision_reason ? <div className="player-hud-readonly"><span>Reason</span><strong>{plan.decision_reason.replace(/_/g, " ")}</strong></div> : null}
+            {degradationCodes(plan).map(code => <div key={code} className="player-hud-readonly"><span>Warning</span><strong>{code.replace(/_/g, " ")}</strong></div>)}
           </div>
           <div><div className="player-hud-eyebrow">Playback</div>
             {playerStats.resolution ? <div className="player-hud-readonly"><span>Resolution</span><strong>{playerStats.resolution}</strong></div> : null}

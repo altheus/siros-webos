@@ -75,9 +75,16 @@ Hopper keeps a short log on the TV to help when something goes wrong. It is neve
 and Hopper does not send crash reports or usage data anywhere.
 
 Settings → Diagnostics → Report a Problem shows a QR code for Hopper's bug report form on GitHub.
-The link in it carries the app's version and the TV's model and webOS version, read from the TV, so
-the form opens with them filled in. Nothing is sent from the TV: the form opens on your phone, and
-only what you choose to send reaches GitHub.
+The link in it carries the app's version, the TV's model and webOS version, and a short summary of
+how playback went since Hopper started: whether the TV said it can show HDR, what Hopper told your
+server about the screen, and how the last few videos were delivered (for example played directly or
+converted, and the server's reason). The summary has no titles, server address, account or profile
+names, and is kept in the TV's memory only, until Hopper closes. Playback started from a phone signed in as
+another profile is left out. The form opens with these filled
+in. Nothing is sent from the TV. Because the details are part of the link, GitHub receives them when
+your phone opens it, even if you then delete them or never send the report; the dialog has a button
+to leave the playback summary out of the code before you scan it. On your phone you can edit or delete
+any of it, and only what you send becomes a public report.
 
 ## Children
 

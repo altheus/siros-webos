@@ -4815,6 +4815,11 @@ html[data-accent="true"] .settings-toggle.is-on:not(:focus) strong { opacity: 1;
 .settings-privacy-dialog p { margin: 0; max-width: 620px; font-size: 1.625rem; line-height: 36px; color: rgba(255,255,255,.7); }
 .settings-privacy-dialog strong { font-size: 1.5rem; font-weight: calc(500 + var(--font-weight-boost)); }
 .settings-privacy-qr { width: 320px; height: 320px; background: white; padding: 10px; border-radius: 8px; }
+.settings-privacy-qr.is-large { width: 560px; height: 560px; }
+/* The large code beside the text, so the dialog fits on a 1080p screen (#269). */
+.settings-privacy-dialog.is-wide { width: 1480px; max-width: 92vw; grid-template-columns: 580px 1fr; column-gap: 48px; justify-items: start; align-items: center; text-align: left; }
+.settings-privacy-dialog.is-wide .settings-privacy-qr { grid-column: 1; grid-row: 1 / span 6; }
+.settings-privacy-dialog.is-wide > :not(.settings-privacy-qr) { grid-column: 2; }
 .tv-button.destructive { color: #D22F3F; }
 .tv-button.destructive:focus { background: #D22F3F; color: #fff; }
 
