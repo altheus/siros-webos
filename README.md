@@ -87,12 +87,12 @@ Hopper is an independent, community-built client. It is not affiliated with or e
 - A screensaver when the TV sits idle: artwork from your library, with each title's name revealed a few seconds later, so you can guess it first. Settings → General → Screensaver sets the delay or turns it off.
 - If the server can't be reached, Hopper says so, keeps trying, and carries on when it answers: screens load again and a video resumes where it stopped. If the server ends your sign-in, you return to the sign-in screen for the same server.
 - Settings for General, Playback, Subtitles, Diagnostics and Server, laid out like the official Android TV client.
-- Diagnostics stay on the TV. Logs can be viewed or exported, and are never uploaded. Report a Problem shows a QR code that opens the bug report form on your phone with the app version and TV model filled in.
+- Diagnostics stay on the TV. Logs can be viewed or exported, and are never uploaded. Report a Problem shows a QR code that opens the bug report form on your phone with the app version, TV model and a short summary of recent playback (no titles or server details) filled in.
 - Your sign-in is stored encrypted on the TV, and your password is never stored.
 
 ## Known limitations
 
-- **Audiobooks** play in the video player. Multi-part books don't have one continuous timeline yet, and bookmarks are missing.
+- **Music and audiobooks** play in the video player, with a now-playing view (cover art, title and progress) in place of a picture. There is no queue, artist or album view, because Silo doesn't offer that information to apps yet. Multi-part books don't have one continuous timeline yet, and bookmarks are missing.
 - **TV models:** Hopper needs webOS 6 (2021 TVs) or later. Playback has been tested on one LG TV (webOS 22). Other webOS versions and codecs haven't been fully tested, and webOS 6 hasn't been tried on a TV yet.
 - **Phone remote:** the phone can't open Hopper on the TV, and can't start a title while the TV shows the profile picker or uses a different Silo server. The connection between phone and TV isn't encrypted, as with Silo's other TV apps.
 - **Connection errors:** the connection-lost and signed-out screens have been tested in a desktop browser only, not yet on a TV.
