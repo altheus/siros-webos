@@ -1,7 +1,7 @@
 import { localDolbyVisionEnabled, localHdrEnabled } from "../core/playerSettings";
 import { displayHdrDetail, displayHdrEvidence, displayHdrReady, displaySupportsHdr } from "../platform/displayHdr";
 import { advertisableDolbyVisionProfiles } from "../platform/dolbyVision";
-import { probeAudioFileCodecs, probePlaybackCapabilities } from "../platform/capabilities";
+import { mediaAudioTracksSupported, probeAudioFileCodecs, probePlaybackCapabilities } from "../platform/capabilities";
 import { clientIdentity } from "../platform/device";
 import type { Session, SiloItem } from "../types";
 import { getDeviceId } from "../platform/device";
@@ -181,6 +181,28 @@ export function playingVersion<T extends { file_id: number }>(versions: readonly
   return same(requested?.file_id) ? requested : versions?.find(file => same(file.file_id)) ?? requested;
 }
 export const isDirectPlay = (plan: PlaybackPlan | undefined) => plan?.delivery === "original_http";
+
+/**
+ * Direct play of a non-default audio track (#265). With `client_selected_audio_track_v1` on
+ * `original_http`, Silo sends the file untouched for any track and Hopper turns the chosen one on in
+ * the TV's player (`audioTracks`), instead of Silo remuxing the file over HLS. Only claimed where
+ * the player has `audioTracks`.
+ */
+export const CLIENT_SELECTED_AUDIO_CLAIM = "client_selected_audio_track_v1";
+
+/**
+ * The TV player's audio track for Silo's track `index`, or null when it can't be told. webOS 22
+ * lists only the tracks it can decode (a TrueHD track is left out), so when the counts differ the
+ * player's list is matched against Silo's direct-play codecs in order. Anything else is ambiguous.
+ */
+export function elementAudioTrack(tracks: Array<Pick<AudioTrack, "codec">>, elementCount: number, index: number): number | null {
+  if (!Number.isInteger(index) || index < 0 || index >= tracks.length) return null;
+  if (elementCount === tracks.length) return index;
+  const playable = tracks.map((track, i) => ({ codec: (track.codec ?? "").toLowerCase(), i })).filter(track => DIRECT_PLAY_AUDIO.includes(track.codec)).map(track => track.i);
+  if (playable.length !== elementCount) return null;
+  const at = playable.indexOf(index);
+  return at >= 0 ? at : null;
+}
 export const isDolbyAudio = (codec?: string) => /^(e?-?ac-?3|ec-3)$/i.test(codec ?? "");
 
 /** A file with audio and no video: a music track or an audiobook (#280). */
@@ -230,7 +252,7 @@ function snapshot(audioOnly = false) {
   const audioFile = audioOnly ? audioFileDirectPlay(probeAudioFileCodecs()) : null;
   const direct = !directPlayAllowed ? unavailable
     : audioFile ? { ...delivery(audioFile.containers), video_codecs: [], audio_decode_codecs: audioFile.codecs }
-    : { ...delivery(DIRECT_PLAY_CONTAINERS), video_codecs: video.filter(codec => DIRECT_PLAY_VIDEO.includes(codec)), audio_decode_codecs: audio.filter(codec => DIRECT_PLAY_AUDIO.includes(codec)) };
+    : { ...delivery(DIRECT_PLAY_CONTAINERS), video_codecs: video.filter(codec => DIRECT_PLAY_VIDEO.includes(codec)), audio_decode_codecs: audio.filter(codec => DIRECT_PLAY_AUDIO.includes(codec)), validated_claims: mediaAudioTracksSupported() ? [CLIENT_SELECTED_AUDIO_CLAIM] : [] };
   const hdrOutput = localHdrEnabled() && displaySupportsHdr();
   const dolbyProfiles = advertisableDolbyVisionProfiles(localDolbyVisionEnabled());
   const hdr_details = { hdr10: hdrOutput, hdr10_plus: false, hlg: hdrOutput, dolby_vision_profiles: dolbyProfiles.map(entry => entry.profile), ...(dolbyProfiles.length ? { dolby_vision_profile_levels: dolbyProfiles } : {}) };

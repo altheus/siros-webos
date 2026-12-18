@@ -50,6 +50,14 @@ export function probeAudioFileCodecs(): string[] {
   return Object.entries(AUDIO_FILE_TESTS).filter(([, mime]) => audio.canPlayType(mime) !== "").map(([name]) => name);
 }
 
+/**
+ * Whether the TV's player lists a direct-played file's audio tracks (`HTMLMediaElement.audioTracks`)
+ * so one can be chosen in place (#265). webOS 22 has it; Chrome on a desktop only behind a flag.
+ */
+export function mediaAudioTracksSupported(): boolean {
+  return typeof HTMLMediaElement !== "undefined" && "audioTracks" in HTMLMediaElement.prototype;
+}
+
 export function probePlaybackCapabilities(): WebOsPlaybackCapabilities {
   const video = document.createElement("video");
   const codecs: Record<string, boolean> = {};
