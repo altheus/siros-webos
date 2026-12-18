@@ -7,9 +7,10 @@ import { playbackSummaryLines } from "../core/playbackSummary";
 import QRCode from "qrcode";
 import { serverRegistry } from "../core/serverRegistry";
 import { setCardOverlaysEnabled, useCardOverlays } from "../core/cardOverlayStore";
-import { clearDeviceSubtitleAppearance, clearScopedSetting, clearSetting, DEFAULT_SUBTITLE_APPEARANCE, getAccountRole, getEffectiveSettings, getMetadataAiAvailable, getSettingsContract, supportsTextOpacity, putProfileSubtitleAppearance, isClientLocal, putDeviceSubtitleAppearance, putScopedSetting, putSetting } from "../api/settings";
+import { clearDeviceSubtitleAppearance, clearDeviceSubtitleBrightness, clearScopedSetting, clearSetting, getSubtitleBrightness, putSubtitleBrightness, DEFAULT_SUBTITLE_APPEARANCE, getAccountRole, getEffectiveSettings, getMetadataAiAvailable, getSettingsContract, supportsTextOpacity, putProfileSubtitleAppearance, isClientLocal, putDeviceSubtitleAppearance, putScopedSetting, putSetting } from "../api/settings";
 import { SUBTITLE_APPEARANCE_CHOICES, settingsAppearanceChoices, subtitleChoiceLabel } from "../core/subtitleStyle";
 import type { SettingDefinition, SettingOption, SettingsContract, SubtitleAppearance } from "../api/settings";
+import { brightnessChoices, dimmedRgba, isDefaultBrightness, DEFAULT_SUBTITLE_BRIGHTNESS, SUBTITLE_BRIGHTNESS_KEY, SUBTITLE_RANGE_LABELS, SUBTITLE_RANGES, type SubtitleBrightness, type SubtitleRange } from "../core/subtitleBrightness";
 import { loadPreferredResolution } from "../api/playback";
 import { getPlaybackConnection, resetLearnedLimit, runSpeedTest } from "../api/playbackConnection";
 import type { PlaybackConnection } from "../api/playbackConnection";
@@ -373,6 +374,9 @@ export function SettingsScreen({
     void deviceCaptioningAppearance(subtitleAppearance).then(value => { if (alive) setPreviewAppearance(value); });
     return () => { alive = false; };
   }, [subtitleMatchesDevice, subtitleAppearance]);
+  // Subtitle brightness per dynamic range (#262); null until read, and on a server without it.
+  const [brightness, setBrightness] = useState<{ value: SubtitleBrightness; deviceOnly: boolean } | null>(null);
+  const [brightnessRange, setBrightnessRange] = useState<SubtitleRange>("sdr");
   const [posterSize, setPosterSize] = useState("standard");
   const [sources, setSources] = useState<Map<string, string>>(new Map());
   const [connection, setConnection] = useState<PlaybackConnection | null>(null);
@@ -435,7 +439,10 @@ export function SettingsScreen({
         setLoadError("");
         setRetrying(false);
         setContract(loadedContract);
-        const resolved = new Map(Array.from(effective.entries()).map(([key, entry]) => [key, entry.value]));
+        if (loadedContract.definitions.some(definition => definition.key === SUBTITLE_BRIGHTNESS_KEY)) {
+          void getSubtitleBrightness(session).then(result => { if (alive && result.known) setBrightness({ value: result.value, deviceOnly: result.deviceOnly }); });
+        }
+        const resolved =new Map(Array.from(effective.entries()).map(([key, entry]) => [key, entry.value]));
         setSources(new Map(Array.from(effective.entries()).map(([key, entry]) => [key, entry.source ?? ""])));
         const local = readLocalSettings();
         for (const definition of loadedContract.definitions) {
@@ -1109,6 +1116,54 @@ export function SettingsScreen({
     } catch (reason) { setError(reason instanceof Error ? reason.message : "Could not reset subtitle appearance."); }
   }
 
+  async function saveBrightness(value: SubtitleBrightness, focusKey: string) {
+    if (!brightness) return;
+    const previous = brightness;
+    setBrightness({ ...brightness, value });
+    try { await putSubtitleBrightness(session, value, brightness.deviceOnly); }
+    catch { setBrightness(previous); setError("Couldn't save subtitle brightness. Try again."); }
+    refocus(focusKey);
+  }
+  function pickBrightness(range: SubtitleRange) {
+    if (!brightness) return;
+    setBrightnessRange(range);
+    const current = brightness.value[range];
+    const returnKey = `subtitle-brightness-${range}`;
+    setPicker({ title: `${SUBTITLE_RANGE_LABELS[range]} Brightness`, choices: brightnessChoices(current).map(value => ({ label: `${value}%`, value })), current, returnKey, onPick: value => { setPicker(null); void saveBrightness({ ...brightness.value, [range]: Number(value) }, returnKey); } });
+  }
+  async function toggleBrightnessDeviceOnly() {
+    if (!brightness) return;
+    try {
+      if (!brightness.deviceOnly) {
+        await putSubtitleBrightness(session, brightness.value, true);
+        setBrightness({ ...brightness, deviceOnly: true });
+      } else {
+        // Back to the profile's brightness, which may differ from this TV's.
+        await clearDeviceSubtitleBrightness(session);
+        const restored = await getSubtitleBrightness(session);
+        setBrightness({ value: restored.value, deviceOnly: restored.deviceOnly });
+      }
+    } catch { setError("Couldn't save subtitle brightness. Try again."); }
+  }
+
+  /** Brightness per dynamic range (#262), laid out as Android TV's: the preview follows the focused range. */
+  function renderSubtitleBrightness() {
+    if (!brightness) return null;
+    // "Use Device Settings" draws the TV's own caption style, at full brightness.
+    const enabled = !subtitleMatchesDevice;
+    const pv = previewAppearance ?? subtitleAppearance;
+    const percent = enabled ? brightness.value[brightnessRange] : 100;
+    const rowProps = (key: string, extra = "") => ({ "data-tv-focusable": enabled ? "true" : undefined, "data-setting-key": key, disabled: !enabled, className: `option-row settings-row${extra}${enabled ? "" : " is-dim"}` });
+    const canReset = enabled && !isDefaultBrightness(brightness.value);
+    return <><section className="settings-group"><h3>Brightness</h3>
+      <div className="subtitle-settings-preview subtitle-brightness-preview"><span className="subtitle-preview-range">{SUBTITLE_RANGE_LABELS[brightnessRange]}</span><span style={{ color: dimmedRgba(pv.fontColor, percent, pv.textOpacity), fontFamily: pv.fontFamily, fontSize: "1.5rem" }}>Subtitles will look like this</span></div>
+      {SUBTITLE_RANGES.map(range => <button key={range} {...rowProps(`subtitle-brightness-${range}`)} onFocus={() => setBrightnessRange(range)} onClick={() => pickBrightness(range)}><span>{SUBTITLE_RANGE_LABELS[range]} Brightness</span><strong>{brightness.value[range]}%</strong></button>)}
+      <button {...rowProps("subtitle-brightness-device-only", ` settings-toggle${brightness.deviceOnly ? " is-on" : ""}`)} aria-pressed={brightness.deviceOnly} onClick={() => void toggleBrightnessDeviceOnly()}><span>Only on This Device</span><strong aria-hidden="true">{brightness.deviceOnly ? "On" : "Off"}</strong></button>
+      <button data-tv-focusable={canReset ? "true" : undefined} data-setting-key="subtitle-brightness-reset" disabled={!canReset} className={`option-row settings-row settings-destructive${canReset ? "" : " is-dim"}`} onClick={() => void saveBrightness(DEFAULT_SUBTITLE_BRIGHTNESS, `subtitle-brightness-${brightnessRange}`)}><span>Reset Brightness</span></button>
+    </section>
+    <p className="settings-footer">Dims subtitles without making them transparent. Subtitles the server draws into the picture aren't dimmed. {brightness.deviceOnly ? "Brightness is saved only on this device. Other devices use the profile’s settings." : "Brightness is saved for this profile on all devices."}</p></>;
+  }
+
   function renderSubtitleAppearance() {
     if (!appearanceDefinition) return null;
     const a = subtitleAppearance;
@@ -1238,7 +1293,7 @@ export function SettingsScreen({
       </section>
     ) : <LoadingState />;
   } else if (category === "subtitles") {
-    pane = <>{renderGroups(keysByCategory.subtitles)}{renderSubtitleAppearance()}</>;
+    pane = <>{renderGroups(keysByCategory.subtitles)}{renderSubtitleAppearance()}{renderSubtitleBrightness()}</>;
   } else if (category === "general") {
     pane = <>{renderProfileLaunch()}{renderHomeSections()}{renderAccent()}{renderCardPresentation()}{renderTitleArt()}{renderThemeMusic()}{renderScreensaver()}{renderGroups(keysByCategory.general)}</>;
   } else {
