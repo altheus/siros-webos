@@ -74,8 +74,16 @@ function readAll(): ServerEntry[] {
       const key = secretsKey(stored.url, account.id);
       // Until the move to per-account keys is stored, the old copy is under the server URL.
       const secrets = secretsFor(key) ?? (account.id === legacyAccountId(stored) ? secretsFor(stored.url) : undefined);
-      // Plain tokens are still on the account where secure storage is unavailable.
-      const session: Session = { ...account.session, ...secrets, accessToken: secrets?.accessToken ?? account.session.accessToken ?? "" };
+      // Plain tokens are on the account only while the encrypted copy can't be relied on, so
+      // where both exist the plain one is newer (a refresh after a failed encrypted write).
+      const plain = account.session;
+      const session: Session = {
+        ...plain,
+        ...secrets,
+        refreshToken: plain.refreshToken || secrets?.refreshToken,
+        profileToken: plain.profileToken || secrets?.profileToken,
+        accessToken: secrets?.accessToken || plain.accessToken || ""
+      };
       if (!session.refreshToken && !session.accessToken) {
         if (!secureStorageAvailable()) unreadable.set(key, account.session);
         return { ...account, session: undefined };

@@ -210,9 +210,10 @@ export default function App() {
   useEffect(() => subscribeReload(() => setConnectionEpoch(epoch => epoch + 1)), []);
   // Android TvAppNavigation: when the server refuses the sign-in for good, go back to sign-in
   // for the same server and say why. The saved server stays.
-  useEffect(() => subscribeSessionExpired((serverUrl) => {
+  useEffect(() => subscribeSessionExpired((serverUrl, userId) => {
     const current = sessionRef.current;
-    if (!current || current.serverUrl.trim().replace(/\/+$/, "") !== serverUrl) return;
+    // Another account on the server (#181) ending leaves this one signed in.
+    if (!current || current.serverUrl.trim().replace(/\/+$/, "") !== serverUrl || current.userId !== userId) return;
     setSignedOutOf(serverRegistry.active()?.name ?? "the server");
     setSession(null);
     setNavigationRestored(false);

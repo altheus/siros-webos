@@ -72,6 +72,15 @@ describe("sign-ins saved before accounts (#181)", () => {
     expect(serverRegistry.active()!.session?.refreshToken).toBe("old-refresh");
   });
 
+  it("prefer plain tokens to an older sealed copy, after an encrypted write failed", async () => {
+    savePreAccounts({ plainTokens: true });
+    store.secrets.set(URL_A, { refreshToken: "stale-sealed" });
+    expect(serverRegistry.active()!.session?.refreshToken).toBe("plain-refresh");
+    await migrateSignIns();
+    const account = stored()[0].accounts[0];
+    expect(store.secrets.get(`${URL_A}#${account.id}`)?.refreshToken).toBe("plain-refresh");
+  });
+
   it("move plain tokens into secure storage", async () => {
     savePreAccounts({ plainTokens: true });
     await migrateSignIns();

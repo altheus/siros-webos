@@ -82,7 +82,7 @@ function expireSession(session: Session) {
   const saved = savedSession(session);
   if (!saved || saved.refreshToken !== session.refreshToken) return;
   serverRegistry.clearSession(session.serverUrl, session.userId);
-  publishSessionExpired(session.serverUrl);
+  publishSessionExpired(session.serverUrl, session.userId);
 }
 
 /**

@@ -44,7 +44,7 @@ let installed = false;
 const statusListeners = new Set<Listener>();
 const reloadListeners = new Set<Listener>();
 const holdListeners = new Set<Listener>();
-const expiryListeners = new Set<(serverUrl: string) => void>();
+const expiryListeners = new Set<(serverUrl: string, userId: string) => void>();
 
 const normalize = (url: string) => url.trim().replace(/\/+$/, "");
 
@@ -211,12 +211,12 @@ export function subscribeDialogHold(listener: Listener): () => void {
 }
 
 /** The server refused this sign-in for good (its refresh token was rejected). */
-export function publishSessionExpired(serverUrl: string) {
+export function publishSessionExpired(serverUrl: string, userId: string) {
   const url = normalize(serverUrl);
-  [...expiryListeners].forEach(listener => listener(url));
+  [...expiryListeners].forEach(listener => listener(url, userId));
 }
 
-export function subscribeSessionExpired(listener: (serverUrl: string) => void): () => void {
+export function subscribeSessionExpired(listener: (serverUrl: string, userId: string) => void): () => void {
   expiryListeners.add(listener);
   return () => { expiryListeners.delete(listener); };
 }
