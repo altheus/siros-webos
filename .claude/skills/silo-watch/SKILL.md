@@ -62,7 +62,7 @@ For each item they approve, open an issue:
 
 - Title: what Hopper should do, in Hopper's terms ("Show movie box sets on Details and in search"), not the upstream commit title.
 - Body: what upstream added, with links to the upstream PRs and the contract changes; what Hopper has today, with `file:line`; what it would take; how it could be checked (build, browser, live server, TV).
-- Labels: `upstream`, the matching `area: …` labels, and `bug` or `enhancement`. Add `needs: live server` or `needs: tv` when that's the only way to finish it. No milestone: the maintainer places it.
+- Labels: `upstream`, the matching `area: …` labels, and `bug` or `enhancement`. Add `needs: live server` or `needs: tv` when that's the only way to finish it. Milestone: v1.2, where new work goes; the maintainer moves it if it belongs elsewhere.
 - **Breaks Hopper** items also get `bug`; say so to the maintainer, because they may need to go in before the next release.
 
 Run issue text through the `unslop` skill before posting.
