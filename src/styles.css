@@ -5875,3 +5875,7 @@ html[data-poster-size="large"] .rail-track.wide-rail { grid-auto-columns: clamp(
   animation: app-notice-in 200ms ease-out;
 }
 @keyframes app-notice-in { from { opacity: 0; } to { opacity: 1; } }
+
+/* Subtitle brightness (#262): the preview names the range it stands for. */
+.subtitle-brightness-preview { position: relative; }
+.subtitle-preview-range { position: absolute; top: 14px; left: 18px; font-size: 1.25rem; color: rgba(255,255,255,.6); }
