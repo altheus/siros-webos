@@ -23,6 +23,9 @@ export type TemporaryLane = {
   onRefused(): void;
 };
 
+/** One later episode of a multi-episode file (#261): its own number, title and description. */
+export type SpannedEpisode = { Id: string; IndexNumber: number; Name: string; Overview?: string };
+
 export type SiloItem = {
   Id: string;
   Name: string;
@@ -32,6 +35,10 @@ export type SiloItem = {
   SeasonName?: string;
   ParentIndexNumber?: number;
   IndexNumber?: number;
+  /** The last episode a multi-episode file plays (S12E15-E16 gives 16); absent for one episode (#261). */
+  IndexNumberEnd?: number;
+  /** The later episodes that file plays, listed here instead of as rows of their own (#261). */
+  SpannedEpisodes?: SpannedEpisode[];
   ProductionYear?: number;
   DateAdded?: string;
   ReleaseDate?: string;

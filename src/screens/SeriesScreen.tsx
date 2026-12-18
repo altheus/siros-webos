@@ -9,6 +9,7 @@ import { PlaybackOptionsDialog, PlaybackSummary, useWatchDetail } from "../compo
 import { GearIcon, MoreIcon, PlayIcon, RestartIcon, WatchlistIcon, TranslateIcon } from "../components/icons";
 import { MediaRail } from "../components/MediaRail";
 import { ExpandableOverview } from "../components/ExpandableOverview";
+import { anchorOf, combinedOverview, episodeCount, rangeEnd, rangeSuffix } from "../core/episodeRange";
 import { claimAutoTranslation, hasMachineTranslatedOverview, releaseAutoTranslation, runDescriptionTranslation } from "../core/descriptionTranslation";
 import { useMetadataAiOnView } from "./useMetadataAiOnView";
 import { ArtworkImage } from "../components/ArtworkImage";
@@ -50,7 +51,7 @@ function seasonLabel(season: SiloItem) {
 }
 
 function code(episode: SiloItem) {
-  return episodeLabel(episode.EpisodeLabels, episode.AirDate, `S${episode.ParentIndexNumber ?? 0}:E${episode.IndexNumber ?? 0}`);
+  return episodeLabel(episode.EpisodeLabels, episode.AirDate, `S${episode.ParentIndexNumber ?? 0}:E${episode.IndexNumber ?? 0}${rangeSuffix(episode)}`);
 }
 
 function captionTitle(episode: SiloItem) {
@@ -63,7 +64,7 @@ function captionTitle(episode: SiloItem) {
   const season = String(episode.ParentIndexNumber ?? 0).padStart(2, "0");
   const number = String(episode.IndexNumber ?? 0).padStart(2, "0");
   if (labelsByAirDate(episode.EpisodeLabels)) return episodeLabel(episode.EpisodeLabels, episode.AirDate, `S${season}E${number}`);
-  return `S${season}E${number} · ${episode.Name}`;
+  return `S${season}E${number}${rangeSuffix(episode, 2)} · ${episode.Name}`;
 }
 
 function airDate(episode: SiloItem) {
@@ -209,7 +210,8 @@ export function SeriesScreen({ session, series, initialEpisode, onPlayEpisode, o
     if (restoreCastIndex != null) { entryHandled.current = true; return; }
     entryHandled.current = true;
     nextUpRef.current = initialEpisode ? undefined : nextUp;
-    const target = initialEpisode ? allEpisodes.find(episode => episode.Id === initialEpisode.Id) : undefined;
+    // An episode folded into another row's video (#261) is found as that row.
+    const target = initialEpisode ? allEpisodes.find(episode => episode.Id === initialEpisode.Id) ?? anchorOf(allEpisodes, initialEpisode.Id) : undefined;
     if (target && target.ParentIndexNumber != null) {
       setMode(String(target.ParentIndexNumber));
       setFocusedEpisodeId(target.Id);
@@ -349,7 +351,8 @@ export function SeriesScreen({ session, series, initialEpisode, onPlayEpisode, o
   const synopsis = focusedEpisode
     ? hidesEpisodeOverview(focusedEpisode, spoilerPreferences) ? "" : [focusedEpisode.Name, focusedEpisode.Overview ?? ""].filter(Boolean).join(" · ")
     : show.Overview ?? "";
-  const overviewText = (focusedEpisode ? focusedEpisode.Overview : show.Overview) || synopsis;
+  // A multi-episode file whose episodes have their own descriptions shows them all in the full text (#261).
+  const overviewText = (focusedEpisode ? combinedOverview(focusedEpisode) ?? focusedEpisode.Overview : show.Overview) || synopsis;
   // The description shown is the focused episode's or the series': label it when the server machine-translated it.
   const machineTranslated = Boolean(synopsis) && (focusedEpisode
     ? hasMachineTranslatedOverview(focusedEpisode.MachineTranslatedFields)
@@ -357,7 +360,7 @@ export function SeriesScreen({ session, series, initialEpisode, onPlayEpisode, o
   const showTranslateButton = !focusedEpisode && Boolean(show.PendingTranslationLanguage) && (onView === "button" || translation !== "idle");
   const metaTokens = [
     focusedEpisode
-      ? [focusedEpisode.ParentIndexNumber === 0 ? "Specials" : `Season ${focusedEpisode.ParentIndexNumber}`, airDateLabel(focusedEpisode.EpisodeLabels, focusedEpisode.AirDate) ? "" : `Episode ${focusedEpisode.IndexNumber ?? ""}`].filter(Boolean).join(" · ")
+      ? [focusedEpisode.ParentIndexNumber === 0 ? "Specials" : `Season ${focusedEpisode.ParentIndexNumber}`, airDateLabel(focusedEpisode.EpisodeLabels, focusedEpisode.AirDate) ? "" : rangeEnd(focusedEpisode) != null ? `Episodes ${focusedEpisode.IndexNumber}–${rangeEnd(focusedEpisode)}` : `Episode ${focusedEpisode.IndexNumber ?? ""}`].filter(Boolean).join(" · ")
       : ["TV Show", ...(show.Genres ?? []).slice(0, 2)].filter(Boolean).join(" · "),
     focusedEpisode ? [airDate(focusedEpisode), runtime(focusedEpisode.RuntimeMinutes)].filter(Boolean).join(" · ")
       : [show.ProductionYear ? String(show.ProductionYear) : "", seasonCount ? `${seasonCount} ${seasonCount === 1 ? "Season" : "Seasons"}` : ""].filter(Boolean).join(" · ")
@@ -591,7 +594,8 @@ function EpisodeCard({ session, episode, current, onFocus, onOpen, onSetWatched,
   const image = imageUrl(session, episode);
   const progress = Math.max(0, Math.min(100, episode.UserData?.PlayedPercentage ?? 0));
   const watched = isWatched(episode);
-  const meta = [airDate(episode), runtime(episode.RuntimeMinutes)].filter(Boolean).join(" · ");
+  const parts = episodeCount(episode);
+  const meta = [parts ? `${parts} episodes` : "", airDate(episode), runtime(episode.RuntimeMinutes)].filter(Boolean).join(" · ");
   const [menuOpen, setMenuOpen] = useState(false);
   const [menuFavorite, setMenuFavorite] = useState(false);
   const cardRef = useRef<HTMLButtonElement>(null);

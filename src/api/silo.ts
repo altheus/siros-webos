@@ -261,6 +261,8 @@ type NativeItem = Record<string, unknown> & {
   series_title?: string;
   season_number?: number;
   episode_number?: number;
+  episode_number_end?: number;
+  spanned_episodes?: Array<{ content_id?: string; episode_number?: number; title?: string; overview?: string }>;
   episode_count?: number;
   season_count?: number;
   air_date?: string;
@@ -504,6 +506,11 @@ function toItem(item: NativeItem): SiloItem {
     SeriesId: item.series_id == null ? undefined : String(item.series_id),
     ParentIndexNumber: item.season_number,
     IndexNumber: item.episode_number ?? (itemType(item.type ?? item.media_type) === "Season" ? item.season_number : undefined),
+    // A multi-episode file (#261): only the season's episode list sends these.
+    IndexNumberEnd: typeof item.episode_number_end === "number" && typeof item.episode_number === "number" && item.episode_number_end > item.episode_number ? item.episode_number_end : undefined,
+    SpannedEpisodes: item.spanned_episodes?.length
+      ? item.spanned_episodes.filter(part => part.content_id && typeof part.episode_number === "number").map(part => ({ Id: String(part.content_id), IndexNumber: part.episode_number as number, Name: part.title ?? "", Overview: part.overview }))
+      : undefined,
     ProductionYear: item.release_year ?? item.year,
     DateAdded: item.added_at ?? item.date_added,
     ReleaseDate: item.sort_metrics?.release_date ?? item.release_date,
