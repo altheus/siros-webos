@@ -224,7 +224,8 @@ export const serverRegistry = {
     }
     account.session = session;
     account.userId = session.userId || account.userId;
-    account.username = session.username || account.username;
+    // Kept once set: choosing a profile puts the profile's name in the session's username.
+    account.username = account.username || session.username || "";
     if (activate) {
       account.lastUsedAt = Date.now();
       entry.activeAccountId = account.id;

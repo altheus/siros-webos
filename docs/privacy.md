@@ -19,9 +19,9 @@ below. The developer of Hopper receives no data from the app.
 Kept in the app's storage on the TV, and nowhere else:
 
 - the addresses of the Silo servers you add, and which one is in use;
-- your sign-in for each server: account and profile identifiers and the tokens that keep you
-  signed in. Where the TV supports it, the tokens are encrypted with a key that never leaves
-  the TV;
+- your sign-in for each account you add, on each server: account and profile identifiers and
+  the tokens that keep you signed in. Where the TV supports it, the tokens are encrypted with
+  a key that never leaves the TV;
 - a random identifier for this TV, created on first launch, so your server can tell your
   devices apart;
 - the names and identifiers of the phones you allow to control the TV (see "Phone remote"
@@ -31,7 +31,9 @@ Kept in the app's storage on the TV, and nowhere else:
 - each server's accent colour, so the app shows it straight away at launch, and the accent colour
   each profile picks in Settings.
 
-Signing out removes that server's sign-in. Deleting the app, or its data, removes all of it.
+Signing out of an account removes its sign-in, ends that session on the server, and clears the
+preferences and accent colours kept for its profiles. Deleting the app, or its data, removes all
+of it.
 
 ## What Hopper sends to your Silo server
 
@@ -63,7 +65,7 @@ server is up to its operator. For the Silo server software, see
   can see it. A phone connects to the TV directly; that connection isn't encrypted, as with
   Silo's other TV apps, and stays on your local network. The first time a phone connects, the TV
   asks whether to allow it. The TV keeps the name and identifier of each phone you allow, so it
-  can let that phone in next time; Settings → Server lists them and forgets them. Because the
+  can let that phone in next time; Settings → Accounts lists them and forgets them. Because the
   connection isn't encrypted, a device that can watch your network traffic could copy an allowed
   phone's identifier. When a phone starts a title for its own profile, the TV asks your server
   for a temporary sign-in to that profile, which the phone approves. It is kept in memory only,

@@ -3,7 +3,7 @@
  * connects it to the bundled service (the sockets) and to the player (state and commands).
  * App.tsx starts and configures it; PlayerScreen registers itself as the player.
  */
-import { cancelDeviceLogin, getDeviceLoginCapability, logoutTemporary, pollDeviceLogin, startRemotePlaybackLogin } from "../api/deviceLogin";
+import { cancelDeviceLogin, getDeviceLoginCapability, logoutSession, pollDeviceLogin, startRemotePlaybackLogin } from "../api/deviceLogin";
 import { getServerIdentity, settleTemporaryRefresh } from "../api/silo";
 import { allowPhone, forgetAllPhones, forgetPhone, isPhoneAllowed } from "../core/allowedPhones";
 import { serverRegistry } from "../core/serverRegistry";
@@ -308,7 +308,7 @@ export function startRemoteControl(options: RemoteControlOptions): () => void {
       start: startRemotePlaybackLogin,
       poll: pollDeviceLogin,
       cancel: cancelDeviceLogin,
-      logout: logoutTemporary,
+      logout: session => logoutSession(session).then(() => undefined),
       settle: settleTemporaryRefresh
     },
     send,

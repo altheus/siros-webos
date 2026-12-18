@@ -54,3 +54,9 @@ function keepUnchanged(previous: HomeRail[], next: HomeRail[]): HomeRail[] {
   });
   return same ? previous : merged;
 }
+
+/** Drops every profile's rows for one account (#181: signing out of it). */
+export function forgetHomeRails(serverUrl: string, userId: string) {
+  const prefix = `${serverUrl}|${userId}|`;
+  for (const key of [...cache.keys()]) if (key.startsWith(prefix)) cache.delete(key);
+}

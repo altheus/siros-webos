@@ -3,9 +3,12 @@ import { serverRegistry } from "../core/serverRegistry";
 import { TvButton } from "../components/TvButton";
 
 export function ServerSetupScreen({
-  onContinue
+  onContinue,
+  onBack
 }: {
   onContinue: (serverUrl: string) => void;
+  /** Opened from Change Account (#181): Back returns there. */
+  onBack?: () => void;
 }) {
   const [serverUrl, setServerUrl] = useState(import.meta.env.DEV ? "/__silo" : "");
   const [servers, setServers] = useState(() => serverRegistry.all());
@@ -23,6 +26,12 @@ export function ServerSetupScreen({
         setConfirmRemove(null);
         return;
       }
+      if (onBack) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        if (!event.repeat) onBack();
+        return;
+      }
       const active = serverRegistry.active();
       if (active) {
         event.preventDefault();
@@ -32,7 +41,7 @@ export function ServerSetupScreen({
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [confirmRemove, onContinue]);
+  }, [confirmRemove, onContinue, onBack]);
 
   function remove(id: string) {
     serverRegistry.remove(id);

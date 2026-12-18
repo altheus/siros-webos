@@ -5879,3 +5879,23 @@ html[data-poster-size="large"] .rail-track.wide-rail { grid-auto-columns: clamp(
 /* Subtitle brightness (#262): the preview names the range it stands for. */
 .subtitle-brightness-preview { position: relative; }
 .subtitle-preview-range { position: absolute; top: 14px; left: 18px; font-size: 1.25rem; color: rgba(255,255,255,.6); }
+
+/* Change Account (#181): servers on the left, the focused server's accounts on the right. */
+.change-account-card { width: min(1180px, 90vw); }
+.change-account-columns { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 32px; align-items: start; }
+.change-account-rail .server-row[aria-current="true"]:not(:focus) { background: rgba(255,255,255,.14); }
+.change-account-name { display: flex !important; align-items: center; gap: 16px !important; grid-auto-flow: column; }
+.change-account-name i {
+  font-style: normal;
+  width: 48px;
+  height: 48px;
+  border-radius: 12px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--server-accent, #5b6cff);
+  color: white;
+  font-weight: calc(700 + var(--font-weight-boost));
+}
+.change-account-add strong { opacity: .85; }
+.change-account-warning { color: #ffb4ab; opacity: 1 !important; }
