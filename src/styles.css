@@ -4690,6 +4690,22 @@ body {
   width: 100%;
 }
 
+/* Upcoming and missing episodes (#304): dimmed art and a corner label, the same size as an episode. */
+.episode-gap .episode-tile-art img,
+.episode-gap .episode-tile-art canvas { opacity: .45; }
+.episode-gap-badge {
+  position: absolute;
+  left: 10px;
+  bottom: 10px;
+  padding: 2px 10px;
+  border-radius: 999px;
+  background: rgba(11,12,16,.82);
+  color: #EDEDED;
+  font-size: 1.25rem;
+  font-weight: calc(600 + var(--font-weight-boost));
+}
+.episode-gap.upcoming .episode-gap-badge { color: var(--server-accent, #EDEDED); }
+
 .card-menu {
   width: min(420px, 76vw);
 }
