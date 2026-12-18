@@ -146,6 +146,29 @@ function versionLabel(file: PlayerFileVersion) {
   return [file.edition_raw, file.resolution, file.codec_video?.toUpperCase(), file.codec_audio?.toUpperCase()].filter(Boolean).join(" · ") || `File ${file.file_id}`;
 }
 
+/**
+ * The time of day, top right while the controls are up (#298). Its own component, so the
+ * minute ticking over re-renders only this. Hopper's own: the official TV clients show only
+ * the finish time, which Hopper shows too.
+ */
+function PlayerClock() {
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => {
+    let timer = 0;
+    const tick = () => {
+      const current = new Date();
+      setNow(current);
+      // Just after the next minute starts.
+      timer = window.setTimeout(tick, 60_000 - current.getSeconds() * 1000 - current.getMilliseconds() + 50);
+    };
+    timer = window.setTimeout(tick, 60_000 - now.getSeconds() * 1000 - now.getMilliseconds() + 50);
+    return () => window.clearTimeout(timer);
+    // Started once; each tick schedules the next.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  return <div className="player-clock" aria-hidden="true">{now.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}</div>;
+}
+
 function formatClock(seconds: number) {
   if (!Number.isFinite(seconds) || seconds <= 0) return "0:00";
   const total = Math.floor(seconds);
@@ -2475,6 +2498,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
 
     <div className={`player-chrome ${hud ? "visible" : ""}`}>
       <div className="player-scrim" />
+      <PlayerClock />
       <div className="player-overlay-block">
         {eyebrowText ? <div className="player-eyebrow">{eyebrowText}</div> : null}
         <h2 className="player-title-text">{detail?.title ?? item.Name}</h2>

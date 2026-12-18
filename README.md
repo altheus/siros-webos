@@ -67,6 +67,7 @@ Hopper is an independent, community-built client. It is not affiliated with or e
 **Playback**
 - Silo decides direct play, remux or transcode for each file, based on what the TV can play.
 - HLS playback with resume, seek previews (trickplay), chapter markers, and skip intro and credits.
+- The player shows the time of day in its top-right corner and the time the title will finish.
 - Up Next with an auto-play countdown, "Still watching?" prompts and shuffle.
 - Audio, subtitle, version and quality switching while you watch.
 - Titles with several editions open on the cut Silo recommends (the one you last watched, else the standard cut), so every Silo app opens the same one; Playback Options switches between them.

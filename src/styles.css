@@ -1419,6 +1419,19 @@ textarea:hover:not(:focus) {
 }
 .player-chrome.visible { opacity: 1; }
 .player-chrome.visible * { pointer-events: auto; }
+/* The time of day (#298), top right at the overlay's side inset. Over the video with no scrim of
+   its own, so a shadow keeps it readable on bright frames. */
+.player-clock {
+  position: absolute;
+  top: 52px;
+  right: 96px;
+  font-size: 34px;
+  line-height: 40px;
+  font-weight: 600;
+  color: #EDEDED;
+  text-shadow: 0 2px 12px rgba(0,0,0,.65), 0 0 2px rgba(0,0,0,.5);
+  font-variant-numeric: tabular-nums;
+}
 
 /* Bottom scrim + overlay column (TvPlayerIdleOverlay): 270dp gradient, then
    eyebrow / title / scrubber / transport at the 48dp side + 26dp bottom insets. */
