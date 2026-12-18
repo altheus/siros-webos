@@ -70,9 +70,7 @@ const refreshes = new Map<string, Promise<void>>();
 
 /** The sign-in saved for this session's server and user, which another copy of the session may have renewed. */
 function savedSession(session: Session): Session | undefined {
-  const url = normalizeServerUrl(session.serverUrl);
-  const saved = serverRegistry.all().find(entry => entry.url === url)?.session;
-  return saved && saved.userId === session.userId ? saved : undefined;
+  return serverRegistry.sessionFor(normalizeServerUrl(session.serverUrl), session.userId);
 }
 
 /**
@@ -83,8 +81,8 @@ function expireSession(session: Session) {
   if (session.temporary) { endTemporary(session.temporary); return; }
   const saved = savedSession(session);
   if (!saved || saved.refreshToken !== session.refreshToken) return;
-  serverRegistry.clearSession(session.serverUrl);
-  publishSessionExpired(session.serverUrl);
+  serverRegistry.clearSession(session.serverUrl, session.userId);
+  publishSessionExpired(session.serverUrl, session.userId);
 }
 
 /**
@@ -216,7 +214,7 @@ export async function refreshSession(session: Session): Promise<void> {
     session.accessToken = tokens.access_token;
     session.refreshToken = tokens.refresh_token;
     // From the saved copy, which may hold a newer profile selection than this object.
-    serverRegistry.saveSession({ ...saved, serverUrl: session.serverUrl, accessToken: tokens.access_token, refreshToken: tokens.refresh_token });
+    serverRegistry.saveSession({ ...saved, serverUrl: session.serverUrl, accessToken: tokens.access_token, refreshToken: tokens.refresh_token }, { activate: false });
   })().finally(() => refreshes.delete(key));
 
   refreshes.set(key, refresh);

@@ -101,6 +101,19 @@ describe("sign-in refresh", () => {
     expect(copy.refreshToken).toBe("refresh-2");
   });
 
+  it("a refused refresh for an account no longer in use leaves the active account signed in (#181)", async () => {
+    const older = signedIn();
+    const current = signedIn();
+    const expired = vi.fn();
+    const stop = subscribeSessionExpired(expired);
+    fetchMock.mockResolvedValueOnce(new Response("", { status: 401 }));
+    await expect(refreshSession(older)).rejects.toThrow("AUTH_EXPIRED");
+    stop();
+    expect(expired).toHaveBeenCalledWith(SERVER, older.userId);
+    expect(serverRegistry.active()?.session).toMatchObject({ userId: current.userId, refreshToken: "refresh-1" });
+    expect(serverRegistry.sessionFor(SERVER, older.userId)).toBeUndefined();
+  });
+
   it("ends the sign-in when the server refuses the refresh token, and keeps the server", async () => {
     const session = signedIn();
     const expired = vi.fn();
@@ -108,7 +121,7 @@ describe("sign-in refresh", () => {
     fetchMock.mockResolvedValueOnce(new Response("", { status: 401 }));
     await expect(refreshSession(session)).rejects.toThrow("AUTH_EXPIRED");
     stop();
-    expect(expired).toHaveBeenCalledWith(SERVER);
+    expect(expired).toHaveBeenCalledWith(SERVER, session.userId);
     expect(serverRegistry.active()?.url).toBe(SERVER);
     expect(serverRegistry.active()?.session).toBeUndefined();
   });
