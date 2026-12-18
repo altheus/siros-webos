@@ -1,3 +1,4 @@
+import { AddToCollection } from "../components/AddToCollection";
 import { useEffect, useRef, useState } from "react";
 import { backdropUrl, getCatalogItem, getItemBoxSet, getSimilarItems, requestDescriptionTranslation, imageUrl, isFavorite, isInWatchlist, mediaLogoUrl, setFavorite, setWatched, setWatchlist } from "../api/silo";
 import { CastSection, FactsSection, TrailersSection, factsFor, useDetailExtras } from "../components/DetailSections";
@@ -68,6 +69,11 @@ export function DetailsScreen({ session, item, onPlay, onOpenSimilar, onOpen, on
   const [favorite, updateFavorite] = useState(false);
   const [watchlist, updateWatchlist] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
+  // More → Add to Collection (#303): a view inside the More dialog; Back returns to its row.
+  const [collectionsOpen, setCollectionsOpen] = useState(false);
+  const collectionsOpenRef = useRef(false);
+  collectionsOpenRef.current = collectionsOpen;
+  const addToCollectionRef = useRef<HTMLButtonElement>(null);
   const [similar, setSimilar] = useState<SiloItem[]>([]);
   /** The movie's box set (#171), shown as a row after Trailers. */
   const [boxSet, setBoxSet] = useState<SiloBoxSet | null>(null);
@@ -181,6 +187,11 @@ export function DetailsScreen({ session, item, onPlay, onOpenSimilar, onOpen, on
       if (!["Escape", "Backspace", "Back", "GoBack", "BrowserBack"].includes(event.key) && event.keyCode !== 461 && event.keyCode !== 10009) return;
       event.preventDefault();
       event.stopImmediatePropagation();
+      if (collectionsOpenRef.current) {
+        setCollectionsOpen(false);
+        requestAnimationFrame(() => addToCollectionRef.current?.focus());
+        return;
+      }
       closeMore();
     };
     window.addEventListener("keydown", onKey, true);
@@ -189,6 +200,7 @@ export function DetailsScreen({ session, item, onPlay, onOpenSimilar, onOpen, on
 
   function closeMore() {
     setMoreOpen(false);
+    setCollectionsOpen(false);
     requestAnimationFrame(() => moreRef.current?.focus({ preventScroll: true }));
   }
 
@@ -364,6 +376,7 @@ export function DetailsScreen({ session, item, onPlay, onOpenSimilar, onOpen, on
       {moreOpen ? (
         <div className="details-more-scrim" data-modal="true" onClick={closeMore}>
           <div className="details-more" role="dialog" aria-label="More Actions" onClick={event => event.stopPropagation()}>
+            {collectionsOpen ? <AddToCollection session={session} contentId={detail.Id} /> : <>
             <h2>More Actions</h2>
             <button ref={moreFirstRef} type="button" data-tv-focusable="true" className="browse-panel-row" onClick={() => void toggleFavorite()}>
               <span>{favorite ? "Remove from Favorites" : "Add to Favorites"}</span>
@@ -371,6 +384,8 @@ export function DetailsScreen({ session, item, onPlay, onOpenSimilar, onOpen, on
             <button type="button" data-tv-focusable="true" className="browse-panel-row" onClick={() => void toggleWatched()}>
               <span>{watched ? `Mark ${detail.Type === "Episode" ? "Episode" : detail.Type === "Movie" ? "Movie" : "Item"} Unwatched` : `Mark ${detail.Type === "Episode" ? "Episode" : detail.Type === "Movie" ? "Movie" : "Item"} Watched`}</span>
             </button>
+            {detail.Type === "Movie" ? <button ref={addToCollectionRef} type="button" data-tv-focusable="true" className="browse-panel-row" onClick={() => setCollectionsOpen(true)}><span>Add to Collection</span></button> : null}
+            </>}
           </div>
         </div>
       ) : null}

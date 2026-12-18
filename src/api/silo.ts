@@ -1307,6 +1307,42 @@ export async function getCollections(session: Session): Promise<SiloCollection[]
   );
 }
 
+/** One of the profile's own manual collections, and whether it holds a title (#303). */
+export type CollectionPlacement = { id: string; name: string; itemCount?: number; contains?: boolean };
+
+/**
+ * The collections a title can be added to: the acting profile's own manual collections, as the
+ * tvOS client lists them (`AddToCollectionModel`). `contains` is set when the server can say
+ * (`contains_item` in `/collections/capabilities`); without it each row only adds. `null` when the
+ * server refuses collections to this profile.
+ */
+export async function getCollectionPlacements(session: Session, contentId: string): Promise<CollectionPlacement[] | null> {
+  const capabilities = await requestV2<{ allowed?: boolean; contains_item?: boolean }>(session, "/collections/capabilities")
+    .catch(() => ({ allowed: true, contains_item: false }));
+  if (capabilities.allowed === false) return null;
+  const query = capabilities.contains_item ? `?contains_item=${encodeURIComponent(contentId)}` : "";
+  const response = await requestV2<{
+    items?: Array<{ id: string; name?: string; collection_type?: string; creator_profile_id?: string; item_count?: number; contains?: boolean }>;
+  }>(session, `/collections${query}`);
+  return (response.items ?? [])
+    .filter(collection => {
+      const kind = (collection.collection_type || "manual").toLowerCase();
+      const creator = collection.creator_profile_id;
+      return kind === "manual" && (!creator || creator === session.profileId);
+    })
+    .map(collection => ({
+      id: collection.id,
+      name: collection.name || "Untitled",
+      itemCount: collection.item_count,
+      contains: capabilities.contains_item ? collection.contains === true : undefined
+    }));
+}
+
+export async function setCollectionMembership(session: Session, collectionId: string, contentId: string, member: boolean) {
+  const path = `/collections/${encodeURIComponent(collectionId)}/items/${encodeURIComponent(contentId)}`;
+  await requestV2<void>(session, path, member ? { method: "PUT", body: JSON.stringify({ position: 0 }) } : { method: "DELETE" });
+}
+
 export async function getCollectionItemsPage(
   session: Session,
   collection: SiloCollection,

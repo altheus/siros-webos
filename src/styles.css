@@ -4310,6 +4310,13 @@ body {
   font-size: 1.4rem;
 }
 
+/* More → Add to Collection (#303). */
+.add-to-collection { display: grid; gap: 6px; max-height: 70vh; overflow-y: auto; outline: none; }
+.add-to-collection .browse-panel-row span { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.add-to-collection .browse-panel-row small { flex: 0 0 auto; color: rgba(255,255,255,.6); }
+.add-to-collection .browse-panel-row[aria-pressed="true"] small { color: var(--server-accent, #fff); }
+.add-to-collection-note { margin: 4px 12px; color: rgba(255,255,255,.7); }
+
 .series-screen {
   height: 100vh;
   overflow-y: auto;

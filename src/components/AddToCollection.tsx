@@ -1,0 +1,69 @@
+import { useEffect, useRef, useState } from "react";
+import { getCollectionPlacements, setCollectionMembership, type CollectionPlacement } from "../api/silo";
+import type { Session } from "../types";
+
+/**
+ * The More menu's Add to Collection view (#303), as tvOS has it (`TVAddToCollectionMenu`): the
+ * profile's own collections, ticked where they hold the title. OK adds or removes it and the view
+ * stays open; Back (handled by the screen) returns to More Actions.
+ */
+export function AddToCollection({ session, contentId }: { session: Session; contentId: string }) {
+  const [rows, setRows] = useState<CollectionPlacement[] | null | undefined>(undefined);
+  const [failed, setFailed] = useState(false);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState("");
+  const listRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    let alive = true;
+    setRows(undefined);
+    setFailed(false);
+    getCollectionPlacements(session, contentId)
+      .then(result => { if (alive) setRows(result); })
+      .catch(() => { if (alive) setFailed(true); });
+    return () => { alive = false; };
+  }, [session, contentId]);
+
+  // Focus the first row once there is one, or the view itself while it loads or has none.
+  useEffect(() => {
+    requestAnimationFrame(() => {
+      const list = listRef.current;
+      if (!list || list.contains(document.activeElement)) return;
+      (list.querySelector<HTMLElement>("[data-tv-focusable='true']") ?? list).focus();
+    });
+  }, [rows, failed]);
+
+  async function toggle(row: CollectionPlacement) {
+    if (busy) return;
+    // Without membership from the server, a row only adds (tvOS does the same).
+    const next = row.contains !== true;
+    setBusy(row.id);
+    setError("");
+    setRows(current => current?.map(entry => entry.id === row.id ? { ...entry, contains: next, itemCount: entry.itemCount != null ? entry.itemCount + (next ? 1 : -1) : undefined } : entry));
+    try {
+      await setCollectionMembership(session, row.id, contentId, next);
+    } catch {
+      setRows(current => current?.map(entry => entry.id === row.id ? row : entry));
+      setError(next ? `Couldn't add this to ${row.name}.` : `Couldn't remove this from ${row.name}.`);
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  return (
+    <div ref={listRef} className="add-to-collection" tabIndex={-1}>
+      <h2>Add to Collection</h2>
+      {failed ? <p className="add-to-collection-note">Couldn't load your collections.</p>
+        : rows === undefined ? <p className="add-to-collection-note">Loading…</p>
+        : rows === null ? <p className="add-to-collection-note">Collections aren't available for this profile.</p>
+        : rows.length === 0 ? <p className="add-to-collection-note">You have no collections yet. Create one in the Silo app or on the web.</p>
+        : rows.map(row => (
+          <button key={row.id} type="button" data-tv-focusable="true" className="browse-panel-row" aria-pressed={row.contains === true} aria-busy={busy === row.id} onClick={() => void toggle(row)}>
+            <span>{row.name}</span>
+            <small>{row.contains ? "✓" : row.itemCount != null ? `${row.itemCount} ${row.itemCount === 1 ? "title" : "titles"}` : ""}</small>
+          </button>
+        ))}
+      {error ? <p className="add-to-collection-note" role="alert">{error}</p> : null}
+    </div>
+  );
+}

@@ -1,3 +1,4 @@
+import { AddToCollection } from "../components/AddToCollection";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { placeRailItem, resetSlidingRail } from "../navigation/spatial";
@@ -114,6 +115,11 @@ export function SeriesScreen({ session, series, initialEpisode, onPlayEpisode, o
   const [watchlist, setWatchlistState] = useState(false);
   const [similar, setSimilar] = useState<SiloItem[]>([]);
   const [moreOpen, setMoreOpen] = useState(false);
+  // More → Add to Collection (#303): a view inside the More dialog; Back returns to its row.
+  const [collectionsOpen, setCollectionsOpen] = useState(false);
+  const collectionsOpenRef = useRef(false);
+  collectionsOpenRef.current = collectionsOpen;
+  const addToCollectionRef = useRef<HTMLButtonElement>(null);
   const [shuffleKinds, setShuffleKinds] = useState<string[]>([]);
   const [error, setError] = useState("");
   const [reload, setReload] = useState(0);
@@ -233,6 +239,11 @@ export function SeriesScreen({ session, series, initialEpisode, onPlayEpisode, o
       if (!["Escape", "Backspace", "Back", "GoBack", "BrowserBack"].includes(event.key) && event.keyCode !== 461 && event.keyCode !== 10009) return;
       event.preventDefault();
       event.stopImmediatePropagation();
+      if (collectionsOpenRef.current) {
+        setCollectionsOpen(false);
+        requestAnimationFrame(() => addToCollectionRef.current?.focus());
+        return;
+      }
       closeMore();
     };
     window.addEventListener("keydown", onKey, true);
@@ -241,6 +252,7 @@ export function SeriesScreen({ session, series, initialEpisode, onPlayEpisode, o
 
   function closeMore() {
     setMoreOpen(false);
+    setCollectionsOpen(false);
     requestAnimationFrame(() => moreRef.current?.focus({ preventScroll: true }));
   }
 
@@ -544,6 +556,7 @@ export function SeriesScreen({ session, series, initialEpisode, onPlayEpisode, o
       {moreOpen ? (
         <div className="details-more-scrim" data-modal="true" onClick={closeMore}>
           <div className="details-more" role="dialog" aria-label="More Actions" onClick={event => event.stopPropagation()}>
+            {collectionsOpen ? <AddToCollection session={session} contentId={series.Id} /> : <>
             <h2>More Actions</h2>
             {shuffleKinds.includes("series") ? (
               <MoreRow innerRef={moreFirstRef} onClick={() => void shuffle("series", series.Id)}>Shuffle Series</MoreRow>
@@ -567,6 +580,8 @@ export function SeriesScreen({ session, series, initialEpisode, onPlayEpisode, o
                 {`Mark ${seasonLabel(activeSeason)} ${seasonWatched ? "Unwatched" : "Watched"}`}
               </MoreRow>
             ) : null}
+            {true ? <button ref={addToCollectionRef} type="button" data-tv-focusable="true" className="browse-panel-row" onClick={() => setCollectionsOpen(true)}><span>Add to Collection</span></button> : null}
+            </>}
           </div>
         </div>
       ) : null}
