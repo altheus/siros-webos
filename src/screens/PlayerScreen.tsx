@@ -1559,6 +1559,25 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
   /** Panels hold the chrome steady: opening one disarms the auto-hide. */
   const hudTabs: HudTab[] = ["Info", ...(plan ? ["Stats" as HudTab] : []), "Video", ...(playingFile?.audio_tracks?.length ? ["Audio" as HudTab] : []), "Subtitles", ...(playingFile?.chapters?.length ? ["Chapters" as HudTab] : [])];
   hudTabsRef.current = hudTabs;
+  const hudTabsKey = hudTabs.join(",");
+
+  // When Silo switches files under an open HUD (#290): a track or version picker lists the old
+  // file's choices, so it closes rather than send a pick for the wrong file, and a tab the new
+  // file doesn't have (Audio, Chapters) gives way to Video, with focus kept on screen.
+  const pickerFile = useRef(playingFile?.file_id);
+  useEffect(() => {
+    const changed = pickerFile.current !== playingFile?.file_id;
+    pickerFile.current = playingFile?.file_id;
+    if (changed && hudPicker && ["audio-track", "version"].includes(hudPicker.returnKey)) {
+      setHudPicker(null);
+      requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-hud-row="${hudPicker.returnKey}"]`)?.focus());
+    }
+    if (!hudTabsRef.current.includes(hudTab)) {
+      const lost = !document.activeElement || document.activeElement === document.body || !document.activeElement.isConnected;
+      setHudTab("Video");
+      if (lost || document.activeElement?.closest("[data-hud-tab]")) requestAnimationFrame(() => document.querySelector<HTMLElement>('[data-hud-tab="Video"]')?.focus());
+    }
+  }, [playingFile?.file_id, hudTabsKey, hudTab, hudPicker]);
 
   function focusHudEntry(tab = hudTab) {
     requestAnimationFrame(() => {
