@@ -210,10 +210,27 @@ export type SiloCollection = {
   groupName?: string;
 };
 
+/**
+ * One account saved on a server (#181). `id` is made on the TV; the server's `userId` only
+ * spots a second sign-in as the same user, which refreshes this account instead of adding one.
+ * No `session` means the sign-in has ended (refused or unreadable): the account stays, to sign
+ * in again.
+ */
+export type Account = {
+  id: string;
+  userId: string;
+  username: string;
+  lastUsedAt: number;
+  session?: Session;
+};
+
 export type ServerEntry = {
   id: string;
   name: string;
   url: string;
   lastUsedAt: number;
+  accounts: Account[];
+  activeAccountId?: string;
+  /** The active account's session, if it has one. Read only: the registry writes `accounts`. */
   session?: Session;
 };

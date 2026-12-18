@@ -718,7 +718,7 @@ export default function App() {
   }
 
   function signOut() {
-    if (session) serverRegistry.clearSession(session.serverUrl);
+    if (session) serverRegistry.removeAccount(session.serverUrl, session.userId);
     setSession(null);
     setNavigationRestored(false);
     setRoute({ name: "main" });
