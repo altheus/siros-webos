@@ -176,7 +176,9 @@ export function playingFileId(plan: Pick<PlaybackPlan, "effective_media_file_id"
  */
 export function playingVersion<T extends { file_id: number }>(versions: readonly T[] | undefined, plan: Pick<PlaybackPlan, "effective_media_file_id"> | undefined, requested: T | undefined): T | undefined {
   const id = playingFileId(plan, requested?.file_id);
-  return id === requested?.file_id ? requested : versions?.find(file => file.file_id === id) ?? requested;
+  // Silo sends file ids as strings ("416"); the plan's effective id is read as a number.
+  const same = (fileId: unknown) => id != null && String(fileId) === String(id);
+  return same(requested?.file_id) ? requested : versions?.find(file => same(file.file_id)) ?? requested;
 }
 export const isDirectPlay = (plan: PlaybackPlan | undefined) => plan?.delivery === "original_http";
 export const isDolbyAudio = (codec?: string) => /^(e?-?ac-?3|ec-3)$/i.test(codec ?? "");

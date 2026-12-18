@@ -23,6 +23,11 @@ describe("playingVersion (#277)", () => {
 
   it("is the version Silo plays when it is one of the title's versions", () => {
     expect(playingVersion([a, b], { effective_media_file_id: 42 }, a)).toBe(b);
+    // Watch detail ids come as strings.
+    const c = { file_id: "7" as unknown as number, label: "C" };
+    const d = { file_id: "42" as unknown as number, label: "D" };
+    expect(playingVersion([c, d], { effective_media_file_id: 42 }, c)).toBe(d);
+    expect(playingVersion([c, d], { effective_media_file_id: "7" }, c)).toBe(c);
   });
 
   it("stays on the requested version otherwise", () => {
