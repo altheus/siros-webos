@@ -1,12 +1,12 @@
 # Decisions
 
-What Hopper deliberately does differently from the official Android TV app, and what it does not plan to build. This file holds decisions only. Work to do lives in [GitHub issues](https://github.com/wjbeckett/hopper-webos/issues), grouped by milestone.
+What Hopper deliberately does differently from the official TV apps, and what it does not plan to build. This file holds decisions only. Work to do lives in [GitHub issues](https://github.com/wjbeckett/hopper-webos/issues), grouped by milestone.
 
-Hopper is its own client. The Android TV app (`silo-android/androidTvApp/`) is the reference to read first for behaviour, layout and server contracts. It is a reference, not a checklist.
+Hopper is its own client. The Android TV app (`silo-android/androidTvApp/`) is the reference for how the app works with a remote (focus, Back, menus, layout) and the first place to read server contracts. The Apple tvOS app is the reference for features, where it is ahead of Android TV, and for the player's buttons and information. Both are references, not checklists. Decided by the maintainer on 2026-12-19.
 
 ## Where Hopper differs
 
-Deliberate differences from the Android TV app. Do not "fix" these to match Android without the maintainer's say-so. Add a line here whenever a new difference is decided.
+Deliberate differences from the official TV apps (Android TV unless an entry says otherwise). Do not "fix" these to match either app without the maintainer's say-so. Add a line here whenever a new difference is decided.
 
 - Diagnostics stay on the device. Hopper never uploads logs or reports to the hosted diagnostics collector, because the Silo maintainer does not accept reports from third-party clients. Logs can be viewed and exported locally.
 - The remote's dedicated media keys act separately: Play only plays, Pause only pauses, and only a combined Play/Pause key toggles. Android TV toggles on all three. LG's self-checklist expects each key to do what it says. The on-screen button stays a single play/pause toggle, as on Android. Decided 2026-11-14 (#101).
