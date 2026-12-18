@@ -5,7 +5,7 @@ import { connectionStatus, holdConnectionDialog, NetworkError, onceReachable, re
 import type Hls from "hls.js";
 import { pinFocusedRailItem } from "../navigation/spatial";
 import { notePlan, notePlaybackEvent } from "../core/playbackSummary";
-import { allowDirectPlay, degradationCodes, playingFileId, playingVersion, syncProgress, isDirectPlay, allowDolbyAudio, pickedAudioIndex, playbackServerEnd, playbackServerEndNotice, setBufferingQualityMode, selectPlaybackVersion, getMarkers, isDolbyAudio, getTrickplay, getWatchDetail, playbackUrl, replanPlaybackV3, reportProgress, saveAudioPreference, saveSubtitlePreference, startPlaybackV3, stopPlayback, stopPlaybackKeepalive, type AudioTrack, type FileMarkers, subtitleUnplayable, type PlaybackChoices, type PlaybackFailure, type PlaybackPlan, type Quality, type SubtitleInventory, type Trickplay, type WatchDetail } from "../api/playback";
+import { allowDirectPlay, degradationCodes, elementAudioTrack, playingFileId, playingVersion, syncProgress, isDirectPlay, allowDolbyAudio, pickedAudioIndex, playbackServerEnd, playbackServerEndNotice, setBufferingQualityMode, selectPlaybackVersion, getMarkers, isDolbyAudio, getTrickplay, getWatchDetail, playbackUrl, replanPlaybackV3, reportProgress, saveAudioPreference, saveSubtitlePreference, startPlaybackV3, stopPlayback, stopPlaybackKeepalive, type AudioTrack, type FileMarkers, subtitleUnplayable, type PlaybackChoices, type PlaybackFailure, type PlaybackPlan, type Quality, type SubtitleInventory, type Trickplay, type WatchDetail } from "../api/playback";
 import { audioChoiceLabel } from "../components/PlaybackOptions";
 import { classifyPlaybackFailure } from "./playbackFailure";
 import { isAudioOnly, nowPlayingByline } from "./playerAudio";
@@ -365,6 +365,8 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
   const expiredMarkers = useRef(new Set<string>());
   const heldPillSeconds = useRef(new Map<string, number>());
   const trickplayReadAt = useRef(0);
+  // The playing file's audio tracks, for the player's own track switch on direct play (#265).
+  const playingAudioTracks = useRef<AudioTrack[]>([]);
   const trickplayFile = useRef<number | undefined>(undefined);
   const nonceRef = useRef(0);
   const [trickplay, setTrickplay] = useState<Trickplay | null>(null);
@@ -490,6 +492,22 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
   /** The position to save: in a book of several files, the book's and not the playing file's. */
   const savedPosition = useCallback(() => { const current = book.current; return current ? current.parts[current.index].start + sourcePosition() : sourcePosition(); }, [sourcePosition]);
 
+  /**
+   * Turns Silo's audio track `index` on in the TV's player, on a direct-played file (#265). True when
+   * there is nothing to do or it was done; false when the player's tracks can't be matched to Silo's.
+   */
+  const enableAudioTrack = useCallback((video: HTMLVideoElement, index: number | undefined) => {
+    const list = (video as HTMLVideoElement & { audioTracks?: { length: number; [n: number]: { enabled: boolean } } }).audioTracks;
+    if (index == null || !list || list.length < 2) return true;
+    const target = elementAudioTrack(playingAudioTracks.current, list.length, index);
+    if (target == null) {
+      clientDiagnostic("direct play audio track not matched", { index, playerTracks: list.length, fileTracks: playingAudioTracks.current.map(track => track.codec) });
+      return false;
+    }
+    for (let i = 0; i < list.length; i += 1) list[i].enabled = i === target;
+    return true;
+  }, []);
+
   const installPlan = useCallback((next: PlaybackState, playThroughSeconds = PLAY_THROUGH_SEEK_SECONDS) => {
     const replacesPlaying = stateRef.current?.playbackAttemptId === next.playbackAttemptId;
     stateRef.current = next;
@@ -553,6 +571,13 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     const startAt = requestedStart > playThroughSeconds ? requestedStart : 0;
     const beginNative = () => {
       if (startAt > 0) video.currentTime = startAt;
+      // Direct play of a chosen track (#265): Silo sent the file as it is, so turn the track on here.
+      if (isDirectPlay(next.plan) && !enableAudioTrack(video, next.plan.selected_tracks.audio?.index)) {
+        const tracks = playingAudioTracks.current;
+        const chosen = next.plan.selected_tracks.audio?.index;
+        const fileDefault = Math.max(0, tracks.findIndex(track => track.default));
+        if (chosen != null && chosen !== fileDefault && recoverStream.current({ classification: "audio_track_unmapped", message: "the chosen audio track could not be found in the file" })) return;
+      }
       void video.play().catch(() => setHud(true));
     };
     const isHls = next.plan.stream.protocol.toLowerCase() === "hls" || /mpegurl/i.test(next.plan.stream.mime_type ?? "") || /\.m3u8(?:\?|$)/i.test(streamUrl);
@@ -1349,7 +1374,19 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     if (detail?.series_id) void saveAudioPreference(session, detail.series_id, track).catch(console.error);
     audioPicked.current = true;
     // The id names the file playing: Silo ignores a track id for any other (#277).
-    void replan("track_change", qualityRef.current, { id: `file:${fileId}:audio:${index}`, index }, plan?.selected_tracks.subtitle);
+    const audio = { id: `file:${fileId}:audio:${index}`, index };
+    // On direct play the file carries every track: switch in the TV's player, with no new stream (#265).
+    const active = stateRef.current;
+    const video = videoRef.current;
+    const playerTracks = (video as (HTMLVideoElement & { audioTracks?: { length: number } }) | null)?.audioTracks?.length ?? 0;
+    if (active && video && isDirectPlay(active.plan) && playerTracks > 1 && enableAudioTrack(video, index)) {
+      const nextPlan = { ...active.plan, selected_tracks: { ...active.plan.selected_tracks, audio } };
+      stateRef.current = { ...active, plan: nextPlan };
+      setPlan(nextPlan);
+      if (!session.temporary) notePlaybackEvent(`audio track ${index} chosen in the player (direct play)`);
+      return;
+    }
+    void replan("track_change", qualityRef.current, audio, plan?.selected_tracks.subtitle);
   }
   function selectSubtitle(track?: SubtitleInventory) {
     if (detail?.series_id) void saveSubtitlePreference(session, detail.series_id, track).catch(console.error);
@@ -2263,6 +2300,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     ? [detail?.series_title ?? item.SeriesName, episodeCode].filter(Boolean).join(" · ")
     : item.Type?.toLowerCase() === "audiobook" ? "Audiobook" : isAudioOnly(item.Type, playingFile) ? "Music" : "Movie";
   const audioTracks = playingFile?.audio_tracks ?? [];
+  playingAudioTracks.current = audioTracks;
   const plannedAudioIndex = Number(plan?.selected_tracks.audio?.id.match(/audio:(\d+)$/)?.[1]);
   const effectiveAudioIndex = Number.isFinite(plannedAudioIndex) ? plannedAudioIndex : playingFile?.effective_audio_track_index;
   // Silo's audio tracks may have no `index`; then a track's number is its place in the list, as in

@@ -186,7 +186,7 @@ Every file played with no error and no fallback. During direct play of an MKV:
 
 - A seek set on the video takes 1.5 to 3.2 s (three seeks of 10 to 30 minutes), slower than the 0.35 to 0.77 s measured for an MP4 above.
 - Turning a text subtitle on or off asks Silo for a new plan, which stays direct and starts again at the same place: 2.7 to 3.4 s (four switches; the first switch after starting took 8.8 s). The same switches over HLS took 3.2 to 4.6 s.
-- Picking an audio track other than the file's default makes Silo remux over HLS, and picking the default again returns to direct play: 2.0 to 3.6 s either way.
+- Picking an audio track other than the file's default made Silo remux over HLS, and picking the default again returned to direct play: 2.0 to 3.6 s either way. Since #265 a track the TV decodes is switched in its own player (`audioTracks`) with no new stream: on a webOS 22 TV, playback carried on without a pause (3 s of playback in 3 s). A track the TV can't decode (TrueHD) still goes over HLS.
 - Picking an image subtitle (PGS) makes Silo transcode with it burned in: 4.8 s.
 - Resume starts at the saved position: 2.3 s to the first frame.
 
