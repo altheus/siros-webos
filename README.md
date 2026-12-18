@@ -92,7 +92,7 @@ Hopper is an independent, community-built client. It is not affiliated with or e
 
 ## Known limitations
 
-- **Music and audiobooks** play in the video player, with a now-playing view (cover art, title and progress) in place of a picture. There is no queue, artist or album view, because Silo doesn't offer that information to apps yet. Multi-part books don't have one continuous timeline yet, and bookmarks are missing.
+- **Music and audiobooks** play in the video player, with a now-playing view (cover art, title and progress) in place of a picture. There is no queue, artist or album view, because Silo doesn't offer that information to apps yet. A book made of several files plays its parts in order and resumes in the right part, but the progress bar and chapters cover only the part that is playing, and bookmarks are missing.
 - **TV models:** Hopper needs webOS 6 (2021 TVs) or later. Playback has been tested on one LG TV (webOS 22). Other webOS versions and codecs haven't been fully tested, and webOS 6 hasn't been tried on a TV yet.
 - **Phone remote:** the phone can't open Hopper on the TV, and can't start a title while the TV shows the profile picker or uses a different Silo server. The connection between phone and TV isn't encrypted, as with Silo's other TV apps.
 - **Connection errors:** the connection-lost and signed-out screens have been tested in a desktop browser only, not yet on a TV.
