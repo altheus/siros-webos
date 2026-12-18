@@ -580,7 +580,7 @@ export function SeriesScreen({ session, series, initialEpisode, onPlayEpisode, o
                 {`Mark ${seasonLabel(activeSeason)} ${seasonWatched ? "Unwatched" : "Watched"}`}
               </MoreRow>
             ) : null}
-            {true ? <button ref={addToCollectionRef} type="button" data-tv-focusable="true" className="browse-panel-row" onClick={() => setCollectionsOpen(true)}><span>Add to Collection</span></button> : null}
+            <button ref={addToCollectionRef} type="button" data-tv-focusable="true" className="browse-panel-row" onClick={() => setCollectionsOpen(true)}><span>Add to Collection</span></button>
             </>}
           </div>
         </div>
