@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isAudioOnlyFile, isAudioOnlyPlan } from "./playback";
+import { audioFileDirectPlay, isAudioOnlyFile, isAudioOnlyPlan } from "./playback";
 
 describe("audio-only files (#280)", () => {
   it("is a file with audio and no video", () => {
@@ -13,5 +13,11 @@ describe("audio-only files (#280)", () => {
     expect(isAudioOnlyPlan({ source: { bitrate_kbps: 128 } })).toBe(true);
     expect(isAudioOnlyPlan({ source: { video_codec: "h264" } })).toBe(false);
     expect(isAudioOnlyPlan({})).toBe(false);
+  });
+
+  it("offers the original for the audio formats the TV opens as files", () => {
+    expect(audioFileDirectPlay(["mp3", "aac", "flac"])).toEqual({ codecs: ["mp3", "aac", "flac"], containers: ["mp3", "mp4", "m4a", "m4b", "mov", "aac", "flac"] });
+    expect(audioFileDirectPlay(["vorbis", "opus"])).toEqual({ codecs: ["vorbis", "opus"], containers: ["ogg"] });
+    expect(audioFileDirectPlay(["wma"])).toEqual({ codecs: [], containers: [] });
   });
 });
