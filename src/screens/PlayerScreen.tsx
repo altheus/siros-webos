@@ -959,8 +959,10 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
   }, [session, sourcePosition]);
 
   // Seek-preview sheets for the playing file; absent (404) simply means no
-  // thumbnails. Re-read when the negotiated file changes.
+  // thumbnails. Re-read when the negotiated file changes. Silo answers 422 without a file id,
+  // so wait for the watch detail rather than ask before it arrives.
   useEffect(() => {
+    if (playingFile?.file_id == null) return;
     let alive = true;
     getTrickplay(session, item.Id, playingFile?.file_id).then((result) => {
       if (!alive) return;
