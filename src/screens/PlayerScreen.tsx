@@ -5,10 +5,11 @@ import { connectionStatus, holdConnectionDialog, NetworkError, onceReachable, re
 import type Hls from "hls.js";
 import { pinFocusedRailItem } from "../navigation/spatial";
 import { notePlan, notePlaybackEvent } from "../core/playbackSummary";
-import { allowDirectPlay, degradationCodes, playingFileId, playingVersion, isDirectPlay, allowDolbyAudio, pickedAudioIndex, playbackServerEnd, playbackServerEndNotice, setBufferingQualityMode, selectPlaybackVersion, getMarkers, isDolbyAudio, getTrickplay, getWatchDetail, playbackUrl, replanPlaybackV3, reportProgress, saveAudioPreference, saveSubtitlePreference, startPlaybackV3, stopPlayback, stopPlaybackKeepalive, type AudioTrack, type FileMarkers, subtitleUnplayable, type PlaybackChoices, type PlaybackFailure, type PlaybackPlan, type Quality, type SubtitleInventory, type Trickplay, type WatchDetail } from "../api/playback";
+import { allowDirectPlay, degradationCodes, playingFileId, playingVersion, syncProgress, isDirectPlay, allowDolbyAudio, pickedAudioIndex, playbackServerEnd, playbackServerEndNotice, setBufferingQualityMode, selectPlaybackVersion, getMarkers, isDolbyAudio, getTrickplay, getWatchDetail, playbackUrl, replanPlaybackV3, reportProgress, saveAudioPreference, saveSubtitlePreference, startPlaybackV3, stopPlayback, stopPlaybackKeepalive, type AudioTrack, type FileMarkers, subtitleUnplayable, type PlaybackChoices, type PlaybackFailure, type PlaybackPlan, type Quality, type SubtitleInventory, type Trickplay, type WatchDetail } from "../api/playback";
 import { audioChoiceLabel } from "../components/PlaybackOptions";
 import { classifyPlaybackFailure } from "./playbackFailure";
 import { isAudioOnly, nowPlayingByline } from "./playerAudio";
+import { bookLength, bookParts, partAt, type BookPart } from "../core/audiobookParts";
 import { thumbhashToDataURL } from "../core/artwork";
 import type { HomeRail, Session, SiloItem } from "../types";
 import { getEffectiveSettings, putScopedSetting } from "../api/settings";
@@ -279,6 +280,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
   const audioPicked = useRef(choices?.audioIndex != null);
   /** True when `reason` says the server ended this session; the player then leaves (#227). */
   const serverEnded = useRef<(reason: unknown) => boolean>(() => false);
+  const playBookPart = useRef<(index: number) => void>(() => undefined);
   // The restart in progress (see resumeAfterOutage), 0 when none. hls.js and the video element
   // can both report the same fault, so a failure reported while a restart is under way belongs
   // to it. Only the newest restart may install its plan.
@@ -476,6 +478,10 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     const active = stateRef.current?.plan;
     return Math.max(0, (video?.currentTime ?? 0) + (active?.timeline.timeline_offset_seconds ?? 0));
   }, []);
+  // A book of several files (#285): its parts, the one playing, and the book's length. Null otherwise.
+  const book = useRef<{ itemId: string; parts: BookPart<WatchDetail["versions"][number]>[]; index: number; length: number } | null>(null);
+  /** The position to save: in a book of several files, the book's and not the playing file's. */
+  const savedPosition = useCallback(() => { const current = book.current; return current ? current.parts[current.index].start + sourcePosition() : sourcePosition(); }, [sourcePosition]);
 
   const installPlan = useCallback((next: PlaybackState, playThroughSeconds = PLAY_THROUGH_SEEK_SECONDS) => {
     const replacesPlaying = stateRef.current?.playbackAttemptId === next.playbackAttemptId;
@@ -661,6 +667,8 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     const video = videoRef.current;
     const currentPosition = sourcePosition();
     let stopped: Promise<void> = Promise.resolve();
+    const current = book.current;
+    if (current) void syncProgress(session, current.itemId, current.parts[current.index].start + currentPosition, current.length, keepalive).catch(() => undefined);
     if (keepalive) {
       void stopPlaybackKeepalive(session, active.plan.session_id).catch(() => undefined);
     } else {
@@ -724,6 +732,12 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
   }, [upNext, commitApproachingEnd]);
 
   const handleMediaEnded = useCallback(() => {
+    // A part of a book ended: play the next part from its start, as Android TV does (#285).
+    const current = book.current;
+    if (current && current.index < current.parts.length - 1) {
+      playBookPart.current(current.index + 1);
+      return;
+    }
     if (shuffle || (resolveNextEpisode && item.Type === "Episode")) {
       onApproachingEnd(true);
       return;
@@ -927,13 +941,19 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
       const selectedVersion = selectPlaybackVersion(watch, choices);
       if (!selectedVersion) throw new Error("Silo did not return a playable media file.");
       setDetail(watch);
-      setVersion(selectedVersion);
       const resumePosition = startPosition ?? watch.user_data?.position_seconds;
       const playbackStart = startPosition === 0
         ? 0
         : resumePositionWithRewind(resumePosition, localResumeRewindSeconds());
+      // A book of several files (#285): the position is the book's, so start the part it falls in,
+      // at the time inside that part, and save the book's position from here (client persistence).
+      const parts = item.Type?.toLowerCase() === "audiobook" ? bookParts(watch.versions, selectedVersion.file_id) : null;
+      const at = parts ? partAt(parts, playbackStart ?? 0) : null;
+      book.current = parts && at ? { itemId: watch.content_id || item.Id, parts, index: at.index, length: bookLength(parts) } : null;
+      const startVersion = parts && at ? parts[at.index].version : selectedVersion;
+      setVersion(startVersion);
       bufferQuality.controller.reset();
-      const started = await startPlaybackV3(session, watch, selectedVersion, "auto", choices?.audioIndex, choices?.subtitleOff ? -1 : choices?.subtitleIndex, playbackStart);
+      const started = await startPlaybackV3(session, watch, startVersion, "auto", choices?.audioIndex, choices?.subtitleOff ? -1 : choices?.subtitleIndex, at ? at.local : playbackStart, undefined, book.current ? "client" : "server");
       if (!alive) { void stopPlayback(session, started.plan.session_id); return; }
       installPlan({ ...started, attemptedKeys: [] }, PLAY_THROUGH_RESUME_SECONDS);
     }).catch((reason) => {
@@ -955,9 +975,12 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
       // Not while a stream is being started again: the old one is closed and the video is
       // empty, so the position would be reported as the start of the old stream.
       if (active && video && !closedSessions.current.has(active.plan.session_id)) void reportProgress(session, active.plan.session_id, sourcePosition(), video.paused).catch(reason => { serverEnded.current(reason); });
+      // A book of several files saves its own position: the server only knows the playing file (#285).
+      const current = book.current;
+      if (current && active && video && !closedSessions.current.has(active.plan.session_id) && !video.paused) void syncProgress(session, current.itemId, savedPosition(), current.length).catch(() => undefined);
     }, 10_000);
     return () => window.clearInterval(timer);
-  }, [session, sourcePosition]);
+  }, [session, sourcePosition, savedPosition]);
 
   // Seek-preview sheets for the playing file; absent (404) simply means no
   // thumbnails. Re-read when the negotiated file changes. Silo answers 422 without a file id,
@@ -1431,6 +1454,29 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     void replan("quality_change", quality.label, plan?.selected_tracks.audio, plan?.selected_tracks.subtitle);
   }
 
+  // Starts part `index` of a book from its beginning (#285). The part that ended is closed first,
+  // which saves the book's position at its end.
+  playBookPart.current = (index: number) => {
+    const current = book.current;
+    if (!current || !detail || !current.parts[index]) return;
+    const part = current.parts[index];
+    closePlayback(false);
+    current.index = index;
+    setBusy(true);
+    setError("");
+    startPlaybackV3(session, detail, part.version, qualityRef.current, undefined, undefined, 0, undefined, "client")
+      .then(started => {
+        if (unmounted.current || book.current !== current || current.index !== index) { void stopPlayback(session, started.plan.session_id).catch(() => undefined); return; }
+        setVersion(part.version);
+        installPlan({ ...started, attemptedKeys: [] });
+      })
+      .catch(reason => {
+        if (serverEnded.current(reason)) return;
+        setError(reason instanceof Error ? reason.message : "Playback failed.");
+      })
+      .finally(() => setBusy(false));
+  };
+
   async function selectFileVersion(nextVersion: PlayerFileVersion) {
     if (!detail || !version || nextVersion.file_id === playingFile?.file_id || busy) return;
     const positionNow = sourcePosition();
@@ -1480,7 +1526,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     try {
       // The plan's track indexes are the playing file's, so the restart names that file (#277).
       const file = playingVersion(detail.versions, active.plan, version) ?? version;
-      const started = await startPlaybackV3(session, detail, file, qualityRef.current, audioPicked.current ? audio?.index : undefined, subtitle ? subtitle.index : -1, positionNow);
+      const started = await startPlaybackV3(session, detail, file, qualityRef.current, audioPicked.current ? audio?.index : undefined, subtitle ? subtitle.index : -1, positionNow, undefined, book.current ? "client" : "server");
       if (file !== version) setVersion(file);
       installPlan({ ...started, attemptedKeys: [] });
       if (wasPaused) requestAnimationFrame(() => videoRef.current?.pause());
@@ -1582,7 +1628,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     stopCleanSeek();
     // The title's position, not the stream's clock: a resumed stream starts its clock near 0.
     // Read it before closing: destroying hls.js detaches the video, which can reset its clock.
-    const position = sourcePosition();
+    const position = savedPosition();
     const stopped = closePlayback(false);
     // Android TV and tvOS: an episode that reached its credits or end returns to the episode Up
     // Next offered; one left earlier returns to itself. Shuffle always returns to the one on screen.
@@ -1624,7 +1670,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
       const subtitleIndex = subtitle ? subtitle.index : -1;
       // The plan's track indexes are the playing file's, so the restart names that file (#277).
       const file = playingVersion(detail.versions, active.plan, version) ?? version;
-      const started = await startPlaybackV3(session, detail, file, qualityRef.current, audioPicked.current ? audio?.index : undefined, subtitleIndex, at);
+      const started = await startPlaybackV3(session, detail, file, qualityRef.current, audioPicked.current ? audio?.index : undefined, subtitleIndex, at, undefined, book.current ? "client" : "server");
       if (unmounted.current || restartId.current !== id) { void stopPlayback(session, started.plan.session_id).catch(() => undefined); return; }
       if (file !== version) setVersion(file);
       installPlan({ ...started, attemptedKeys: [] });
@@ -2335,7 +2381,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
           <h1>{detail?.title ?? item.Name}</h1>
           {byline ? <p>{byline}</p> : null}
           {duration > 0 ? <div className="player-now-playing-progress"><b style={{ transform: `scaleX(${Math.min(1, Math.max(0, position / duration))})` }} /></div> : null}
-          {duration > 0 ? <small>{formatClock(position)} / {formatClock(duration)}</small> : null}
+          {duration > 0 ? <small>{book.current ? `Part ${book.current.index + 1} of ${book.current.parts.length} · ` : ""}{formatClock(position)} / {formatClock(duration)}</small> : null}
         </div>
       </div>
     </div> : null}
@@ -2513,7 +2559,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
         </div> : null}
         {hudTab === "Video" ? <div className="player-hud-video-grid">
           <div><div className="player-hud-eyebrow">Playback</div>
-            {detail && detail.versions.length > 1 ? <button data-tv-focusable="true" data-hud-row="version" className="option-row" onClick={() => presentHudPicker("Version", detail.versions.map(file => ({ label: versionLabel(file), value: String(file.file_id) })), String(playingFile?.file_id ?? ""), "version", value => { const selected = detail.versions.find(file => String(file.file_id) === value); if (selected) void selectFileVersion(selected); })}><span>Version</span><small>{playingFile ? versionLabel(playingFile) : "Auto"}</small></button> : null}
+            {detail && detail.versions.length > 1 && !book.current ? <button data-tv-focusable="true" data-hud-row="version" className="option-row" onClick={() => presentHudPicker("Version", detail.versions.map(file => ({ label: versionLabel(file), value: String(file.file_id) })), String(playingFile?.file_id ?? ""), "version", value => { const selected = detail.versions.find(file => String(file.file_id) === value); if (selected) void selectFileVersion(selected); })}><span>Version</span><small>{playingFile ? versionLabel(playingFile) : "Auto"}</small></button> : null}
             {qualities.length ? <button data-tv-focusable="true" data-hud-row="quality" className="option-row" onClick={() => presentHudPicker("Quality", [{ label: "Auto", value: "auto" }, ...qualities.map(quality => ({ label: quality.preserves_source ? `Original${quality.height ? ` · ${quality.height}p` : playingFile?.resolution ? ` · ${playingFile.resolution}` : ""}` : quality.label, value: quality.label }))], qualityRef.current, "quality", value => selectQuality({ label: value }))}><span>Quality</span><small>{qualityRef.current === "auto" ? "Auto" : qualityRef.current}</small></button> : null}
             <button data-tv-focusable="true" data-hud-row="aspect" className="option-row" onClick={() => presentHudPicker("Aspect", [{ label: "Letterbox", value: "Fit" }, { label: "Zoom (crop)", value: "Zoom" }, { label: "Stretch", value: "Stretch" }], aspectMode, "aspect", value => setAspectMode(value as typeof aspectMode))}><span>Aspect</span><small>{aspectLabel(aspectMode)}</small></button>
           </div>

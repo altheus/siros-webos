@@ -14,7 +14,7 @@ import { BUFFERING_QUALITY_V1_FEATURE, LEARNED_LIMIT_IGNORE, withKeptStepDownEst
 export type AudioTrack = { index?: number; codec?: string; channels?: number; layout?: string; language?: string; title?: string; embedded_title?: string; default?: boolean };
 export type SubtitleTrack = { index?: number; codec?: string; language?: string; title?: string; embedded_title?: string; forced?: boolean; hearing_impaired?: boolean; default?: boolean; external?: boolean; source?: string; file_name?: string };
 export type Chapter = { index: number; title?: string; start_seconds: number; end_seconds?: number; source?: string; thumbnail_url?: string; thumbnail_thumbhash?: string };
-export type FileVersion = { file_id: number; resolution?: string; codec_video?: string; codec_audio?: string; container?: string; edition_raw?: string; edition_key?: string; bitrate?: number; hdr?: boolean; file_size?: number; duration?: number; duration_seconds?: number; audio_tracks?: AudioTrack[]; subtitle_tracks?: SubtitleTrack[]; chapters?: Chapter[]; effective_audio_track_index?: number };
+export type FileVersion = { file_id: number; resolution?: string; codec_video?: string; codec_audio?: string; container?: string; edition_raw?: string; edition_key?: string; bitrate?: number; hdr?: boolean; file_size?: number; duration?: number; duration_seconds?: number; audio_tracks?: AudioTrack[]; subtitle_tracks?: SubtitleTrack[]; chapters?: Chapter[]; effective_audio_track_index?: number; presentation_kind?: string; presentation_group_key?: string; presentation_part_index?: number; presentation_part_total?: number };
 export type WatchDetail = { content_id: string; title: string; overview?: string; series_id?: string; series_title?: string; season_number?: number; episode_number?: number; air_date?: string; episode_labels?: string; versions: FileVersion[]; playback_variants?: PlaybackVariant[]; user_data?: { position_seconds?: number; last_file_id?: number; last_edition_key?: string } };
 /**
  * One edition of a title as the server orders them (#228): `playback_variants[0]` is the edition the
@@ -609,7 +609,7 @@ export function pickedAudioIndex(picked: boolean, version: Pick<FileVersion, "au
  * whole start for -1 (422 "subtitle_track_index is invalid"). Leaving the index out is how a start
  * asks for off, so -1 is never sent. Android's client does the same.
  */
-export async function startPlaybackV3(session: Session, detail: WatchDetail, version: FileVersion, quality = "auto", audioIndex?: number, subtitleIndex?: number, startPosition?: number, bandwidthEstimateKbps?: number | null) {
+export async function startPlaybackV3(session: Session, detail: WatchDetail, version: FileVersion, quality = "auto", audioIndex?: number, subtitleIndex?: number, startPosition?: number, bandwidthEstimateKbps?: number | null, progress: "server" | "client" = "server") {
   if (!session.profileId) throw new Error("A Silo profile is required for playback.");
   const playbackAttemptId = uuid("webos");
   const subtitle = subtitleIndex != null && subtitleIndex >= 0
@@ -631,7 +631,7 @@ export async function startPlaybackV3(session: Session, detail: WatchDetail, ver
     ...(bandwidthEstimateKbps != null && bandwidthEstimateKbps > 0 ? { bandwidth_estimate_kbps: Math.round(bandwidthEstimateKbps), ...(bufferingFeatureOn() ? { bandwidth_estimate_source: "probe" } : {}) } : {}),
     ...(bufferingFeatureOn() && bufferingMode === "never" ? { learned_limit: LEARNED_LIMIT_IGNORE } : {})
   };
-  const body = { installation_id: installationId, protocol_version: 3, client_features: clientFeatures(), ...buffering, file_id: version.file_id, profile_id: session.profileId, playback_attempt_id: playbackAttemptId, quality_preference: quality, subtitle_fidelity_preference: "compatible", progress_persistence: "server", start_position: startPosition ?? detail.user_data?.position_seconds ?? 0, ...(audioIndex == null ? {} : { audio_track_id: `file:${version.file_id}:audio:${audioIndex}`, audio_track_index: audioIndex }), ...subtitle, metered: false, ...capabilities };
+  const body = { installation_id: installationId, protocol_version: 3, client_features: clientFeatures(), ...buffering, file_id: version.file_id, profile_id: session.profileId, playback_attempt_id: playbackAttemptId, quality_preference: quality, subtitle_fidelity_preference: "compatible", progress_persistence: progress, start_position: startPosition ?? detail.user_data?.position_seconds ?? 0, ...(audioIndex == null ? {} : { audio_track_id: `file:${version.file_id}:audio:${audioIndex}`, audio_track_index: audioIndex }), ...subtitle, metered: false, ...capabilities };
   const decision = await requestV2<Decision>(session, "/playback/start", { method: "POST", body: JSON.stringify(body) });
   noteServerFeatures(decision);
   return { plan: requirePlan(decision), playbackAttemptId, planAttemptId: uuid("plan") };
@@ -686,6 +686,30 @@ export function stopPlaybackKeepalive(session: Session, id: string): Promise<Res
     method: "DELETE",
     keepalive: true,
     body: stopBody(session),
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${session.accessToken}`,
+      ...(session.profileId ? { "X-Profile-Id": session.profileId } : {}),
+      ...(session.profileToken ? { "X-Profile-Token": session.profileToken } : {})
+    }
+  });
+}
+
+/**
+ * Saves a title's position directly (`POST /sync/progress`), for playback started with
+ * `progress_persistence: "client"`: a book of several files, whose position is the book's and not
+ * the playing file's (#285). A live write: `force_overwrite` and no `updated_at`, which the server
+ * would read as an offline event and merge, so a position could never move back. `keepalive` lets
+ * the write outlive a closing page.
+ */
+export function syncProgress(session: Session, itemId: string, positionSeconds: number, durationSeconds: number, keepalive = false): Promise<unknown> {
+  const body = JSON.stringify({ items: [{ media_item_id: itemId, position_ms: Math.max(0, Math.round(positionSeconds * 1000)), duration_ms: Math.max(0, Math.round(durationSeconds * 1000)), force_overwrite: true }] });
+  if (!keepalive) return requestV2<unknown>(session, "/sync/progress", { method: "POST", body });
+  const root = session.serverUrl.replace(/\/+$/, "");
+  return fetch(`${root}/api/v2/sync/progress`, {
+    method: "POST",
+    keepalive: true,
+    body,
     headers: {
       "Content-Type": "application/json",
       Authorization: `Bearer ${session.accessToken}`,
