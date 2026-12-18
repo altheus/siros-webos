@@ -31,8 +31,9 @@ Kept in the app's storage on the TV, and nowhere else:
 - each server's accent colour, so the app shows it straight away at launch, and the accent colour
   each profile picks in Settings.
 
-Signing out of an account removes its sign-in, ends that session on the server, and clears the
-preferences and accent colours kept for its profiles. Deleting the app, or its data, removes all
+Signing out of an account removes its sign-in, clears the preferences and accent colours kept
+for its profiles, and ends that session on the server. If the server can't be reached then, the
+sign-in still leaves the TV, and the session stays open on the server until it expires. Deleting the app, or its data, removes all
 of it.
 
 ## What Hopper sends to your Silo server
