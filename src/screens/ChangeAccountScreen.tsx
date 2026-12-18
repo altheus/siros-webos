@@ -65,7 +65,8 @@ export function ChangeAccountScreen({
       if (!target) return;
       event.preventDefault();
       event.stopImmediatePropagation();
-      target.focus({ preventScroll: true });
+      // Not preventScroll: with more accounts than fit, the target can be off screen.
+      target.focus();
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
@@ -80,7 +81,7 @@ export function ChangeAccountScreen({
       event.preventDefault();
       event.stopImmediatePropagation();
       if (event.repeat) return;
-      railRef.current?.querySelector<HTMLElement>(`[data-server-id="${shown?.id}"]`)?.focus({ preventScroll: true });
+      railRef.current?.querySelector<HTMLElement>(`[data-server-id="${shown?.id}"]`)?.focus();
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
@@ -104,7 +105,7 @@ export function ChangeAccountScreen({
                 onFocus={() => setShownId(server.id)}
                 onClick={() => {
                   setShownId(server.id);
-                  paneRef.current?.querySelector<HTMLElement>("[data-tv-focusable]")?.focus({ preventScroll: true });
+                  paneRef.current?.querySelector<HTMLElement>("[data-tv-focusable]")?.focus();
                 }}
               >
                 <span><strong>{server.name}</strong></span>

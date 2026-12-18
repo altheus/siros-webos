@@ -11,6 +11,7 @@ import { logoutSession } from "./api/deviceLogin";
 import { serverRegistry } from "./core/serverRegistry";
 import { ACCENT_CHANGED_EVENT, applyAccent, cachedAccent, profileAccentChoice, rememberAccent, resolveAccent } from "./core/accent";
 import { NAVIGATION_KEY, forgetAccountData } from "./core/accountData";
+import { resumeHomeRails } from "./core/homeRailsCache";
 import { focusTopNavigation, installSpatialNavigation } from "./navigation/spatial";
 import { installPointerNavigation } from "./navigation/pointer";
 import { installGridPaintWindow } from "./navigation/gridWindow";
@@ -218,6 +219,8 @@ export default function App() {
   const accountsReturn = useRef<Session | null>(null);
   /** Sign-in or server setup was opened from Change Account, so Back returns to it. */
   const viaAccounts = useRef(false);
+  /** Re-renders Change Account when what it shows changed under it. */
+  const [accountsRefresh, setAccountsRefresh] = useState(0);
   sessionRef.current = session;
 
   useEffect(() => installSpatialNavigation(), [route.name, authRoute, session]);
@@ -723,7 +726,8 @@ export default function App() {
     accountsReturn.current = null;
     viaAccounts.current = false;
     setSignedOutOf("");
-    serverRegistry.saveSession(next);
+    resumeHomeRails(next.serverUrl, next.userId);
+    serverRegistry.saveSession(next, { fromSignIn: true });
     setServerUrl(next.serverUrl);
     setSession(next);
     setProfileHydrated(false);
@@ -762,12 +766,16 @@ export default function App() {
   function signOutAccount(ended: Session) {
     serverRegistry.removeAccount(ended.serverUrl, ended.userId);
     const open = ended.profileId ? [ended.profileId] : [];
-    logoutSession(ended, { listProfiles: true })
-      .then(profileIds => forgetAccountData(ended.serverUrl, ended.userId, [...open, ...profileIds]))
-      .catch(error => {
-        forgetAccountData(ended.serverUrl, ended.userId, open);
-        console.warn("[Hopper] could not end the session on the server", error);
-      });
+    let cleared = false;
+    const clear = (profileIds: string[]) => {
+      cleared = true;
+      forgetAccountData(ended.serverUrl, ended.userId, [...open, ...profileIds]);
+    };
+    // The data is cleared before the logout is sent, so a logout that fails still clears it.
+    logoutSession(ended, { onProfiles: clear }).catch(error => {
+      if (!cleared) clear([]);
+      console.warn("[Hopper] could not end the session on the server", error);
+    });
   }
 
   function signOut() {
@@ -815,9 +823,15 @@ export default function App() {
     const stays = returning && returning.userId === account.userId && normalizeServerUrl(returning.serverUrl) === normalizeServerUrl(effectiveServerUrl(server.url));
     let next: Session = import.meta.env.DEV ? { ...account.session, serverUrl: DEV_SERVER_URL } : account.session;
     if (!stays) {
-      // Another account: its picker asks rather than reopening the profile it had (Android).
+      // Another account: its picker asks rather than reopening the profile it had (Android),
+      // and nothing the last account had open carries over.
       next = { ...next, profileId: undefined, profileToken: undefined, profileAvatar: undefined };
       serverRegistry.saveSession(next);
+      setSectionBrowse(null);
+      setBrowseDetail(null);
+      setPersonalCollection(null);
+      setCollectionReturn(null);
+      setSelectedLibraryId(null);
     }
     accountsReturn.current = null;
     viaAccounts.current = false;
@@ -837,14 +851,23 @@ export default function App() {
     setAuthRoute("device-login");
   }
 
-  /** Back from Change Account opened from an account: that account, as it was. */
+  /**
+   * Back from Change Account opened from an account: that account, as it was. If it has gone
+   * meanwhile (its server removed through Add server), nothing is restored: Change Account
+   * stays, as the first screen.
+   */
   function leaveChangeAccount() {
     const returning = accountsReturn.current;
     if (!returning) return false;
     accountsReturn.current = null;
     const entry = serverRegistry.all().find(server => normalizeServerUrl(effectiveServerUrl(server.url)) === normalizeServerUrl(returning.serverUrl));
     const account = entry?.accounts.find(item => item.userId === returning.userId);
-    if (entry && account) serverRegistry.activateAccount(entry.id, account.id);
+    if (!entry || !account?.session) {
+      setAuthRoute(savedAccountCount() ? "change-account" : signedOutEntry());
+      setAccountsRefresh(count => count + 1);
+      return true;
+    }
+    serverRegistry.activateAccount(entry.id, account.id);
     setServerUrl(returning.serverUrl);
     setSession(returning);
     return true;
@@ -1082,6 +1105,7 @@ export default function App() {
         : undefined;
       return (
         <ChangeAccountScreen
+          key={accountsRefresh}
           root={!returning}
           currentAccountId={currentAccountId}
           onChoose={chooseAccount}
@@ -1093,7 +1117,14 @@ export default function App() {
     if (authRoute === "server-setup") {
       return (
         <ServerSetupScreen
-          onContinue={(url) => { setSignedOutOf(""); chooseServer(url); }}
+          onContinue={(url) => {
+            setSignedOutOf("");
+            // From Change Account, a saved server's open account follows its rules (picker asks).
+            const entry = viaAccounts.current ? serverRegistry.all().find(server => server.url === url.trim().replace(/\/+$/, "")) : undefined;
+            const account = entry?.accounts.find(item => item.id === entry.activeAccountId && item.session);
+            if (entry && account) chooseAccount(entry, account);
+            else chooseServer(url);
+          }}
           onBack={viaAccounts.current ? () => setAuthRoute("change-account") : undefined}
         />
       );

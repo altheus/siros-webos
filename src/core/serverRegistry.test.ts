@@ -114,6 +114,14 @@ describe("accounts on one server", () => {
     expect(entry.session?.refreshToken).toBe("r2");
   });
 
+  it("a profile choice keeps the account's name; a new sign-in updates it", () => {
+    serverRegistry.saveSession(session("u1", "r1", { username: "sam" }), { fromSignIn: true });
+    serverRegistry.saveSession(session("u1", "r1", { username: "Kids" }));
+    expect(serverRegistry.active()!.accounts[0].username).toBe("sam");
+    serverRegistry.saveSession(session("u1", "r2", { username: "samuel" }), { fromSignIn: true });
+    expect(serverRegistry.active()!.accounts[0].username).toBe("samuel");
+  });
+
   it("another user is a second account, and becomes the active one", () => {
     serverRegistry.saveSession(session("u1", "r1"));
     serverRegistry.saveSession(session("u2", "r2"));

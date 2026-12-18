@@ -308,7 +308,7 @@ export function startRemoteControl(options: RemoteControlOptions): () => void {
       start: startRemotePlaybackLogin,
       poll: pollDeviceLogin,
       cancel: cancelDeviceLogin,
-      logout: session => logoutSession(session).then(() => undefined),
+      logout: logoutSession,
       settle: settleTemporaryRefresh
     },
     send,

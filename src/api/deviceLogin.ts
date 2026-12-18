@@ -266,10 +266,11 @@ export async function cancelDeviceLogin(serverUrl: string, deviceCode: string) {
  * reads or writes the server registry, so it works after the account is removed: a request
  * through `requestV2` would renew the tokens and then drop them, as the account is gone.
  *
- * With `listProfiles`, it first reads the account's profiles (`GET /profiles`) and returns
- * their IDs, so the TV can clear what it kept for them; an empty list if that read fails.
+ * With `onProfiles`, it first reads the account's profiles (`GET /profiles`) and hands their
+ * IDs over (an empty list if that read fails) before it logs out, so the TV can clear what it
+ * kept for them whether or not the logout succeeds.
  */
-export async function logoutSession(session: Session, { listProfiles = false }: { listProfiles?: boolean } = {}): Promise<string[]> {
+export async function logoutSession(session: Session, { onProfiles }: { onProfiles?: (profileIds: string[]) => void } = {}): Promise<void> {
   const base = `${normalizeServerUrl(session.serverUrl)}/api/v2`;
   let accessToken = session.accessToken;
   let renewed = false;
@@ -305,8 +306,8 @@ export async function logoutSession(session: Session, { listProfiles = false }: 
     return response;
   };
 
-  let profileIds: string[] = [];
-  if (listProfiles) {
+  if (onProfiles) {
+    let profileIds: string[] = [];
     try {
       const response = await call("/profiles", "GET");
       if (response.ok) {
@@ -316,8 +317,8 @@ export async function logoutSession(session: Session, { listProfiles = false }: 
     } catch {
       // Offline: the caller still clears the open profile's data.
     }
+    onProfiles(profileIds);
   }
   const response = await call("/auth/logout", "POST");
   if (!response.ok && response.status !== 401) throw new Error(`/auth/logout: ${response.status}`);
-  return profileIds;
 }

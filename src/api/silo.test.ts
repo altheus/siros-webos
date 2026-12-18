@@ -235,10 +235,22 @@ describe("a borrowed sign-in (#156)", () => {
       .mockResolvedValueOnce(json({ access_token: "access-2", refresh_token: "refresh-2" }))
       .mockResolvedValueOnce(json({ items: [{ id: "p1" }, { id: 7 }] }))
       .mockResolvedValueOnce(new Response(null, { status: 204 }));
-    expect(await logoutSession(session, { listProfiles: true })).toEqual(["p1", "7"]);
+    const listed: string[][] = [];
+    await logoutSession(session, { onProfiles: ids => listed.push(ids) });
+    expect(listed).toEqual([["p1", "7"]]);
     expect(fetchMock.mock.calls.map(call => String(call[0]).replace(SERVER, ""))).toEqual(["/api/v2/profiles", "/api/v2/auth/refresh", "/api/v2/profiles", "/api/v2/auth/logout"]);
     expect(fetchMock.mock.calls[3][1].headers).toMatchObject({ Authorization: "Bearer access-2" });
     // Nothing is saved: the account stays removed.
     expect(serverRegistry.sessionFor(SERVER, session.userId)).toBeUndefined();
+  });
+
+  it("hands over the profile IDs even when the logout fails", async () => {
+    const session = signedIn();
+    fetchMock
+      .mockResolvedValueOnce(json({ items: [{ id: "p1" }, { id: "p2" }] }))
+      .mockResolvedValueOnce(new Response(null, { status: 503 }));
+    const listed: string[][] = [];
+    await expect(logoutSession(session, { onProfiles: ids => listed.push(ids) })).rejects.toThrow("/auth/logout: 503");
+    expect(listed).toEqual([["p1", "p2"]]);
   });
 });
