@@ -505,10 +505,12 @@ function requirePlan(decision: Decision): PlaybackPlan {
 const WATCH_CACHE_MS = 60_000;
 const watchCache = new Map<string, { at: number; value: Promise<WatchDetail> }>();
 
+const watchKey = (session: Session, item: SiloItem) => `${session.serverUrl}|${session.profileId ?? ""}|${item.LibraryId ?? ""}|${item.Id}`;
+
 export function getWatchDetail(session: Session, item: SiloItem, options?: { fresh?: boolean }): Promise<WatchDetail> {
   // A title read in a library (#230) may list fewer versions, so it is cached apart from the same
   // title read without one. The item id stays last: invalidateWatchDetail matches on it.
-  const key = `${session.serverUrl}|${session.profileId ?? ""}|${item.LibraryId ?? ""}|${item.Id}`;
+  const key = watchKey(session, item);
   const cached = watchCache.get(key);
   if (!options?.fresh && cached && performance.now() - cached.at < WATCH_CACHE_MS) return cached.value;
   const value = requestV2<WatchDetail>(session, `/watch/${encodeURIComponent(item.Id)}${item.LibraryId ? `?library_id=${encodeURIComponent(item.LibraryId)}` : ""}`)
@@ -516,6 +518,19 @@ export function getWatchDetail(session: Session, item: SiloItem, options?: { fre
   watchCache.set(key, { at: performance.now(), value });
   value.catch(() => watchCache.delete(key));
   return value;
+}
+
+/**
+ * Read the next episode's /watch while Up Next counts down (#255), so starting it sends only the
+ * playback start. A copy older than WATCH_PREFETCH_MS is read again, so the one the next player
+ * finds is never past WATCH_CACHE_MS. Only the read: a playback plan needs a session, and a session
+ * can't be started while this one plays.
+ */
+const WATCH_PREFETCH_MS = 40_000;
+export function prefetchWatchDetail(session: Session, item: SiloItem) {
+  const cached = watchCache.get(watchKey(session, item));
+  const fresh = !cached || performance.now() - cached.at >= WATCH_PREFETCH_MS;
+  void getWatchDetail(session, item, { fresh }).catch(() => undefined);
 }
 
 /** Drop cached /watch data, e.g. after playback stops so the next read has the new position. */
@@ -654,6 +669,7 @@ export async function startPlaybackV3(session: Session, detail: WatchDetail, ver
     ...(bufferingFeatureOn() && bufferingMode === "never" ? { learned_limit: LEARNED_LIMIT_IGNORE } : {})
   };
   const body = { installation_id: installationId, protocol_version: 3, client_features: clientFeatures(), ...buffering, file_id: version.file_id, profile_id: session.profileId, playback_attempt_id: playbackAttemptId, quality_preference: quality, subtitle_fidelity_preference: "compatible", progress_persistence: progress, start_position: startPosition ?? detail.user_data?.position_seconds ?? 0, ...(audioIndex == null ? {} : { audio_track_id: `file:${version.file_id}:audio:${audioIndex}`, audio_track_index: audioIndex }), ...subtitle, metered: false, ...capabilities };
+  await stopsSettled();
   const decision = await requestV2<Decision>(session, "/playback/start", { method: "POST", body: JSON.stringify(body) });
   noteServerFeatures(decision);
   return { plan: requirePlan(decision), playbackAttemptId, planAttemptId: uuid("plan") };
@@ -697,24 +713,55 @@ function nextSequence(id: string) {
   progressSequences.set(id, sequence);
   return sequence;
 }
-const stopBody = (session: Session) => JSON.stringify({ installation_id: cachedInstallationId(session), stop_id: randomUuid() });
+/** The last position a stop carries: the session's final sample, so it needs no progress report first (#255). */
+export type FinalSample = { position: number; paused: boolean };
+const stopBody = (session: Session, id: string, final?: FinalSample) => JSON.stringify({
+  installation_id: cachedInstallationId(session),
+  stop_id: randomUuid(),
+  ...(final ? { sequence: nextSequence(id), position: Math.max(0, final.position), is_paused: final.paused } : {})
+});
+
+/*
+ * One playback session at a time (#255). A start waits for the stops sent before it, as Android TV's
+ * next episode waits for its predecessor's stop: without it the next episode's start could reach Silo
+ * while the last one still counted against the account's stream limit. A stop that doesn't answer
+ * holds back only the starts sent within STOP_WAIT_MS of it.
+ */
+const STOP_WAIT_MS = 3000;
+const pendingStops = new Set<Promise<unknown>>();
+export function trackStop<T>(stop: Promise<T>): Promise<T> {
+  const settled = stop.then(() => undefined, () => undefined);
+  pendingStops.add(settled);
+  // Counted for STOP_WAIT_MS from when it was sent: a stop that never answers holds back one start
+  // at most, not every one after it.
+  const retire = setTimeout(() => pendingStops.delete(settled), STOP_WAIT_MS);
+  void settled.then(() => { clearTimeout(retire); pendingStops.delete(settled); });
+  return stop;
+}
+export function stopsSettled(waitMs = STOP_WAIT_MS): Promise<void> {
+  if (!pendingStops.size) return Promise.resolve();
+  return new Promise(resolve => {
+    const timer = setTimeout(resolve, waitMs);
+    void Promise.all([...pendingStops]).then(() => { clearTimeout(timer); resolve(); });
+  });
+}
 
 export const reportProgress = async (session: Session, id: string, position: number, paused: boolean) => requestV2<unknown>(session, `/playback/${encodeURIComponent(id)}/progress`, { method: "POST", body: JSON.stringify({ installation_id: await playbackInstallationId(session), sequence: nextSequence(id), position, is_paused: paused }) });
-export const stopPlayback = async (session: Session, id: string) => requestV2<unknown>(session, `/playback/${encodeURIComponent(id)}`, { method: "DELETE", body: stopBody(session) });
+export const stopPlayback = (session: Session, id: string, final?: FinalSample) => trackStop((async () => requestV2<unknown>(session, `/playback/${encodeURIComponent(id)}`, { method: "DELETE", body: stopBody(session, id, final) }))());
 
-export function stopPlaybackKeepalive(session: Session, id: string): Promise<Response> {
+export function stopPlaybackKeepalive(session: Session, id: string, final?: FinalSample): Promise<Response> {
   const root = session.serverUrl.replace(/\/+$/, "");
-  return fetch(`${root}/api/v2/playback/${encodeURIComponent(id)}`, {
+  return trackStop((async () => fetch(`${root}/api/v2/playback/${encodeURIComponent(id)}`, {
     method: "DELETE",
     keepalive: true,
-    body: stopBody(session),
+    body: stopBody(session, id, final),
     headers: {
       "Content-Type": "application/json",
       Authorization: `Bearer ${session.accessToken}`,
       ...(session.profileId ? { "X-Profile-Id": session.profileId } : {}),
       ...(session.profileToken ? { "X-Profile-Token": session.profileToken } : {})
     }
-  });
+  }))());
 }
 
 /**

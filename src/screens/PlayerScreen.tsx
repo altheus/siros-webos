@@ -5,7 +5,7 @@ import { connectionStatus, holdConnectionDialog, NetworkError, onceReachable, re
 import type Hls from "hls.js";
 import { pinFocusedRailItem } from "../navigation/spatial";
 import { notePlan, notePlaybackEvent } from "../core/playbackSummary";
-import { allowDirectPlay, degradationCodes, elementAudioTrack, playingFileId, playingVersion, syncProgress, isDirectPlay, allowDolbyAudio, pickedAudioIndex, playbackServerEnd, playbackServerEndNotice, setBufferingQualityMode, selectPlaybackVersion, getMarkers, isDolbyAudio, getTrickplay, getWatchDetail, playbackUrl, replanPlaybackV3, reportProgress, saveAudioPreference, saveSubtitlePreference, startPlaybackV3, stopPlayback, stopPlaybackKeepalive, type AudioTrack, type FileMarkers, subtitleUnplayable, type PlaybackChoices, type PlaybackFailure, type PlaybackPlan, type Quality, type SubtitleInventory, type Trickplay, type WatchDetail } from "../api/playback";
+import { allowDirectPlay, degradationCodes, elementAudioTrack, playingFileId, playingVersion, syncProgress, isDirectPlay, allowDolbyAudio, pickedAudioIndex, playbackServerEnd, playbackServerEndNotice, setBufferingQualityMode, selectPlaybackVersion, getMarkers, isDolbyAudio, getTrickplay, getWatchDetail, prefetchWatchDetail, playbackUrl, replanPlaybackV3, reportProgress, saveAudioPreference, saveSubtitlePreference, startPlaybackV3, stopPlayback, stopPlaybackKeepalive, type AudioTrack, type FileMarkers, subtitleUnplayable, type PlaybackChoices, type PlaybackFailure, type PlaybackPlan, type Quality, type SubtitleInventory, type Trickplay, type WatchDetail } from "../api/playback";
 import { audioChoiceLabel } from "../components/PlaybackOptions";
 import { classifyPlaybackFailure } from "./playbackFailure";
 import { isAudioOnly, nowPlayingByline } from "./playerAudio";
@@ -701,13 +701,13 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     let stopped: Promise<void> = Promise.resolve();
     const current = book.current;
     if (current) void syncProgress(session, current.itemId, current.parts[current.index].start + currentPosition, current.length, keepalive).catch(() => undefined);
+    // The stop carries the final position itself, as Android TV's does: one request, not a progress
+    // report and then a stop (#255).
+    const final = { position: currentPosition, paused: true };
     if (keepalive) {
-      void stopPlaybackKeepalive(session, active.plan.session_id).catch(() => undefined);
+      void stopPlaybackKeepalive(session, active.plan.session_id, final).catch(() => undefined);
     } else {
-      stopped = reportProgress(session, active.plan.session_id, currentPosition, true)
-        .catch(() => undefined)
-        .then(() => stopPlayback(session, active.plan.session_id))
-        .then(() => undefined, () => undefined);
+      stopped = stopPlayback(session, active.plan.session_id, final).then(() => undefined, () => undefined);
     }
     video?.pause();
     hlsRef.current?.destroy();
@@ -883,6 +883,15 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     const creditsStart = upNextStart(markerRanges(markers));
     if (creditsStart != null && before < creditsStart && position >= creditsStart) reachedEnd.current = true;
   }, [position]);
+
+  // Up Next on screen: read the next episode's /watch now and keep the copy fresh, so the next player
+  // starts without waiting for it (#255). Shuffle's next comes from the server when it advances.
+  useEffect(() => {
+    if (!upNextCard || !upNext || shuffle) return;
+    prefetchWatchDetail(session, upNext);
+    const timer = window.setInterval(() => prefetchWatchDetail(session, upNext), 20_000);
+    return () => window.clearInterval(timer);
+  }, [upNextCard != null, upNext, session, shuffle != null]);
 
   useEffect(() => {
     if (!upNextCard || !upNextCountdown || !upNext) return;
