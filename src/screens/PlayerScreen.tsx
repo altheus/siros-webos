@@ -5,7 +5,7 @@ import { connectionStatus, holdConnectionDialog, NetworkError, onceReachable, re
 import type Hls from "hls.js";
 import { pinFocusedRailItem } from "../navigation/spatial";
 import { notePlan, notePlaybackEvent } from "../core/playbackSummary";
-import { allowDirectPlay, degradationCodes, playingFileId, syncProgress, isDirectPlay, allowDolbyAudio, pickedAudioIndex, playbackServerEnd, playbackServerEndNotice, setBufferingQualityMode, selectPlaybackVersion, getMarkers, isDolbyAudio, getTrickplay, getWatchDetail, playbackUrl, replanPlaybackV3, reportProgress, saveAudioPreference, saveSubtitlePreference, startPlaybackV3, stopPlayback, stopPlaybackKeepalive, type AudioTrack, type FileMarkers, subtitleUnplayable, type PlaybackChoices, type PlaybackFailure, type PlaybackPlan, type Quality, type SubtitleInventory, type Trickplay, type WatchDetail } from "../api/playback";
+import { allowDirectPlay, degradationCodes, playingFileId, playingVersion, syncProgress, isDirectPlay, allowDolbyAudio, pickedAudioIndex, playbackServerEnd, playbackServerEndNotice, setBufferingQualityMode, selectPlaybackVersion, getMarkers, isDolbyAudio, getTrickplay, getWatchDetail, playbackUrl, replanPlaybackV3, reportProgress, saveAudioPreference, saveSubtitlePreference, startPlaybackV3, stopPlayback, stopPlaybackKeepalive, type AudioTrack, type FileMarkers, subtitleUnplayable, type PlaybackChoices, type PlaybackFailure, type PlaybackPlan, type Quality, type SubtitleInventory, type Trickplay, type WatchDetail } from "../api/playback";
 import { audioChoiceLabel } from "../components/PlaybackOptions";
 import { classifyPlaybackFailure } from "./playbackFailure";
 import { isAudioOnly, nowPlayingByline } from "./playerAudio";
@@ -240,6 +240,9 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
   const [detail, setDetail] = useState<WatchDetail>();
   const [version, setVersion] = useState<WatchDetail["versions"][number]>();
   const [plan, setPlan] = useState<PlaybackPlan>();
+  // `version` is the file Hopper asked for; Silo may play another (#275, #277). Tracks, chapters,
+  // seek previews, track ids and restarts follow the one playing.
+  const playingFile = playingVersion(detail?.versions, plan, version);
   const [hud, setHud] = useState(true);
   const [panel, setPanel] = useState<"audio" | "subtitles" | "quality" | null>(null);
   const [hudPicker, setHudPicker] = useState<{ title: string; choices: Array<{ label: string; value: string }>; selected: string; returnKey: string; onSelect: (value: string) => void } | null>(null);
@@ -359,6 +362,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
   const expiredMarkers = useRef(new Set<string>());
   const heldPillSeconds = useRef(new Map<string, number>());
   const trickplayReadAt = useRef(0);
+  const trickplayFile = useRef<number | undefined>(undefined);
   const nonceRef = useRef(0);
   const [trickplay, setTrickplay] = useState<Trickplay | null>(null);
   const [markers, setMarkers] = useState<FileMarkers | null>(null);
@@ -448,7 +452,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
   // The key handler binds once and reads this snapshot, so it always sees the
   // current render's values.
   const ui = useRef<UiSnapshot>({ upNextOpen: false, hud: true, panel: null, hudTab: "Video", audioAvailable: false, subtitlesAvailable: false, scrubPreview: null, autoSeekRate: 0, cleanSeek: null, pill: null, position: 0, duration: 0, playing: false });
-  ui.current = { upNextOpen: upNextCard != null, hud, panel, hudTab, audioAvailable: Boolean(version?.audio_tracks?.length), subtitlesAvailable: Boolean(plan?.subtitle.inventory.length), scrubPreview, autoSeekRate, cleanSeek, pill, position, duration, playing };
+  ui.current = { upNextOpen: upNextCard != null, hud, panel, hudTab, audioAvailable: Boolean(playingFile?.audio_tracks?.length), subtitlesAvailable: Boolean(plan?.subtitle.inventory.length), scrubPreview, autoSeekRate, cleanSeek, pill, position, duration, playing };
 
   const pendingSeekTarget = useRef<number | null>(null);
   const pendingSeekTimer = useRef<number | undefined>(undefined);
@@ -979,16 +983,22 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
   }, [session, sourcePosition, savedPosition]);
 
   // Seek-preview sheets for the playing file; absent (404) simply means no
-  // thumbnails. Re-read when the negotiated file changes.
+  // thumbnails. Re-read when the negotiated file changes. Silo answers 422 without a file id,
+  // so wait for the watch detail rather than ask before it arrives.
   useEffect(() => {
+    if (playingFile?.file_id == null) return;
     let alive = true;
-    getTrickplay(session, item.Id, version?.file_id).then((result) => {
+    // Another file's sheets, loaded or failed, say nothing about this one's.
+    trickplayFile.current = playingFile.file_id;
+    sheetLoads.current.clear();
+    sheetImages.current.clear();
+    getTrickplay(session, item.Id, playingFile?.file_id).then((result) => {
       if (!alive) return;
       trickplayReadAt.current = Date.now();
       setTrickplay(result);
     }).catch(() => alive && setTrickplay(null));
     return () => { alive = false; };
-  }, [session, item.Id, version?.file_id]);
+  }, [session, item.Id, playingFile?.file_id]);
 
   // Intro / credits / recap markers; absent simply means no skip pills.
   useEffect(() => {
@@ -1261,7 +1271,9 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
         if (Date.now() - trickplayReadAt.current > 30_000) {
           trickplayReadAt.current = Date.now();
           sheetLoads.current.clear();
-          getTrickplay(session, item.Id, version?.file_id).then(result => setTrickplay(result)).catch(() => setTrickplay(null));
+          const fileId = playingFile?.file_id;
+          // A renewal that returns after the file changed belongs to the old file: drop it.
+          getTrickplay(session, item.Id, fileId).then(result => { if (trickplayFile.current === fileId) setTrickplay(result); }).catch(() => { if (trickplayFile.current === fileId) setTrickplay(null); });
         }
       };
       image.src = sheetUrl(session, item.Id, trickplay!.sheets[index].url);
@@ -1322,10 +1334,13 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
 
   function selectAudio(track: AudioTrack, fallbackIndex?: number) {
     const index = track.index ?? fallbackIndex;
-    if (index == null || !version) return;
+    // The file whose tracks are listed: the playing one when the watch detail has it, else the one asked for.
+    const fileId = playingFile?.file_id;
+    if (index == null || fileId == null) return;
     if (detail?.series_id) void saveAudioPreference(session, detail.series_id, track).catch(console.error);
     audioPicked.current = true;
-    void replan("track_change", qualityRef.current, { id: `file:${version.file_id}:audio:${index}`, index }, plan?.selected_tracks.subtitle);
+    // The id names the file playing: Silo ignores a track id for any other (#277).
+    void replan("track_change", qualityRef.current, { id: `file:${fileId}:audio:${index}`, index }, plan?.selected_tracks.subtitle);
   }
   function selectSubtitle(track?: SubtitleInventory) {
     if (detail?.series_id) void saveSubtitlePreference(session, detail.series_id, track).catch(console.error);
@@ -1463,7 +1478,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
   };
 
   async function selectFileVersion(nextVersion: PlayerFileVersion) {
-    if (!detail || !version || nextVersion.file_id === version.file_id || busy) return;
+    if (!detail || !version || nextVersion.file_id === playingFile?.file_id || busy) return;
     const positionNow = sourcePosition();
     const previousVersion = version;
     // A picked track carries over when the new file has it; otherwise the server chooses (#229).
@@ -1509,7 +1524,10 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     setError("");
     closePlayback(false);
     try {
-      const started = await startPlaybackV3(session, detail, version, qualityRef.current, audioPicked.current ? audio?.index : undefined, subtitle ? subtitle.index : -1, positionNow, undefined, book.current ? "client" : "server");
+      // The plan's track indexes are the playing file's, so the restart names that file (#277).
+      const file = playingVersion(detail.versions, active.plan, version) ?? version;
+      const started = await startPlaybackV3(session, detail, file, qualityRef.current, audioPicked.current ? audio?.index : undefined, subtitle ? subtitle.index : -1, positionNow, undefined, book.current ? "client" : "server");
+      if (file !== version) setVersion(file);
       installPlan({ ...started, attemptedKeys: [] });
       if (wasPaused) requestAnimationFrame(() => videoRef.current?.pause());
       requestAnimationFrame(() => document.querySelector<HTMLElement>('[data-hud-row="dolby-vision"]')?.focus());
@@ -1530,7 +1548,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
   }
 
   /** Panels hold the chrome steady: opening one disarms the auto-hide. */
-  const hudTabs: HudTab[] = ["Info", ...(plan ? ["Stats" as HudTab] : []), "Video", ...(version?.audio_tracks?.length ? ["Audio" as HudTab] : []), "Subtitles", ...(version?.chapters?.length ? ["Chapters" as HudTab] : [])];
+  const hudTabs: HudTab[] = ["Info", ...(plan ? ["Stats" as HudTab] : []), "Video", ...(playingFile?.audio_tracks?.length ? ["Audio" as HudTab] : []), "Subtitles", ...(playingFile?.chapters?.length ? ["Chapters" as HudTab] : [])];
   hudTabsRef.current = hudTabs;
 
   function focusHudEntry(tab = hudTab) {
@@ -1650,8 +1668,11 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     try {
       // Subtitles the viewer turned off stay off: -1, which startPlaybackV3 sends as no index.
       const subtitleIndex = subtitle ? subtitle.index : -1;
-      const started = await startPlaybackV3(session, detail, version, qualityRef.current, audioPicked.current ? audio?.index : undefined, subtitleIndex, at, undefined, book.current ? "client" : "server");
+      // The plan's track indexes are the playing file's, so the restart names that file (#277).
+      const file = playingVersion(detail.versions, active.plan, version) ?? version;
+      const started = await startPlaybackV3(session, detail, file, qualityRef.current, audioPicked.current ? audio?.index : undefined, subtitleIndex, at, undefined, book.current ? "client" : "server");
       if (unmounted.current || restartId.current !== id) { void stopPlayback(session, started.plan.session_id).catch(() => undefined); return; }
+      if (file !== version) setVersion(file);
       installPlan({ ...started, attemptedKeys: [] });
       setOutage(false);
     } catch (reason) {
@@ -2204,22 +2225,22 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
   const episodeCode = detail?.season_number != null && detail.episode_number != null ? episodeLabel(detail.episode_labels, detail.air_date, `S${detail.season_number}:E${detail.episode_number}`) : "";
   const eyebrowText = (detail?.series_title || item.SeriesName)
     ? [detail?.series_title ?? item.SeriesName, episodeCode].filter(Boolean).join(" · ")
-    : item.Type?.toLowerCase() === "audiobook" ? "Audiobook" : isAudioOnly(item.Type, version) ? "Music" : "Movie";
-  const audioTracks = version?.audio_tracks ?? [];
+    : item.Type?.toLowerCase() === "audiobook" ? "Audiobook" : isAudioOnly(item.Type, playingFile) ? "Music" : "Movie";
+  const audioTracks = playingFile?.audio_tracks ?? [];
   const plannedAudioIndex = Number(plan?.selected_tracks.audio?.id.match(/audio:(\d+)$/)?.[1]);
-  const effectiveAudioIndex = Number.isFinite(plannedAudioIndex) ? plannedAudioIndex : version?.effective_audio_track_index;
+  const effectiveAudioIndex = Number.isFinite(plannedAudioIndex) ? plannedAudioIndex : playingFile?.effective_audio_track_index;
   // Silo's audio tracks may have no `index`; then a track's number is its place in the list, as in
   // the picker and in selectAudio. Matching on `track.index` alone always fell back to the default (#127).
   const selectedAudioTrack = audioTracks.find((track, i) => (track.index ?? i) === effectiveAudioIndex) ?? audioTracks.find(track => track.default) ?? audioTracks[0];
   // The Output column shows what reaches the TV, as Android's HUD does: the plan's delivered codec
   // (effective_recipe, else the audio claim). The source codec is only right for direct play; when
   // the server converts the audio (server_transcode_hls) it showed DTS or TrueHD the TV never got (#100).
-  const deliveredAudioCodec = (plan?.effective_recipe?.audio_codec || plan?.claims?.audio?.codec || (isDirectPlay(plan) ? selectedAudioTrack?.codec || version?.codec_audio : undefined))?.toUpperCase();
+  const deliveredAudioCodec = (plan?.effective_recipe?.audio_codec || plan?.claims?.audio?.codec || (isDirectPlay(plan) ? selectedAudioTrack?.codec || playingFile?.codec_audio : undefined))?.toUpperCase();
   // Language first, as on Details and Android TV: a title is kept only when it adds something (#264).
   const audioTrackDescription = (track: AudioTrack | undefined, index = 0) => track ? audioChoiceLabel(track, index) : "Default";
   const subtitles = plan?.subtitle.inventory ?? [];
   const qualities = plan?.available_qualities ?? [];
-  const chapters = version?.chapters ?? [];
+  const chapters = playingFile?.chapters ?? [];
   const labelSeconds = scrubPreview ?? position;
   const remaining = Math.max(0, duration - labelSeconds);
   const endsAt = remaining > 0 ? new Date(Date.now() + remaining * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) : null;
@@ -2343,10 +2364,10 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
         releaseReachedSeek(event.currentTarget);
         setPosition(sourcePosition());
         const video = event.currentTarget;
-        setDuration(version?.duration ?? video.duration ?? 0);
+        setDuration(playingFile?.duration ?? video.duration ?? 0);
         setBufferedAhead(Math.max(0, video.buffered.length ? video.buffered.end(video.buffered.length - 1) - video.currentTime : 0));
       }}
-      onDurationChange={event => setDuration(version?.duration ?? event.currentTarget.duration ?? 0)}
+      onDurationChange={event => setDuration(playingFile?.duration ?? event.currentTarget.duration ?? 0)}
       onProgress={event => {
         const video = event.currentTarget;
         setBufferedAhead(Math.max(0, video.buffered.length ? video.buffered.end(video.buffered.length - 1) - video.currentTime : 0));
@@ -2519,8 +2540,8 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
       </nav>
       <div className="player-hud-card" data-hud-pane={hudTab}>
         {hudTab === "Info" ? <div className="player-hud-columns">
-          <div><div className="player-hud-eyebrow">Title</div>{item.Type === "Episode" ? <small className="player-hud-episode">{detail?.season_number != null && detail.episode_number != null ? episodeLabel(detail.episode_labels, detail.air_date, `S${detail.season_number} · E${detail.episode_number}`) : "Episode"}</small> : null}<h2>{detail?.title ?? item.Name}</h2>{duration > 0 ? <p>{formatClock(duration)}</p> : null}{version?.resolution ? <span className="player-hud-chip">{version.resolution}</span> : null}</div>
-          <div><div className="player-hud-eyebrow">Stream</div><div className="player-hud-readonly"><span>Video</span><strong>{version?.codec_video?.toUpperCase() || "—"}</strong></div><div className="player-hud-readonly"><span>Audio</span><strong>{version?.codec_audio?.toUpperCase() || "—"}</strong></div><div className="player-hud-readonly"><span>Subtitles</span><strong>{subtitleValue || "Off"}</strong></div>{version?.container ? <div className="player-hud-readonly"><span>Container</span><strong>{version.container.toUpperCase()}</strong></div> : null}</div>
+          <div><div className="player-hud-eyebrow">Title</div>{item.Type === "Episode" ? <small className="player-hud-episode">{detail?.season_number != null && detail.episode_number != null ? episodeLabel(detail.episode_labels, detail.air_date, `S${detail.season_number} · E${detail.episode_number}`) : "Episode"}</small> : null}<h2>{detail?.title ?? item.Name}</h2>{duration > 0 ? <p>{formatClock(duration)}</p> : null}{playingFile?.resolution ? <span className="player-hud-chip">{playingFile.resolution}</span> : null}</div>
+          <div><div className="player-hud-eyebrow">Stream</div><div className="player-hud-readonly"><span>Video</span><strong>{playingFile?.codec_video?.toUpperCase() || "—"}</strong></div><div className="player-hud-readonly"><span>Audio</span><strong>{playingFile?.codec_audio?.toUpperCase() || "—"}</strong></div><div className="player-hud-readonly"><span>Subtitles</span><strong>{subtitleValue || "Off"}</strong></div>{playingFile?.container ? <div className="player-hud-readonly"><span>Container</span><strong>{playingFile.container.toUpperCase()}</strong></div> : null}</div>
         </div> : null}
         {hudTab === "Stats" ? <div className="player-hud-columns">
           <div><div className="player-hud-eyebrow">Delivery</div>
@@ -2538,8 +2559,8 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
         </div> : null}
         {hudTab === "Video" ? <div className="player-hud-video-grid">
           <div><div className="player-hud-eyebrow">Playback</div>
-            {detail && detail.versions.length > 1 && !book.current ? <button data-tv-focusable="true" data-hud-row="version" className="option-row" onClick={() => presentHudPicker("Version", detail.versions.map(file => ({ label: versionLabel(file), value: String(file.file_id) })), String(version?.file_id ?? ""), "version", value => { const selected = detail.versions.find(file => String(file.file_id) === value); if (selected) void selectFileVersion(selected); })}><span>Version</span><small>{version ? versionLabel(version) : "Auto"}</small></button> : null}
-            {qualities.length ? <button data-tv-focusable="true" data-hud-row="quality" className="option-row" onClick={() => presentHudPicker("Quality", [{ label: "Auto", value: "auto" }, ...qualities.map(quality => ({ label: quality.preserves_source ? `Original${quality.height ? ` · ${quality.height}p` : version?.resolution ? ` · ${version.resolution}` : ""}` : quality.label, value: quality.label }))], qualityRef.current, "quality", value => selectQuality({ label: value }))}><span>Quality</span><small>{qualityRef.current === "auto" ? "Auto" : qualityRef.current}</small></button> : null}
+            {detail && detail.versions.length > 1 && !book.current ? <button data-tv-focusable="true" data-hud-row="version" className="option-row" onClick={() => presentHudPicker("Version", detail.versions.map(file => ({ label: versionLabel(file), value: String(file.file_id) })), String(playingFile?.file_id ?? ""), "version", value => { const selected = detail.versions.find(file => String(file.file_id) === value); if (selected) void selectFileVersion(selected); })}><span>Version</span><small>{playingFile ? versionLabel(playingFile) : "Auto"}</small></button> : null}
+            {qualities.length ? <button data-tv-focusable="true" data-hud-row="quality" className="option-row" onClick={() => presentHudPicker("Quality", [{ label: "Auto", value: "auto" }, ...qualities.map(quality => ({ label: quality.preserves_source ? `Original${quality.height ? ` · ${quality.height}p` : playingFile?.resolution ? ` · ${playingFile.resolution}` : ""}` : quality.label, value: quality.label }))], qualityRef.current, "quality", value => selectQuality({ label: value }))}><span>Quality</span><small>{qualityRef.current === "auto" ? "Auto" : qualityRef.current}</small></button> : null}
             <button data-tv-focusable="true" data-hud-row="aspect" className="option-row" onClick={() => presentHudPicker("Aspect", [{ label: "Letterbox", value: "Fit" }, { label: "Zoom (crop)", value: "Zoom" }, { label: "Stretch", value: "Stretch" }], aspectMode, "aspect", value => setAspectMode(value as typeof aspectMode))}><span>Aspect</span><small>{aspectLabel(aspectMode)}</small></button>
           </div>
           <div><div className="player-hud-eyebrow">Output</div>
@@ -2564,7 +2585,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
             <div className="player-hud-readonly"><span>Codec</span><strong>{deliveredAudioCodec || "—"}</strong></div>
             <div className="player-hud-readonly"><span>Mode</span><strong>Browser managed</strong></div>
             <div className="player-hud-readonly"><span>Delivery</span><strong>{plan?.stream.protocol?.toUpperCase() || "—"}</strong></div>
-            <div className="player-hud-readonly"><span>Container</span><strong>{plan?.stream.container?.toUpperCase() || version?.container?.toUpperCase() || "—"}</strong></div>
+            <div className="player-hud-readonly"><span>Container</span><strong>{plan?.stream.container?.toUpperCase() || playingFile?.container?.toUpperCase() || "—"}</strong></div>
           </div>
         </div> : null}
         {hudTab === "Subtitles" ? <div className="player-hud-list"><div className="player-hud-eyebrow">Subtitles</div>{!styleView ? <><button data-tv-focusable="true" data-hud-row={!activeSubtitle ? "subtitle-track" : undefined} data-subtitle-row="off" className="option-row" onClick={() => selectSubtitle()}><span>Off</span>{!activeSubtitle ? <small>Current</small> : null}</button>{subtitles.map(track => { const unplayable = subtitleUnplayable(track); return <button data-tv-focusable="true" data-hud-row={activeSubtitle?.track_id === track.track_id ? "subtitle-track" : undefined} data-subtitle-row={track.track_id} className="option-row" key={track.track_id} disabled={unplayable && activeSubtitle?.track_id !== track.track_id} onClick={() => { if (!unplayable) selectSubtitle(track); }}><span>{subtitleName(track)}</span><small>{activeSubtitle?.track_id === track.track_id ? (unplayable ? "Current · Unsupported format" : "Current") : unplayable ? "Unsupported format" : subtitleDetail(track)}</small></button>; })}{appearance ? <button data-tv-focusable="true" data-style-entry className="option-row" onClick={() => openStyleView("list")}><span>Appearance</span><small>{subtitleChoiceLabel("fontSize", appearance.fontSize)} · {subtitleChoiceLabel("position", appearance.position)}</small></button> : null}<button data-tv-focusable="true" data-timing-entry className="option-row" disabled={!hasSidecarSubtitle && !timingActions} onClick={() => { setStyleView("timing"); requestAnimationFrame(() => document.querySelector<HTMLElement>("[data-timing-first]")?.focus()); }}><span>Timing</span><small>{timingActions && (timingActions.busy || timingActions.inProgress) ? "Working..." : hasSidecarSubtitle ? delaySecondsLabel(subtitleDelayMs) : timingActions ? timingValue(timingActions) : "Unavailable"}</small></button>{aiFileId != null && (subtitleSearchAvailable === true || (aiStatus && (aiStatus.enabled || aiStatus.transcribe_enabled))) ? <><div className="player-hud-eyebrow">Find more</div>{subtitleSearchAvailable === true ? <button data-tv-focusable="true" data-hud-row="subtitle-search" className="option-row" onClick={() => void openSubtitleSearch()}><span>Search online</span></button> : null}{aiStatus && (aiStatus.enabled || aiStatus.transcribe_enabled) ? <button data-tv-focusable="true" data-hud-row="subtitle-ai" className="option-row" onClick={() => void openAiTranslate()}><span>Translate with AI</span></button> : null}</> : null}</> : styleView === "timing" ? <><div className="player-hud-eyebrow">Timing</div><button data-tv-focusable="true" data-timing-first={hasSidecarSubtitle ? "" : undefined} data-hud-row="subtitle-delay" className="option-row" disabled={!hasSidecarSubtitle} onClick={() => presentHudPicker("Subtitle delay", delayChoices(-2000, 2000, 100), String(subtitleDelayMs), "subtitle-delay", value => changeSubtitleDelay(Number(value)))}><span>Delay</span><small>{hasSidecarSubtitle ? delayLabel(subtitleDelayMs) : "Unavailable for burned-in subtitles"}</small></button>{timingActions ? <>

@@ -1,7 +1,7 @@
 import { localDolbyVisionEnabled, localHdrEnabled } from "../core/playerSettings";
 import { displayHdrDetail, displayHdrEvidence, displayHdrReady, displaySupportsHdr } from "../platform/displayHdr";
 import { advertisableDolbyVisionProfiles } from "../platform/dolbyVision";
-import { probePlaybackCapabilities } from "../platform/capabilities";
+import { probeAudioFileCodecs, probePlaybackCapabilities } from "../platform/capabilities";
 import { clientIdentity } from "../platform/device";
 import type { Session, SiloItem } from "../types";
 import { getDeviceId } from "../platform/device";
@@ -169,6 +169,17 @@ export function playingFileId(plan: Pick<PlaybackPlan, "effective_media_file_id"
   const effective = Number(plan?.effective_media_file_id);
   return plan?.effective_media_file_id != null && plan.effective_media_file_id !== "" && Number.isInteger(effective) && effective > 0 ? effective : requested;
 }
+/**
+ * The version a plan plays, from the title's versions; the requested one when the plan names none
+ * or one Hopper wasn't given. Its tracks, chapters and seek previews are the ones on screen, and a
+ * replan's track ids must name it: Silo ignores a track id for another file (#277).
+ */
+export function playingVersion<T extends { file_id: number }>(versions: readonly T[] | undefined, plan: Pick<PlaybackPlan, "effective_media_file_id"> | undefined, requested: T | undefined): T | undefined {
+  const id = playingFileId(plan, requested?.file_id);
+  // Silo sends file ids as strings ("416"); the plan's effective id is read as a number.
+  const same = (fileId: unknown) => id != null && String(fileId) === String(id);
+  return same(requested?.file_id) ? requested : versions?.find(file => same(file.file_id)) ?? requested;
+}
 export const isDirectPlay = (plan: PlaybackPlan | undefined) => plan?.delivery === "original_http";
 export const isDolbyAudio = (codec?: string) => /^(e?-?ac-?3|ec-3)$/i.test(codec ?? "");
 
@@ -182,10 +193,31 @@ export function isAudioOnlyPlan(plan: Pick<PlaybackPlan, "source">): boolean {
   return plan.source != null && !plan.source.video_codec?.trim();
 }
 
+/** Containers Silo names for audio files of each codec Hopper plays as the original. */
+const AUDIO_FILE_CONTAINERS: Record<string, string[]> = {
+  mp3: ["mp3"],
+  aac: ["mp4", "m4a", "m4b", "mov", "aac"],
+  flac: ["flac"],
+  vorbis: ["ogg"],
+  opus: ["ogg"]
+};
+
+/**
+ * Direct play for a file with no video, given the codecs the TV opens as files. The TV's player
+ * plays such a file whole with `<video src>` and range requests. Silo's progressive MP4 is
+ * fragmented and sent without a length, and webOS 22 stops it after the first few seconds, so
+ * the original is the route that works there.
+ */
+export function audioFileDirectPlay(playable: string[]): { containers: string[]; codecs: string[] } {
+  const codecs = playable.filter(codec => codec in AUDIO_FILE_CONTAINERS);
+  return { containers: [...new Set(codecs.flatMap(codec => AUDIO_FILE_CONTAINERS[codec]))], codecs };
+}
+
 /**
  * `audioOnly`: the file has no video. Silo plans such a file only as the original or as a progressive
- * MP4 (`planAudioOnly` in the server), never over HLS, so the progressive delivery is offered for it
- * (#280). Video titles keep it off, so their routes are unchanged.
+ * MP4 (`planAudioOnly` in the server), never over HLS (#280). The original is offered for the
+ * audio formats the TV opens as files (audioFileDirectPlay), and the progressive MP4 stays as the
+ * route for any other format. Video titles keep progressive off, so their routes are unchanged.
  */
 function snapshot(audioOnly = false) {
   const detected = probePlaybackCapabilities();
@@ -195,13 +227,14 @@ function snapshot(audioOnly = false) {
   const delivery = (containers: string[]) => ({ enabled: true, supported_on_device: true, containers, video_codecs: video, audio_decode_codecs: audio, audio_passthrough_codecs: [], max_channels: 8, subtitles, features: [], auth_header_refresh: false, validated_claims: [], transformations: [] });
   const unavailable = { ...delivery([]), enabled: false, supported_on_device: false, failure_reason: "webos_html_video_requires_hls_execution" };
   const progressive = audioOnly ? { ...delivery(["mp4"]), video_codecs: [] } : unavailable;
-  const direct = directPlayAllowed
-    ? { ...delivery(DIRECT_PLAY_CONTAINERS), video_codecs: video.filter(codec => DIRECT_PLAY_VIDEO.includes(codec)), audio_decode_codecs: audio.filter(codec => DIRECT_PLAY_AUDIO.includes(codec)) }
-    : unavailable;
+  const audioFile = audioOnly ? audioFileDirectPlay(probeAudioFileCodecs()) : null;
+  const direct = !directPlayAllowed ? unavailable
+    : audioFile ? { ...delivery(audioFile.containers), video_codecs: [], audio_decode_codecs: audioFile.codecs }
+    : { ...delivery(DIRECT_PLAY_CONTAINERS), video_codecs: video.filter(codec => DIRECT_PLAY_VIDEO.includes(codec)), audio_decode_codecs: audio.filter(codec => DIRECT_PLAY_AUDIO.includes(codec)) };
   const hdrOutput = localHdrEnabled() && displaySupportsHdr();
   const dolbyProfiles = advertisableDolbyVisionProfiles(localDolbyVisionEnabled());
   const hdr_details = { hdr10: hdrOutput, hdr10_plus: false, hlg: hdrOutput, dolby_vision_profiles: dolbyProfiles.map(entry => entry.profile), ...(dolbyProfiles.length ? { dolby_vision_profile_levels: dolbyProfiles } : {}) };
-  const client_capabilities = { video_evidence: "declared", audio_evidence: "declared", codecs_video: video, codecs_video_hardware: [], codecs_audio: audio, containers: ["hls", "mpegts", "fmp4", ...DIRECT_PLAY_CONTAINERS], max_resolution: "2160p", hdr: hdrOutput, video_decode: [] };
+  const client_capabilities = { video_evidence: "declared", audio_evidence: "declared", codecs_video: video, codecs_video_hardware: [], codecs_audio: audioFile ? [...new Set([...audio, ...audioFile.codecs])] : audio, containers: ["hls", "mpegts", "fmp4", ...DIRECT_PLAY_CONTAINERS, ...(audioFile ? audioFile.containers : [])], max_resolution: "2160p", hdr: hdrOutput, video_decode: [] };
   const client_playback_context = { protocol_version: 3, form_factor: "tv", app_version: clientIdentity.version, device: { platform: "webos", manufacturer: "LG", platform_details: { user_agent: navigator.userAgent.slice(0, 128) } }, output: { display: { hdr_evidence: displayHdrEvidence(), hdr_types: hdr_details }, hdr_details }, deliveries: { original_http: direct, progressive, hls: delivery(["hls", "mpegts", "fmp4", "mp4"]) } };
   return { client_capabilities, client_playback_context };
 }
