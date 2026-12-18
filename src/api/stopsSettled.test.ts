@@ -29,6 +29,11 @@ describe("stopsSettled (#255)", () => {
     const waiting = stopsSettled(3000);
     vi.advanceTimersByTime(3000);
     await expect(waiting).resolves.toBeUndefined();
+    // Retired once its time is up: the next start doesn't wait for it again.
+    let later = false;
+    void stopsSettled(3000).then(() => { later = true; });
+    await Promise.resolve();
+    expect(later).toBe(true);
     vi.useRealTimers();
   });
 });

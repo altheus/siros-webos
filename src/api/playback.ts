@@ -725,14 +725,17 @@ const stopBody = (session: Session, id: string, final?: FinalSample) => JSON.str
  * One playback session at a time (#255). A start waits for the stops sent before it, as Android TV's
  * next episode waits for its predecessor's stop: without it the next episode's start could reach Silo
  * while the last one still counted against the account's stream limit. A stop that doesn't answer
- * holds a start back for STOP_WAIT_MS at most.
+ * holds back only the starts sent within STOP_WAIT_MS of it.
  */
 const STOP_WAIT_MS = 3000;
 const pendingStops = new Set<Promise<unknown>>();
 export function trackStop<T>(stop: Promise<T>): Promise<T> {
   const settled = stop.then(() => undefined, () => undefined);
   pendingStops.add(settled);
-  void settled.then(() => pendingStops.delete(settled));
+  // Counted for STOP_WAIT_MS from when it was sent: a stop that never answers holds back one start
+  // at most, not every one after it.
+  const retire = setTimeout(() => pendingStops.delete(settled), STOP_WAIT_MS);
+  void settled.then(() => { clearTimeout(retire); pendingStops.delete(settled); });
   return stop;
 }
 export function stopsSettled(waitMs = STOP_WAIT_MS): Promise<void> {
