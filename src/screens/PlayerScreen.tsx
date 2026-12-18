@@ -360,6 +360,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
   const expiredMarkers = useRef(new Set<string>());
   const heldPillSeconds = useRef(new Map<string, number>());
   const trickplayReadAt = useRef(0);
+  const trickplayFile = useRef<number | undefined>(undefined);
   const nonceRef = useRef(0);
   const [trickplay, setTrickplay] = useState<Trickplay | null>(null);
   const [markers, setMarkers] = useState<FileMarkers | null>(null);
@@ -964,6 +965,10 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
   useEffect(() => {
     if (playingFile?.file_id == null) return;
     let alive = true;
+    // Another file's sheets, loaded or failed, say nothing about this one's.
+    trickplayFile.current = playingFile.file_id;
+    sheetLoads.current.clear();
+    sheetImages.current.clear();
     getTrickplay(session, item.Id, playingFile?.file_id).then((result) => {
       if (!alive) return;
       trickplayReadAt.current = Date.now();
@@ -1243,7 +1248,9 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
         if (Date.now() - trickplayReadAt.current > 30_000) {
           trickplayReadAt.current = Date.now();
           sheetLoads.current.clear();
-          getTrickplay(session, item.Id, playingFile?.file_id).then(result => setTrickplay(result)).catch(() => setTrickplay(null));
+          const fileId = playingFile?.file_id;
+          // A renewal that returns after the file changed belongs to the old file: drop it.
+          getTrickplay(session, item.Id, fileId).then(result => { if (trickplayFile.current === fileId) setTrickplay(result); }).catch(() => { if (trickplayFile.current === fileId) setTrickplay(null); });
         }
       };
       image.src = sheetUrl(session, item.Id, trickplay!.sheets[index].url);
@@ -1304,7 +1311,8 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
 
   function selectAudio(track: AudioTrack, fallbackIndex?: number) {
     const index = track.index ?? fallbackIndex;
-    const fileId = playingFileId(plan, version?.file_id);
+    // The file whose tracks are listed: the playing one when the watch detail has it, else the one asked for.
+    const fileId = playingFile?.file_id;
     if (index == null || fileId == null) return;
     if (detail?.series_id) void saveAudioPreference(session, detail.series_id, track).catch(console.error);
     audioPicked.current = true;
