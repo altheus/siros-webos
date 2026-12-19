@@ -8,7 +8,7 @@ import { notePlan, notePlaybackEvent } from "../core/playbackSummary";
 import { allowDirectPlay, recoveryFeatureOn, planSummaryDiagnostics, reportPlanSummary, type ReportedPlan, degradationCodes, elementAudioTrack, playingFileId, playingVersion, syncProgress, isDirectPlay, allowDolbyAudio, playbackServerEnd, playbackServerEndNotice, setBufferingQualityMode, selectPlaybackVersion, getMarkers, isDolbyAudio, getTrickplay, getWatchDetail, prefetchWatchDetail, playbackUrl, replanPlaybackV3, reportProgress, saveAudioPreference, saveSubtitlePreference, startPlaybackV3, stopPlayback, stopPlaybackKeepalive, type AudioTrack, type FileMarkers, subtitleUnplayable, type PlaybackChoices, type PlaybackFailure, type PlaybackPlan, type Quality, type SubtitleInventory, type Trickplay, type WatchDetail } from "../api/playback";
 import { audioChoiceLabel } from "../components/PlaybackOptions";
 import { classifyPlaybackFailure } from "./playbackFailure";
-import { isAudioOnly, nowPlayingByline } from "./playerAudio";
+import { currentAudioTrack, isAudioOnly, nowPlayingByline } from "./playerAudio";
 import { bookLength, bookParts, partAt, type BookPart } from "../core/audiobookParts";
 import { checkConnectionAfterPlayback, notePlaybackHeadroom } from "../core/bandwidthProbe";
 import { thumbhashToDataURL } from "../core/artwork";
@@ -2311,10 +2311,8 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
   const audioTracks = playingFile?.audio_tracks ?? [];
   playingAudioTracks.current = audioTracks;
   const plannedAudioIndex = Number(plan?.selected_tracks.audio?.id.match(/audio:(\d+)$/)?.[1]);
-  const effectiveAudioIndex = Number.isFinite(plannedAudioIndex) ? plannedAudioIndex : playingFile?.effective_audio_track_index;
-  // Silo's audio tracks may have no `index`; then a track's number is its place in the list, as in
-  // the picker and in selectAudio. Matching on `track.index` alone always fell back to the default (#127).
-  const selectedAudioTrack = audioTracks.find((track, i) => (track.index ?? i) === effectiveAudioIndex) ?? audioTracks.find(track => track.default) ?? audioTracks[0];
+  // Silo chooses the track; see currentAudioTrack (#127, #321).
+  const selectedAudioTrack = currentAudioTrack(audioTracks, plannedAudioIndex, playingFile?.effective_audio_track_index);
   // The Output column shows what reaches the TV, as Android's HUD does: the plan's delivered codec
   // (effective_recipe, else the audio claim). The source codec is only right for direct play; when
   // the server converts the audio (server_transcode_hls) it showed DTS or TrueHD the TV never got (#100).
