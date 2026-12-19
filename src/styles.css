@@ -530,6 +530,21 @@ textarea:hover:not(:focus) {
   height: 44px;
 }
 
+/* The time of day (#298), just left of the profile button, as Plex and other TV apps show it.
+   Positioned off the anchor so the nav stays centred. */
+.tv-nav-clock {
+  position: absolute;
+  top: 50%;
+  right: calc(100% + 1.25rem);
+  transform: translateY(-50%);
+  white-space: nowrap;
+  font-size: 1.5rem;
+  font-weight: calc(600 + var(--font-weight-boost));
+  color: rgba(255,255,255,.86);
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+
 .profile-menu {
   position: absolute;
   top: 58px;
