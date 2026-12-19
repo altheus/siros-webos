@@ -7,7 +7,7 @@
 // published release that is not a pre-release (or the start of history for the first release).
 // Release candidates are pre-releases, so a candidate's notes, and the release it becomes, cover
 // everything since the last full release. With --prerelease the notes start with a candidate
-// banner, numbered after the candidates already published, and a link to what changed since
+// banner, numbered after the candidates made since then (drafts included), and a link to what changed since
 // the last one, between <!-- candidate --> markers that the Promote workflow removes. Each pull request's "## Release note" section
 // (.github/pull_request_template.md) gives its line and section:
 //   New: ... / Changed: ...   -> New and improved
@@ -41,8 +41,8 @@ const isAncestor = (tag, of = "HEAD") => {
 // A failed query stops the script: guessing would start the notes at the wrong release.
 // The list is needed to find the previous release and to number a candidate.
 const needsReleaseList = !args.previous || args.prerelease === "true";
-const published = !needsReleaseList ? [] : JSON.parse(run("gh", ["api", "--paginate", "--slurp", `repos/${repo}/releases?per_page=100`]))
-  .flat()
+const releases = !needsReleaseList ? [] : JSON.parse(run("gh", ["api", "--paginate", "--slurp", `repos/${repo}/releases?per_page=100`])).flat();
+const published = releases
   .filter(release => !release.draft && release.tag_name.startsWith("v") && isAncestor(release.tag_name))
   .sort((a, b) => Date.parse(b.published_at) - Date.parse(a.published_at));
 
@@ -56,10 +56,13 @@ if (!previous) {
     try { previous = run("git", ["describe", "--tags", "--abbrev=0", "--match", "v*", "HEAD"]); } catch { previous = ""; }
   }
 }
-// The candidates since then, oldest first: a new candidate is numbered after them.
-const candidates = published
-  .filter(release => release.prerelease && (!previous || isAncestor(previous, release.tag_name)))
-  .reverse();
+// The candidates since then, oldest first: a new candidate is numbered after them. A draft
+// candidate counts too (a deleted one doesn't): it has no tag yet, so it is placed by the commit
+// it was built from (`--target` in release.yml).
+const candidateRef = release => release.draft ? release.target_commitish : release.tag_name;
+const candidates = releases
+  .filter(release => release.prerelease && release.tag_name.startsWith("v") && release.tag_name !== `v${version}` && isAncestor(candidateRef(release)) && (!previous || isAncestor(previous, candidateRef(release))))
+  .sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at));
 const candidate = args.prerelease === "true";
 const range = previous ? `${previous}..HEAD` : "HEAD";
 
@@ -135,7 +138,7 @@ if (candidate) {
     ""
   );
   const last = candidates[candidates.length - 1];
-  if (last) out.push(`**Changed since ${last.name || last.tag_name}:** https://github.com/${repo}/compare/${last.tag_name}...v${version}`, "");
+  if (last) out.push(`**Changed since ${last.name || last.tag_name}:** https://github.com/${repo}/compare/${candidateRef(last)}...v${version}`, "");
   out.push("<!-- /candidate -->", "");
 }
 out.push("## Highlights", "");
