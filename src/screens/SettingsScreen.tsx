@@ -102,13 +102,20 @@ function mirrorForPlayer(entries: Iterable<[string, unknown]>) {
 }
 
 const USE_PROFILE = "use_profile_setting";
+/** Show Next Up's Off choice: `playback.next_up_enabled` false, offered where the server has the key. */
+const NEXT_UP_OFF = "next_up_off";
+/**
+ * Keys newer servers added. An older server refuses a read that names a key it doesn't know (422),
+ * which would fail every setting in that read, so each is read on its own once the contract has it.
+ */
+const NEWER_KEYS = ["playback.next_up_enabled"];
 const RESOLUTION_OPTIONS: Array<{ label: string; value: string }> = [
   { label: "Auto", value: "auto" }, { label: "4K", value: "2160p" }, { label: "1080p", value: "1080p" },
   { label: "720p", value: "720p" }, { label: "480p", value: "480p" }
 ];
 const profileLayeredKeys = [
   "playback.preferred_quality", "playback.max_bitrate_kbps", "playback.audio_language",
-  "playback.buffering_quality_mode", "playback.next_up_prompt_seconds", "playback.intro_skip_mode",
+  "playback.buffering_quality_mode", "playback.next_up_prompt_seconds", "playback.next_up_enabled", "playback.intro_skip_mode",
   "playback.auto_play_next", "playback.auto_skip_credits", "ui.theme_music_enabled", "ui.theme_music_loop"
 ];
 const BITRATE_CHOICES_KBPS = [200000, 100000, 60000, 40000, 20000, 15000, 10000, 6000, 4000, 2000, 1500];
@@ -409,6 +416,7 @@ export function SettingsScreen({
   const [brightnessRange, setBrightnessRange] = useState<SubtitleRange>("sdr");
   const [posterSize, setPosterSize] = useState("standard");
   const [sources, setSources] = useState<Map<string, string>>(new Map());
+  const writeGeneration = useRef(new Map<string, number>());
   const [connection, setConnection] = useState<PlaybackConnection | null>(null);
   const [connectionVisible, setConnectionVisible] = useState(false);
   const [probeUrl, setProbeUrl] = useState("");
@@ -485,6 +493,7 @@ export function SettingsScreen({
         }
         setValues(resolved);
         mirrorForPlayer(resolved);
+        for (const key of NEWER_KEYS) if (loadedContract.definitions.some(definition => definition.key === key)) void refreshPlaybackValue(key);
         for (const [key, item] of effective) if (item.suggested_values?.length) languageSuggestions.set(key, item.suggested_values);
         const appearance = effective.get("playback.subtitle_appearance")?.value;
         const parsedAppearance = typeof appearance === "string" ? (() => { try { return JSON.parse(appearance); } catch { return null; } })() : appearance;
@@ -581,7 +590,7 @@ export function SettingsScreen({
 
   const definitions = useMemo(() => new Map((contract?.definitions ?? []).map(definition => [definition.key, definition])), [contract]);
 
-  async function save(definition: SettingDefinition, value: unknown) {
+  async function save(definition: SettingDefinition, value: unknown): Promise<boolean> {
     const previous = values.get(definition.key);
     setValues(current => new Map(current).set(definition.key, value));
     setError("");
@@ -590,15 +599,17 @@ export function SettingsScreen({
       if (value == null) delete local[definition.key];
       else local[definition.key] = value;
       writeLocalSettings(local);
-      return;
+      return true;
     }
     try {
       if (value == null) await clearSetting(session, definition);
       else await putSetting(session, definition, value);
       mirrorForPlayer([[definition.key, value ?? DEVICE_DEFAULTS[definition.key]]]);
+      return true;
     } catch (reason) {
       setValues(current => new Map(current).set(definition.key, previous));
       setError(reason instanceof Error ? reason.message : "Could not save this setting.");
+      return false;
     }
   }
 
@@ -655,9 +666,18 @@ export function SettingsScreen({
     return key === "playback.preferred_quality" ? "Resolution" : key === "playback.max_bitrate_kbps" ? "Maximum Bitrate" : key === "playback.audio_language" ? "Audio Language" : key === "playback.buffering_quality_mode" ? "Lower quality when buffering" : key === "playback.next_up_prompt_seconds" ? "Show Next Up" : key === "playback.intro_skip_mode" ? "Skip Intros" : key.startsWith("player.video_skip_") || key.startsWith("player.audiobook_skip_") ? `${key.includes("audiobook") ? "Audiobooks" : "Video"} ${key.includes("back") ? "Skip Back" : "Skip Forward"}` : definitions.get(key)?.label ?? key;
   }
 
+  /** Bumped by every write, so a read that started before it can't overwrite what the viewer chose. */
+  function bumpWrite(key: string): number {
+    const next = (writeGeneration.current.get(key) ?? 0) + 1;
+    writeGeneration.current.set(key, next);
+    return next;
+  }
+
   async function refreshPlaybackValue(key: string) {
+    const started = writeGeneration.current.get(key) ?? 0;
     try {
       const effective = await getEffectiveSettings(session, [key]);
+      if ((writeGeneration.current.get(key) ?? 0) !== started) return;
       const entry = effective.get(key);
       setValues(current => new Map(current).set(key, entry?.value ?? DEVICE_DEFAULTS[key] ?? null));
       mirrorForPlayer([[key, entry?.value ?? DEVICE_DEFAULTS[key]]]);
@@ -665,14 +685,17 @@ export function SettingsScreen({
     } catch { /* keep the optimistic value */ }
   }
 
-  async function savePlaybackSetting(definition: SettingDefinition, value: unknown) {
-    await savePlaybackSettingValue(definition, value);
+  /** Resolves true once the value is saved; a refused write has already put up its error. */
+  async function savePlaybackSetting(definition: SettingDefinition, value: unknown): Promise<boolean> {
+    const saved = await savePlaybackSettingValue(definition, value);
     // Version Auto follows the profile's Resolution (#199): pick up the new effective value.
     if (definition.key === "playback.preferred_quality") void loadPreferredResolution(session);
+    return saved;
   }
 
-  async function savePlaybackSettingValue(definition: SettingDefinition, value: unknown) {
+  async function savePlaybackSettingValue(definition: SettingDefinition, value: unknown): Promise<boolean> {
     const key = definition.key;
+    bumpWrite(key);
     if (layered(key)) {
       const previous = values.get(key);
       const previousSource = sources.get(key);
@@ -685,8 +708,9 @@ export function SettingsScreen({
         setValues(current => new Map(current).set(key, previous));
         setSources(current => new Map(current).set(key, previousSource ?? ""));
         setError(reason instanceof Error ? reason.message : "Could not save this setting.");
+        return false;
       }
-      return;
+      return true;
     }
     if (!definitions.has(key)) {
       const local = readLocalSettings();
@@ -694,18 +718,54 @@ export function SettingsScreen({
       else local[key] = value;
       writeLocalSettings(local);
       setValues(current => new Map(current).set(key, value));
-      return;
+      return true;
     }
-    await save(definition, value);
+    return save(definition, value);
   }
 
-  async function useProfileSetting(key: string) {
+  async function useProfileSetting(key: string): Promise<boolean> {
+    bumpWrite(key);
     try {
       await clearScopedSetting(session, key, "profile_device");
       await refreshPlaybackValue(key);
+      return true;
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Could not reset this setting.");
+      return false;
     }
+  }
+
+  /**
+   * Show Next Up with Off first, as on tvOS (silo-apple #1219), where the server has
+   * `playback.next_up_enabled`. Off writes that key; a time writes it on and the time, so a profile's
+   * Off can't hide this TV's choice. Use Profile Setting clears both. An older server keeps the
+   * plain list of times.
+   */
+  function openNextUpPicker() {
+    const seconds = definitions.get("playback.next_up_prompt_seconds")!;
+    const enabled = definitions.get("playback.next_up_enabled");
+    if (!enabled) { activate(seconds); return; }
+    const key = seconds.key;
+    const both = layered(key) && layered(enabled.key);
+    const lead: Choice[] = both ? [{ label: "Use profile setting", value: USE_PROFILE }] : [];
+    const choices: Choice[] = [...lead, { label: "Off", value: NEXT_UP_OFF, detail: "Episodes play to the end, then the player closes." }, ...choicesFor(seconds, contract!, values.get(key))];
+    const overridden = isDeviceOverridden(key) || isDeviceOverridden(enabled.key);
+    setPicker({
+      title: pickerTitle(key),
+      choices,
+      current: both && !overridden ? USE_PROFILE : values.get(enabled.key) === false ? NEXT_UP_OFF : values.get(key),
+      returnKey: key,
+      onPick: value => {
+        setPicker(null);
+        refocus(key);
+        // Each second write waits for the first, so a refused first write leaves both as they were.
+        if (value === USE_PROFILE) { void useProfileSetting(enabled.key).then(cleared => { if (cleared) void useProfileSetting(key); }); return; }
+        if (value === NEXT_UP_OFF) { void savePlaybackSetting(enabled, false); return; }
+        void savePlaybackSetting(enabled, true).then(async turnedOn => {
+          if (turnedOn && !(await savePlaybackSetting(seconds, value))) setError("Next Up is on, but the new time wasn't saved. Try again.");
+        });
+      }
+    });
   }
 
   function openLocalPicker(key: string, title: string, choices: Choice[]) {
@@ -739,10 +799,14 @@ export function SettingsScreen({
   }
 
   async function resetPlaybackOverrides() {
-    const scoped = contract ? contract.definitions.filter(definition => definition.allowed_scopes?.includes("profile_device") && allKeys.includes(definition.key)) : [];
+    const scoped = contract ? contract.definitions.filter(definition => definition.allowed_scopes?.includes("profile_device") && (allKeys.includes(definition.key) || NEWER_KEYS.includes(definition.key))) : [];
     try {
       for (const definition of scoped) {
-        if (isDeviceOverridden(definition.key)) await clearScopedSetting(session, definition.key, "profile_device");
+        bumpWrite(definition.key);
+        // A newer key is read on its own, and that read may have failed: confirm its source
+        // before deciding there is nothing to clear, or the reset would report success over it.
+        const source = sources.has(definition.key) ? sources.get(definition.key) : (await getEffectiveSettings(session, [definition.key])).get(definition.key)?.source;
+        if (source === "profile_device" || source === "device") await clearScopedSetting(session, definition.key, "profile_device");
       }
       const local = readLocalSettings();
       for (const key of ["player.force_hdr_passthrough", "player.true_black_bars", "player.resume_rewind_seconds", "player.passout_threshold"]) delete local[key];
@@ -763,6 +827,7 @@ export function SettingsScreen({
       }
       setValues(resolved);
       mirrorForPlayer(resolved);
+      for (const key of NEWER_KEYS) if (definitions.has(key)) await refreshPlaybackValue(key);
       setResetNotice("Now using your profile's settings.");
     } catch {
       setResetNotice("Couldn't confirm the change with the server. Try again later.");
@@ -858,9 +923,11 @@ export function SettingsScreen({
         ) : null}
         <section className="settings-group">
           <h3>Episodes</h3>
-          {deviceToggle("playback.auto_play_next", "Auto-Play Next Episode")}
-          {layered("playback.auto_play_next") && isDeviceOverridden("playback.auto_play_next") ? valueRow("use-profile-auto-play-next", "Use Profile Setting", "", () => void useProfileSetting("playback.auto_play_next")) : null}
-          {definitions.has("playback.next_up_prompt_seconds") ? valueRow("playback.next_up_prompt_seconds", "Show Next Up", nextUpPromptLabel(settingValue("playback.next_up_prompt_seconds")), () => activate(definitions.get("playback.next_up_prompt_seconds")!)) : null}
+          {settingValue("playback.next_up_enabled") === false ? null : <>
+            {deviceToggle("playback.auto_play_next", "Auto-Play Next Episode")}
+            {layered("playback.auto_play_next") && isDeviceOverridden("playback.auto_play_next") ? valueRow("use-profile-auto-play-next", "Use Profile Setting", "", () => void useProfileSetting("playback.auto_play_next")) : null}
+          </>}
+          {definitions.has("playback.next_up_prompt_seconds") ? valueRow("playback.next_up_prompt_seconds", "Show Next Up", definitions.has("playback.next_up_enabled") && settingValue("playback.next_up_enabled") === false ? "Off" : nextUpPromptLabel(settingValue("playback.next_up_prompt_seconds")), openNextUpPicker) : null}
           {definitions.has("playback.intro_skip_mode") ? valueRow("playback.intro_skip_mode", "Skip Intros", describe(definitions.get("playback.intro_skip_mode")!, settingValue("playback.intro_skip_mode"), contract), () => activate(definitions.get("playback.intro_skip_mode")!)) : null}
           {deviceToggle("playback.auto_skip_credits", "Skip Credits")}
           {layered("playback.auto_skip_credits") && isDeviceOverridden("playback.auto_skip_credits") ? valueRow("use-profile-auto-skip-credits", "Use Profile Setting", "", () => void useProfileSetting("playback.auto_skip_credits")) : null}
