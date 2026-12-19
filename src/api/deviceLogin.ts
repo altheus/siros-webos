@@ -260,31 +260,65 @@ export async function cancelDeviceLogin(serverUrl: string, deviceCode: string) {
   await jsonRequest<unknown>(serverUrl, "/api/v2/auth/device/cancel", { method: "POST", body: JSON.stringify({ device_code: deviceCode }) });
 }
 
-/** Ends a borrowed sign-in on the server (`POST /auth/logout` with its own tokens), once; an expired access token is renewed first. */
-export async function logoutTemporary(session: Session) {
-  const logout = (accessToken: string) => serverFetch(session.serverUrl, `${normalizeServerUrl(session.serverUrl)}/api/v2/auth/logout`, {
-    method: "POST",
+/**
+ * Ends a sign-in on the server (`POST /auth/logout` with its own tokens), once; an expired
+ * access token is renewed first. Used for a borrowed sign-in and for Sign Out (#181). It never
+ * reads or writes the server registry, so it works after the account is removed: a request
+ * through `requestV2` would renew the tokens and then drop them, as the account is gone.
+ *
+ * With `onProfiles`, it first reads the account's profiles (`GET /profiles`) and hands their
+ * IDs over (an empty list if that read fails) before it logs out, so the TV can clear what it
+ * kept for them whether or not the logout succeeds.
+ */
+export async function logoutSession(session: Session, { onProfiles }: { onProfiles?: (profileIds: string[]) => void } = {}): Promise<void> {
+  const base = `${normalizeServerUrl(session.serverUrl)}/api/v2`;
+  let accessToken = session.accessToken;
+  let renewed = false;
+  const send = (path: string, method: string, token: string) => serverFetch(session.serverUrl, `${base}${path}`, {
+    method,
     headers: {
       Accept: "application/json",
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${accessToken}`,
+      ...(method === "POST" ? { "Content-Type": "application/json" } : {}),
+      Authorization: `Bearer ${token}`,
       ...(session.profileId ? { "X-Profile-Id": session.profileId } : {}),
       ...(session.profileToken ? { "X-Profile-Token": session.profileToken } : {})
     }
   });
-  let response = await logout(session.accessToken);
-  // The access token can run out during a long title with no API calls. Renew it once so the
-  // logout ends the server session instead of being turned away; nothing is stored.
-  if (response.status === 401 && session.refreshToken) {
-    const renewed = await serverFetch(session.serverUrl, `${normalizeServerUrl(session.serverUrl)}/api/v2/auth/refresh`, {
+  // The access token can run out during a long title with no API calls, and an account that
+  // isn't open has none this launch. Renew it once; nothing is stored.
+  const renew = async () => {
+    if (renewed || !session.refreshToken) return false;
+    renewed = true;
+    const response = await serverFetch(session.serverUrl, `${base}/auth/refresh`, {
       method: "POST",
       headers: { Accept: "application/json", "Content-Type": "application/json" },
       body: JSON.stringify({ refresh_token: session.refreshToken })
     });
-    if (!renewed.ok) return; // Refused: the session has already ended on the server.
-    const tokens = await renewed.json() as { access_token?: string };
-    if (!tokens.access_token) return;
-    response = await logout(tokens.access_token);
+    if (!response.ok) return false; // Refused: the session has already ended on the server.
+    const tokens = await response.json() as { access_token?: string };
+    if (!tokens.access_token) return false;
+    accessToken = tokens.access_token;
+    return true;
+  };
+  const call = async (path: string, method: string) => {
+    let response = await send(path, method, accessToken);
+    if (response.status === 401 && await renew()) response = await send(path, method, accessToken);
+    return response;
+  };
+
+  if (onProfiles) {
+    let profileIds: string[] = [];
+    try {
+      const response = await call("/profiles", "GET");
+      if (response.ok) {
+        const data = await response.json() as { items?: Array<{ id?: string | number }> };
+        profileIds = (data.items ?? []).map(profile => String(profile.id ?? "")).filter(Boolean);
+      }
+    } catch {
+      // Offline: the caller still clears the open profile's data.
+    }
+    onProfiles(profileIds);
   }
+  const response = await call("/auth/logout", "POST");
   if (!response.ok && response.status !== 401) throw new Error(`/auth/logout: ${response.status}`);
 }

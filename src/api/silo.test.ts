@@ -20,7 +20,7 @@ vi.mock("../core/secureStore", () => {
 const { getCatalogItem, refreshSession } = await import("./silo");
 const { serverRegistry } = await import("../core/serverRegistry");
 const { subscribeSessionExpired } = await import("./connection");
-const { logoutTemporary } = await import("./deviceLogin");
+const { logoutSession } = await import("./deviceLogin");
 const { settleTemporaryRefresh } = await import("./silo");
 
 const SERVER = "https://silo.test";
@@ -226,7 +226,7 @@ describe("a borrowed sign-in (#156)", () => {
       .mockResolvedValueOnce(new Response("", { status: 401 }))
       .mockResolvedValueOnce(json({ access_token: "phone-access-2", refresh_token: "phone-refresh-2" }))
       .mockResolvedValueOnce(new Response(null, { status: 204 }));
-    await logoutTemporary(session);
+    await logoutSession(session);
     expect(fetchMock).toHaveBeenCalledTimes(3);
     expect(String(fetchMock.mock.calls[1][0])).toContain("/api/v2/auth/refresh");
     expect(String(fetchMock.mock.calls[2][0])).toContain("/api/v2/auth/logout");
@@ -243,7 +243,33 @@ describe("a borrowed sign-in (#156)", () => {
     expect(await refreshing).toMatchObject({ message: "AUTH_EXPIRED" });
     expect(lane).toMatchObject({ accessToken: "phone-access-2", refreshToken: "phone-refresh-2" });
     fetchMock.mockResolvedValueOnce(new Response(null, { status: 204 }));
-    await logoutTemporary({ ...session, accessToken: lane.accessToken, refreshToken: lane.refreshToken });
+    await logoutSession({ ...session, accessToken: lane.accessToken, refreshToken: lane.refreshToken });
     expect(fetchMock.mock.calls[1][1].headers).toMatchObject({ Authorization: "Bearer phone-access-2" });
+  });
+  it("signing out of an account with no access token renews it once, lists its profiles and logs out (#181)", async () => {
+    const session = signedIn({ accessToken: "" });
+    serverRegistry.removeAccount(SERVER, session.userId);
+    fetchMock
+      .mockResolvedValueOnce(new Response(null, { status: 401 }))
+      .mockResolvedValueOnce(json({ access_token: "access-2", refresh_token: "refresh-2" }))
+      .mockResolvedValueOnce(json({ items: [{ id: "p1" }, { id: 7 }] }))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }));
+    const listed: string[][] = [];
+    await logoutSession(session, { onProfiles: ids => listed.push(ids) });
+    expect(listed).toEqual([["p1", "7"]]);
+    expect(fetchMock.mock.calls.map(call => String(call[0]).replace(SERVER, ""))).toEqual(["/api/v2/profiles", "/api/v2/auth/refresh", "/api/v2/profiles", "/api/v2/auth/logout"]);
+    expect(fetchMock.mock.calls[3][1].headers).toMatchObject({ Authorization: "Bearer access-2" });
+    // Nothing is saved: the account stays removed.
+    expect(serverRegistry.sessionFor(SERVER, session.userId)).toBeUndefined();
+  });
+
+  it("hands over the profile IDs even when the logout fails", async () => {
+    const session = signedIn();
+    fetchMock
+      .mockResolvedValueOnce(json({ items: [{ id: "p1" }, { id: "p2" }] }))
+      .mockResolvedValueOnce(new Response(null, { status: 503 }));
+    const listed: string[][] = [];
+    await expect(logoutSession(session, { onProfiles: ids => listed.push(ids) })).rejects.toThrow("/auth/logout: 503");
+    expect(listed).toEqual([["p1", "p2"]]);
   });
 });

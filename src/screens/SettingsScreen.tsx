@@ -28,7 +28,7 @@ import { isChildProfile } from "../api/diagnostics";
 import { clearClientLogs, exportClientLogs, getClientLogCount, getClientLogEntries, isDebugLoggingEnabled, setDebugLoggingEnabled } from "../core/clientLogs";
 import { LoadingState } from "../components/LoadingState";
 import { TvButton } from "../components/TvButton";
-import type { Session } from "../types";
+import type { Account, ServerEntry, Session } from "../types";
 import { LOCAL_SETTINGS_STORAGE } from "../core/playerSettings";
 import { allowedPhones, subscribeAllowedPhones } from "../core/allowedPhones";
 import { forgetRemotePhone } from "../control/hub";
@@ -49,7 +49,7 @@ const categories: Array<{ id: Category; label: string; blurb: string; pane: stri
   { id: "playback", label: "Playback", blurb: "Quality and episodes", pane: "Streaming quality and episode behavior for this TV." },
   { id: "subtitles", label: "Subtitles", blurb: "Language and appearance", pane: "Language, behavior, and on-screen appearance." },
   { id: "diagnostics", label: "Diagnostics", blurb: "Report a problem, local debug logs", pane: "Report a problem with Hopper, and review and export debug logs from this TV. Nothing is sent to Silo." },
-  { id: "server", label: "Server", blurb: "Connection, phones and version", pane: "The Silo server this TV is connected to, and the phones that can control it." }
+  { id: "server", label: "Accounts", blurb: "Accounts, phones and version", pane: "The accounts signed in on this TV, on each saved server, and the phones that can control it." }
 ];
 
 type KeyGroup = { title: string; keys: string[]; footer?: string; labels?: Record<string, string> };
@@ -341,11 +341,16 @@ function ChoicePicker({ picker, onClose }: { picker: PickerRequest; onClose: () 
 export function SettingsScreen({
   session,
   onSignOut,
+  onSignOutAccount,
+  onChangeAccount,
   onChangeServer,
   onSwitchProfile
 }: {
   session: Session;
   onSignOut: () => void;
+  /** Signs out of one saved account (#181); the open one signs out as the menu does. */
+  onSignOutAccount: (server: ServerEntry, account: Account) => void;
+  onChangeAccount: () => void;
   onChangeServer: () => void;
   onSwitchProfile: () => void;
 }) {
@@ -364,6 +369,10 @@ export function SettingsScreen({
   const [missingEpisodes, setMissingEpisodes] = useState(showMissingEpisodes);
   const [accentChoice, setAccentChoice] = useState(() => profileAccentChoice(session.serverUrl, session.profileId));
   const [confirmSignOut, setConfirmSignOut] = useState(false);
+  /** Settings → Accounts: the account whose Sign Out is being confirmed (#181). */
+  const [confirmAccount, setConfirmAccount] = useState<{ server: ServerEntry; account: Account; index: number } | null>(null);
+  /** Goes up when an account is signed out here, so the list is read again. */
+  const [, setAccountsVersion] = useState(0);
   const [diagEligible, setDiagEligible] = useState<boolean | null>(null);
   const [accountRole, setAccountRole] = useState("");
   const [metadataAi, setMetadataAi] = useState(false);
@@ -540,6 +549,21 @@ export function SettingsScreen({
     // Initial focus only.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  useEffect(() => {
+    if (!confirmAccount) return;
+    const back = () => document.querySelector<HTMLElement>(`[data-setting-key="account-${confirmAccount.index}"]`)?.focus();
+    requestAnimationFrame(() => document.querySelector<HTMLElement>(".settings-confirm [data-tv-focusable='true']")?.focus());
+    const onKey = (event: KeyboardEvent) => {
+      if (!isBackKey(event)) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      setConfirmAccount(null);
+      requestAnimationFrame(back);
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [confirmAccount]);
 
   useEffect(() => {
     if (!confirmSignOut) return;
@@ -1289,18 +1313,59 @@ export function SettingsScreen({
     );
   }
 
+  /**
+   * Settings → Accounts (#181, Android TvAccountsScreen): each saved server with its accounts.
+   * OK on an account asks to sign out of it; Change Account and Manage Servers follow.
+   */
+  function renderAccounts() {
+    let index = 0;
+    const servers = serverRegistry.all();
+    return (
+      <>
+        {servers.map(server => (
+          <section className="settings-group" key={server.id}>
+            <h3>{server.name}</h3>
+            {server.id === activeServer?.id && session.serverUrl && server.name !== session.serverUrl ? <div className="option-row settings-static"><span>Address</span><strong>{session.serverUrl}</strong></div> : null}
+            {server.accounts.length ? server.accounts.map(account => {
+              const at = index++;
+              const current = server.id === activeServer?.id && account.id === server.activeAccountId;
+              return (
+                <button key={account.id} data-tv-focusable="true" data-setting-key={`account-${at}`} className="option-row settings-row" onClick={() => setConfirmAccount({ server, account, index: at })}>
+                  <span>{account.username || "Account"}{current ? " (current)" : account.session ? "" : " (sign in again)"}</span><strong>Sign Out</strong>
+                </button>
+              );
+            }) : <div className="option-row settings-static"><span>No accounts signed in</span></div>}
+          </section>
+        ))}
+        <section className="settings-group">
+          <button data-tv-focusable="true" className="option-row settings-row" onClick={onChangeAccount}><span>Change Account</span></button>
+          <button data-tv-focusable="true" className="option-row settings-row" onClick={onChangeServer}><span>Manage Servers</span></button>
+        </section>
+      </>
+    );
+  }
+
+  function signOutConfirmed() {
+    if (!confirmAccount) return;
+    const { server, account, index } = confirmAccount;
+    setConfirmAccount(null);
+    onSignOutAccount(server, account);
+    setAccountsVersion(version => version + 1);
+    requestAnimationFrame(() => {
+      const next = document.querySelector<HTMLElement>(`[data-setting-key="account-${index}"]`)
+        ?? document.querySelector<HTMLElement>(`[data-setting-key="account-${index - 1}"]`)
+        ?? document.querySelector<HTMLElement>(`[data-settings-category="server"]`);
+      next?.focus({ preventScroll: true });
+    });
+  }
+
   let pane;
   if (category === "diagnostics") {
     pane = renderDiagnosticsPane();
   } else if (category === "server") {
     pane = (
       <>
-        <section className="settings-group">
-          <h3>Active Server</h3>
-          <div className="option-row settings-static"><span>Server</span><strong>{activeServer?.name || "Not configured"}</strong></div>
-          {session.serverUrl && activeServer?.name !== session.serverUrl ? <div className="option-row settings-static"><span>Address</span><strong>{session.serverUrl}</strong></div> : null}
-          <button data-tv-focusable="true" className="option-row settings-row" onClick={onChangeServer}><span>Manage Servers</span></button>
-        </section>
+        {renderAccounts()}
         {renderPhoneRemote()}
         <section className="settings-group">
           <h3>About</h3>
@@ -1497,6 +1562,19 @@ export function SettingsScreen({
             <div className="settings-confirm-actions">
               <TvButton className="secondary" onClick={() => { setConfirmSubtitleReset(false); refocus("subtitle-appearance-reset"); }}>Cancel</TvButton>
               <TvButton className="destructive" autoFocus onClick={() => { setConfirmSubtitleReset(false); void resetSubtitleAppearance(); refocus("subtitle-appearance-reset"); }}>Reset</TvButton>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {confirmAccount ? (
+        <div className="details-more-scrim" data-modal="true" onClick={() => setConfirmAccount(null)}>
+          <div className="details-more settings-confirm" role="alertdialog" aria-label="Sign out" onClick={event => event.stopPropagation()}>
+            <h2>Sign out of {confirmAccount.account.username || "this account"}?</h2>
+            <p>It is removed from this TV, with what the TV kept for its profiles. Its profiles and watch history stay on {confirmAccount.server.name}.</p>
+            <div className="settings-confirm-actions">
+              <TvButton className="secondary" onClick={() => { const at = confirmAccount.index; setConfirmAccount(null); requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-setting-key="account-${at}"]`)?.focus()); }}>Cancel</TvButton>
+              <TvButton className="destructive" autoFocus onClick={signOutConfirmed}>Sign out</TvButton>
             </div>
           </div>
         </div>

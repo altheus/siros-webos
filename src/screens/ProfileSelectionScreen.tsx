@@ -13,7 +13,7 @@ function householdPrimary(profiles: SiloProfile[]): SiloProfile | undefined {
 const isBackKey = (event: KeyboardEvent) =>
   ["Escape", "Backspace", "Back", "GoBack", "BrowserBack"].includes(event.key) || event.keyCode === 461 || event.keyCode === 10009;
 
-export function ProfileSelectionScreen({ session, onSelect, onChangeServer, onSignOut, onActiveProfileDeleted, fullScreen = false, startAdding = false, onAddingStarted }: {
+export function ProfileSelectionScreen({ session, onSelect, onChangeAccount, onSignOut, onActiveProfileDeleted, fullScreen = false, startAdding = false, onAddingStarted }: {
   /** Opened from the profile menu's Add Profile (#176): go straight to adding one. */
   startAdding?: boolean;
   /** The add flow has started: the opener clears `startAdding`, so a remount doesn't start it again. */
@@ -22,7 +22,7 @@ export function ProfileSelectionScreen({ session, onSelect, onChangeServer, onSi
   onActiveProfileDeleted?: () => void;
   session: Session;
   onSelect: (profile: SiloProfile, profileToken?: string) => void;
-  onChangeServer: () => void;
+  onChangeAccount: () => void;
   onSignOut: () => void;
   fullScreen?: boolean;
 }) {
@@ -298,7 +298,7 @@ export function ProfileSelectionScreen({ session, onSelect, onChangeServer, onSi
               {manager ? "Done" : "Manage"}
             </button>
           ) : null}
-          <button type="button" data-tv-focusable="true" className="tv-button secondary compact" onClick={onChangeServer}>Change server</button>
+          <button type="button" data-tv-focusable="true" className="tv-button secondary compact" onClick={onChangeAccount}>Change account</button>
           <button type="button" data-tv-focusable="true" className="tv-button secondary compact" onClick={onSignOut}>Sign out</button>
         </footer>
       </section>

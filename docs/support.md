@@ -41,7 +41,7 @@ When reporting a problem, include:
 
 - **What happened**, and what you expected instead.
 - **The steps**, screen by screen, including the remote buttons you pressed.
-- **Hopper's version**, shown under Settings → Server.
+- **Hopper's version**, shown under Settings → Accounts.
 - **Your TV model and webOS version.**
 - **Your Silo server version.**
 - **For playback problems:** the file's container and its video, audio and subtitle formats.

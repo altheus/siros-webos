@@ -25,7 +25,7 @@ export function TopNav({
   onProfiles,
   onAddProfile,
   onSignOut,
-  onChangeServer
+  onChangeAccount
 }: {
   active: AppSection;
   libraries: SiloLibrary[];
@@ -39,7 +39,7 @@ export function TopNav({
   onProfiles: () => void;
   onAddProfile: () => void;
   onSignOut: () => void;
-  onChangeServer: () => void;
+  onChangeAccount: () => void;
 }) {
   const [profileOpen, setProfileOpen] = useState(false);
   const [openMenu, setOpenMenu] = useState<PrimaryNavId | null>(null);
@@ -294,14 +294,14 @@ export function TopNav({
             </div>
             <div className="profile-menu-divider" />
             {/* Android TV and tvOS order (#176): History · Requests, then Settings · the profile row ·
-                Switch Server · Sign Out. Watchlist and Favorites live under For You. */}
+                Change Account · Sign Out. Watchlist and Favorites live under For You. */}
             <button type="button" className="profile-menu-item" data-tv-focusable="true" data-profile-menu-item="history" onClick={() => handleProfileAction(onHistory)}><ProfileMenuIcon name="history" /><span>History</span></button>
             {requestsAvailable === false ? null : <button type="button" className="profile-menu-item" data-tv-focusable="true" data-profile-menu-item="requests" onClick={() => handleProfileAction(onRequests)}><ProfileMenuIcon name="requests" /><span>Requests</span></button>}
             <div className="profile-menu-divider" />
             <button type="button" className="profile-menu-item" data-tv-focusable="true" onClick={() => handleProfileAction(onProfile)}><ProfileMenuIcon name="settings" /><span>Settings</span></button>
             {profileRow === "switch" ? <button type="button" className="profile-menu-item" data-tv-focusable="true" data-profile-menu-item="switch-profile" onClick={() => handleProfileAction(onProfiles)}><ProfileMenuIcon name="switch-profile" /><span>Switch Profile</span></button> : null}
             {profileRow === "add" ? <button type="button" className="profile-menu-item" data-tv-focusable="true" data-profile-menu-item="add-profile" onClick={() => handleProfileAction(onAddProfile)}><ProfileMenuIcon name="add-profile" /><span>Add Profile</span></button> : null}
-            <button type="button" className="profile-menu-item" data-tv-focusable="true" onClick={() => handleProfileAction(onChangeServer)}><ProfileMenuIcon name="server" /><span>Switch Server</span></button>
+            <button type="button" className="profile-menu-item" data-tv-focusable="true" onClick={() => handleProfileAction(onChangeAccount)}><ProfileMenuIcon name="server" /><span>Change Account</span></button>
             <button type="button" className="profile-menu-item profile-menu-item-danger" data-tv-focusable="true" onClick={() => handleProfileAction(onSignOut)}><ProfileMenuIcon name="sign-out" /><span>Sign Out</span></button>
           </div>
         ) : null}

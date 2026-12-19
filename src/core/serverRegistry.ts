@@ -205,9 +205,10 @@ export const serverRegistry = {
   /**
    * Saves a sign-in to the account of the same server user, or to a new account. With
    * `activate` (the default) its server and account become the active ones; a token refresh
-   * passes false, so it never switches the account in use.
+   * passes false, so it never switches the account in use. `fromSignIn` (a new sign-in)
+   * updates the account's name from the session.
    */
-  saveSession(session: Session, { activate = true }: { activate?: boolean } = {}) {
+  saveSession(session: Session, { activate = true, fromSignIn = false }: { activate?: boolean; fromSignIn?: boolean } = {}) {
     const url = normalize(session.serverUrl);
     const entries = readAll();
     let entry = entries.find(item => item.url === url);
@@ -224,7 +225,9 @@ export const serverRegistry = {
     }
     account.session = session;
     account.userId = session.userId || account.userId;
-    account.username = session.username || account.username;
+    // A sign-in names the account. Otherwise the name is kept once set: choosing a profile
+    // puts the profile's name in the session's username.
+    account.username = (fromSignIn && session.username) || account.username || session.username || "";
     if (activate) {
       account.lastUsedAt = Date.now();
       entry.activeAccountId = account.id;

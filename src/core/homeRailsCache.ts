@@ -18,6 +18,8 @@ export function cachedHomeRails(session: Session): HomeRail[] | undefined {
 /** Stores freshly fetched rows and returns them with unchanged rows and items kept by identity. */
 export function storeHomeRails(session: Session, next: HomeRail[]): HomeRail[] {
   const key = homeRailsKey(session);
+  // A request that started before its account was signed out must not put its rows back.
+  if (signedOut.has(accountPrefix(session.serverUrl, session.userId))) return next;
   const merged = keepUnchanged(cache.get(key) ?? [], next);
   cache.set(key, merged);
   return merged;
@@ -53,4 +55,20 @@ function keepUnchanged(previous: HomeRail[], next: HomeRail[]): HomeRail[] {
     return { ...rail, items: itemsSame ? old.items : items };
   });
   return same ? previous : merged;
+}
+
+const accountPrefix = (serverUrl: string, userId: string) => `${serverUrl}|${userId}|`;
+/** Accounts signed out this launch; their rows are no longer cached until they sign in again. */
+const signedOut = new Set<string>();
+
+/** Drops every profile's rows for one account (#181: signing out of it). */
+export function forgetHomeRails(serverUrl: string, userId: string) {
+  const prefix = accountPrefix(serverUrl, userId);
+  signedOut.add(prefix);
+  for (const key of [...cache.keys()]) if (key.startsWith(prefix)) cache.delete(key);
+}
+
+/** The account signed in again: cache its rows as before. */
+export function resumeHomeRails(serverUrl: string, userId: string) {
+  signedOut.delete(accountPrefix(serverUrl, userId));
 }

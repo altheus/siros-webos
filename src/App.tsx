@@ -7,8 +7,11 @@ import { screensaverMinutes, subscribeScreensaver } from "./core/screensaver";
 import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { TopNav, type AppSection, type LibraryLanding } from "./components/TopNav";
 import { advanceShuffle, createShuffle, deleteShuffle, getCatalogItem, getEpisodes, getLibraries, getProfileAppearance, getRequestsFeatureStatus, getServerAccent, getSeasons, getSetupStatus, restoreDefaultProfile } from "./api/silo";
+import { logoutSession } from "./api/deviceLogin";
 import { serverRegistry } from "./core/serverRegistry";
 import { ACCENT_CHANGED_EVENT, applyAccent, cachedAccent, profileAccentChoice, rememberAccent, resolveAccent } from "./core/accent";
+import { NAVIGATION_KEY, forgetAccountData } from "./core/accountData";
+import { resumeHomeRails } from "./core/homeRailsCache";
 import { focusTopNavigation, installSpatialNavigation } from "./navigation/spatial";
 import { installPointerNavigation } from "./navigation/pointer";
 import { installGridPaintWindow } from "./navigation/gridWindow";
@@ -40,12 +43,13 @@ import { scheduleBandwidthProbe } from "./core/bandwidthProbe";
 import { subscribeReload, subscribeSessionExpired, watchServer } from "./api/connection";
 import { ConnectionLost } from "./components/ConnectionLost";
 import { PhoneApproval } from "./components/PhoneApproval";
-import type { HomeRail, Session, SiloCollection, SiloItem, SiloLibrary, SiloProfile } from "./types";
+import type { Account, HomeRail, ServerEntry, Session, SiloCollection, SiloItem, SiloLibrary, SiloProfile } from "./types";
 import { LoadingState } from "./components/LoadingState";
 
 import { installClientLogCapture } from "./core/clientLogs";
 import { DeviceLoginScreen } from "./screens/DeviceLoginScreen";
 import { ServerSetupScreen } from "./screens/ServerSetupScreen";
+import { ChangeAccountScreen } from "./screens/ChangeAccountScreen";
 import { lazyScreen } from "./core/lazyScreen";
 
 // Screens Home doesn't need load the first time they open (#208); see preloadScreens. The screens
@@ -87,7 +91,7 @@ const PRELOAD_DELAY_MS = 4000;
 
 installClientLogCapture();
 
-type AuthRoute = "phone-setup" | "server-setup" | "first-run-setup" | "device-login" | "password-login" | "signup";
+type AuthRoute = "change-account" | "phone-setup" | "server-setup" | "first-run-setup" | "device-login" | "password-login" | "signup";
 type DetailRoute =
   | { name: "main" }
   | { name: "details"; item: SiloItem; castIndex?: number; chainStart?: TitleRoute; back?: DetailRoute }
@@ -105,7 +109,6 @@ type BrowseDetail =
   | { kind: "group"; library: SiloLibrary; groupKind: GroupKind; group: AudiobookGroup };
 
 const DEV_SERVER_URL = "/__silo";
-const NAVIGATION_KEY = "silo-webos-navigation-v1";
 
 type SavedNavigation = { serverUrl: string; profileId: string; section: AppSection; route: DetailRoute };
 
@@ -121,6 +124,10 @@ function safeBrowsingRoute(route: DetailRoute): DetailRoute {
 
 function effectiveServerUrl(url: string) {
   return import.meta.env.DEV ? DEV_SERVER_URL : url;
+}
+
+function normalizeServerUrl(url: string) {
+  return url.trim().replace(/\/+$/, "");
 }
 
 /** The top-bar section a library's pages live under. */
@@ -148,9 +155,19 @@ function signedOutEntry(): AuthRoute {
   return pairingAvailable() ? "phone-setup" : "device-login";
 }
 
+/** Accounts saved on this TV, on every server (#181). */
+function savedAccountCount() {
+  return serverRegistry.all().reduce((count, server) => count + server.accounts.length, 0);
+}
+
 function initialState() {
   const active = serverRegistry.active();
   const activeUrl = effectiveServerUrl(active?.url ?? "");
+  // Android #880: when a profile choice is due and several accounts are saved, launch asks
+  // which account first. Automatic still reopens the last account and profile.
+  if (requiresSelectionAtLaunch() && savedAccountCount() >= 2) {
+    return { session: null, serverUrl: activeUrl, auth: "change-account" as AuthRoute };
+  }
   if (active?.session) {
     const session = import.meta.env.DEV
       ? { ...active.session, serverUrl: DEV_SERVER_URL }
@@ -198,6 +215,12 @@ export default function App() {
   // Goes up when the server answers again after a screen failed to load; screens are keyed on it.
   const [connectionEpoch, setConnectionEpoch] = useState(0);
   const sessionRef = useRef(session);
+  /** The sign-in Change Account was opened from (#181); Back from it returns there. */
+  const accountsReturn = useRef<Session | null>(null);
+  /** Sign-in or server setup was opened from Change Account, so Back returns to it. */
+  const viaAccounts = useRef(false);
+  /** Re-renders Change Account when what it shows changed under it. */
+  const [accountsRefresh, setAccountsRefresh] = useState(0);
   sessionRef.current = session;
 
   useEffect(() => installSpatialNavigation(), [route.name, authRoute, session]);
@@ -519,6 +542,21 @@ export default function App() {
         if (!event.repeat && !editingText && platformBack()) event.preventDefault();
       };
       if (!session) {
+        // Change Account (#181): opened from an account, Back returns to it; as the first
+        // screen (at launch, or after signing out of one of several), Back leaves the app.
+        if (authRoute === "change-account") {
+          if (!event.repeat && !editingText && leaveChangeAccount()) event.preventDefault();
+          else exitApp();
+          return;
+        }
+        // Sign-in opened from Change Account returns there.
+        if (viaAccounts.current && authRoute === "device-login") {
+          if (!event.repeat && !editingText) {
+            setAuthRoute("change-account");
+            event.preventDefault();
+          }
+          return;
+        }
         // Server setup without a saved server was opened from phone setup, so Back returns there.
         // With a saved server, ServerSetupScreen handles Back itself.
         if (authRoute === "server-setup" && pairingAvailable() && !serverRegistry.active()) {
@@ -685,8 +723,20 @@ export default function App() {
 
   const login = useCallback((next: Session) => {
     launchSelectionRequired = false;
+    // Signing in as another user from Change Account: nothing the last account had open carries over.
+    const previous = accountsReturn.current;
+    if (previous && !(previous.userId === next.userId && normalizeServerUrl(previous.serverUrl) === normalizeServerUrl(next.serverUrl))) {
+      setSectionBrowse(null);
+      setBrowseDetail(null);
+      setPersonalCollection(null);
+      setCollectionReturn(null);
+      setSelectedLibraryId(null);
+    }
+    accountsReturn.current = null;
+    viaAccounts.current = false;
     setSignedOutOf("");
-    serverRegistry.saveSession(next);
+    resumeHomeRails(next.serverUrl, next.userId);
+    serverRegistry.saveSession(next, { fromSignIn: true });
     setServerUrl(next.serverUrl);
     setSession(next);
     setProfileHydrated(false);
@@ -718,12 +768,132 @@ export default function App() {
     }
   }
 
+  /**
+   * Signing out of an account (#181): it and its tokens leave this TV at once; then, in the
+   * background, its profiles' data on the TV is cleared and its session ended on the server.
+   */
+  function signOutAccount(signedIn: Session) {
+    // The registry's tokens (a refresh may have replaced the ones this screen holds), copied so a
+    // request still running on the old session object can't change what the logout sends.
+    const ended: Session = { ...(serverRegistry.sessionFor(signedIn.serverUrl, signedIn.userId) ?? signedIn), serverUrl: signedIn.serverUrl };
+    serverRegistry.removeAccount(ended.serverUrl, ended.userId);
+    const open = ended.profileId ? [ended.profileId] : [];
+    let cleared = false;
+    const clear = (profileIds: string[]) => {
+      cleared = true;
+      // Signed in again as the same user before this ran: what's on the TV now is the new sign-in's.
+      if (serverRegistry.sessionFor(ended.serverUrl, ended.userId)) return;
+      forgetAccountData(ended.serverUrl, ended.userId, [...open, ...profileIds]);
+    };
+    // The data is cleared before the logout is sent, so a logout that fails still clears it.
+    logoutSession(ended, { onProfiles: clear }).catch(error => {
+      if (!cleared) clear([]);
+      console.warn("[Hopper] could not end the session on the server", error);
+    });
+  }
+
   function signOut() {
-    if (session) serverRegistry.removeAccount(session.serverUrl, session.userId);
+    if (session) signOutAccount(session);
+    accountsReturn.current = null;
+    viaAccounts.current = false;
     setSession(null);
     setNavigationRestored(false);
     setRoute({ name: "main" });
-    setAuthRoute(signedOutEntry());
+    // With other accounts saved, choose one of them (Android); else sign in again.
+    setAuthRoute(savedAccountCount() ? "change-account" : signedOutEntry());
+  }
+
+  /** Settings → Accounts: Sign Out on an account. The open one signs out as the menu does. */
+  function signOutSavedAccount(server: ServerEntry, account: Account) {
+    if (!session) return;
+    const open = normalizeServerUrl(session.serverUrl) === normalizeServerUrl(effectiveServerUrl(server.url)) && session.userId === account.userId;
+    if (open) { signOut(); return; }
+    // The registry's copy: a refresh that finished while Settings was open replaced the tokens.
+    const current = serverRegistry.sessionFor(server.url, account.userId) ?? account.session;
+    if (current) { signOutAccount({ ...current, serverUrl: effectiveServerUrl(server.url) }); return; }
+    // An account waiting to sign in again has no tokens to list its profiles with; its cached Home rows still go.
+    serverRegistry.removeAccount(server.url, account.userId);
+    forgetAccountData(effectiveServerUrl(server.url), account.userId, []);
+  }
+
+  /** The profile menu, the profile picker and Settings open Change Account (#181). */
+  function changeAccount() {
+    accountsReturn.current = session;
+    viaAccounts.current = false;
+    setSignedOutOf("");
+    setSession(null);
+    setNavigationRestored(false);
+    setRoute({ name: "main" });
+    setAuthRoute("change-account");
+  }
+
+  function chooseAccount(server: ServerEntry, account: Account) {
+    const returning = accountsReturn.current;
+    serverRegistry.activateAccount(server.id, account.id);
+    setServerUrl(effectiveServerUrl(server.url));
+    setSignedOutOf("");
+    if (!account.session) {
+      // Its sign-in ended: sign in again on that server.
+      viaAccounts.current = true;
+      setAuthRoute("device-login");
+      return;
+    }
+    const stays = returning && returning.userId === account.userId && normalizeServerUrl(returning.serverUrl) === normalizeServerUrl(effectiveServerUrl(server.url));
+    // The registry's copy: a refresh that finished while the chooser was open saved newer tokens.
+    const saved = serverRegistry.sessionFor(server.url, account.userId) ?? account.session;
+    let next: Session = import.meta.env.DEV ? { ...saved, serverUrl: DEV_SERVER_URL } : saved;
+    if (!stays) {
+      // Another account: its picker asks rather than reopening the profile it had (Android),
+      // and nothing the last account had open carries over.
+      next = { ...next, profileId: undefined, profileToken: undefined, profileAvatar: undefined };
+      serverRegistry.saveSession(next);
+      setSectionBrowse(null);
+      setBrowseDetail(null);
+      setPersonalCollection(null);
+      setCollectionReturn(null);
+      setSelectedLibraryId(null);
+    }
+    accountsReturn.current = null;
+    viaAccounts.current = false;
+    launchSelectionRequired = true;
+    setSession(next);
+    setProfileHydrated(false);
+    setNavigationRestored(false);
+    setLibrariesLoaded(false);
+    setSection("home");
+    setRoute({ name: "main" });
+  }
+
+  function addAccountOn(server: ServerEntry) {
+    serverRegistry.activate(server.id);
+    setServerUrl(effectiveServerUrl(server.url));
+    viaAccounts.current = true;
+    setAuthRoute("device-login");
+  }
+
+  /**
+   * Back from Change Account opened from an account: that account, as it was. If it has gone
+   * meanwhile (its server removed through Add server), nothing is restored: Change Account
+   * stays, as the first screen.
+   */
+  function leaveChangeAccount() {
+    const returning = accountsReturn.current;
+    if (!returning) return false;
+    accountsReturn.current = null;
+    const entry = serverRegistry.all().find(server => normalizeServerUrl(effectiveServerUrl(server.url)) === normalizeServerUrl(returning.serverUrl));
+    const account = entry?.accounts.find(item => item.userId === returning.userId);
+    if (!entry || !account?.session) {
+      if (savedAccountCount()) setAuthRoute("change-account");
+      else if (serverRegistry.active()) setAuthRoute(signedOutEntry());
+      // No server left: don't sign in to the removed one again.
+      else { setServerUrl(""); setAuthRoute(pairingAvailable() ? "phone-setup" : "server-setup"); }
+      setAccountsRefresh(count => count + 1);
+      return true;
+    }
+    serverRegistry.activateAccount(entry.id, account.id);
+    setServerUrl(returning.serverUrl);
+    setSession(returning);
+    return true;
   }
 
   function changeServer() {
@@ -951,7 +1121,37 @@ export default function App() {
         />
       );
     }
-    if (authRoute === "server-setup") return <ServerSetupScreen onContinue={(url) => { setSignedOutOf(""); chooseServer(url); }} />;
+    if (authRoute === "change-account") {
+      const returning = accountsReturn.current;
+      const currentAccountId = returning
+        ? serverRegistry.all().find(server => normalizeServerUrl(effectiveServerUrl(server.url)) === normalizeServerUrl(returning.serverUrl))?.accounts.find(account => account.userId === returning.userId)?.id
+        : undefined;
+      return (
+        <ChangeAccountScreen
+          key={accountsRefresh}
+          root={!returning}
+          currentAccountId={currentAccountId}
+          onChoose={chooseAccount}
+          onAddAccount={addAccountOn}
+          onAddServer={() => { viaAccounts.current = true; setAuthRoute("server-setup"); }}
+        />
+      );
+    }
+    if (authRoute === "server-setup") {
+      return (
+        <ServerSetupScreen
+          onContinue={(url) => {
+            setSignedOutOf("");
+            // From Change Account, a saved server's open account follows its rules (picker asks).
+            const entry = viaAccounts.current ? serverRegistry.all().find(server => server.url === url.trim().replace(/\/+$/, "")) : undefined;
+            const account = entry?.accounts.find(item => item.id === entry.activeAccountId && item.session);
+            if (entry && account) chooseAccount(entry, account);
+            else chooseServer(url);
+          }}
+          onBack={viaAccounts.current ? () => setAuthRoute("change-account") : undefined}
+        />
+      );
+    }
     if (authRoute === "first-run-setup") {
       return <FirstRunSetupScreen serverUrl={serverUrl} onComplete={login} onChangeServer={() => setAuthRoute("server-setup")} />;
     }
@@ -991,7 +1191,7 @@ export default function App() {
         key={connectionEpoch}
         session={session}
         onSelect={activateProfile}
-        onChangeServer={changeServer}
+        onChangeAccount={changeAccount}
         onSignOut={signOut}
         onActiveProfileDeleted={clearDeletedProfile}
         fullScreen
@@ -1154,7 +1354,7 @@ export default function App() {
       <ProfileSelectionScreen
         session={session}
         onSelect={activateProfile}
-        onChangeServer={changeServer}
+        onChangeAccount={changeAccount}
         onSignOut={signOut}
         onActiveProfileDeleted={clearDeletedProfile}
         startAdding={addingProfile}
@@ -1163,7 +1363,7 @@ export default function App() {
     );
   }
   else if (section === "settings") {
-    body = <SettingsScreen session={session} onSignOut={signOut} onChangeServer={changeServer} onSwitchProfile={() => { setAddingProfile(false); setSection("profiles"); }} />;
+    body = <SettingsScreen session={session} onSignOut={signOut} onSignOutAccount={signOutSavedAccount} onChangeAccount={changeAccount} onChangeServer={changeServer} onSwitchProfile={() => { setAddingProfile(false); setSection("profiles"); }} />;
   } else if (section === "library") {
     body = <LibraryScreen key="all" session={session} libraries={libraries} selectableLibraries onOpen={openItem} onShuffle={startShuffle} />;
   }   else if (section === "calendar") body = <CalendarScreen session={session} onOpen={openItem} />;
@@ -1281,7 +1481,7 @@ export default function App() {
         onProfiles={() => { setAddingProfile(false); setSection("profiles"); setRoute({ name: "main" }); }}
         onAddProfile={() => { setAddingProfile(true); setSection("profiles"); setRoute({ name: "main" }); }}
         onSignOut={signOut}
-        onChangeServer={changeServer}
+        onChangeAccount={changeAccount}
       />}
       <Fragment key={connectionEpoch}>{body}</Fragment>
       {overlays}
