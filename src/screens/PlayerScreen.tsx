@@ -6,7 +6,7 @@ import type Hls from "hls.js";
 import { pinFocusedRailItem } from "../navigation/spatial";
 import { noteCadence, notePlan, notePlaybackEvent } from "../core/playbackSummary";
 import { frameRateLabel, nextCadence, NO_CADENCE, type Cadence } from "../core/frameRate";
-import { allowDirectPlay, recoveryFeatureOn, planSummaryDiagnostics, reportPlanSummary, type ReportedPlan, degradationCodes, elementAudioTrack, playingFileId, playingVersion, syncProgress, isDirectPlay, allowDolbyAudio, playbackServerEnd, playbackServerEndNotice, setBufferingQualityMode, selectPlaybackVersion, getMarkers, isDolbyAudio, getTrickplay, getWatchDetail, prefetchWatchDetail, playbackUrl, replanPlaybackV3, reportProgress, saveAudioPreference, saveSubtitlePreference, startPlaybackV3, stopPlayback, stopPlaybackKeepalive, type AudioTrack, type FileMarkers, subtitleUnplayable, type PlaybackChoices, type PlaybackFailure, type PlaybackPlan, type Quality, type SubtitleInventory, type Trickplay, type WatchDetail } from "../api/playback";
+import { allowDirectPlay, isAudioOnlyFile, pickedQualityCap, pickedQualityOf, startCapKbps, type PickedQuality, recoveryFeatureOn, planSummaryDiagnostics, reportPlanSummary, type ReportedPlan, degradationCodes, elementAudioTrack, playingFileId, playingVersion, syncProgress, isDirectPlay, allowDolbyAudio, playbackServerEnd, playbackServerEndNotice, setBufferingQualityMode, selectPlaybackVersion, getMarkers, isDolbyAudio, getTrickplay, getWatchDetail, prefetchWatchDetail, playbackUrl, replanPlaybackV3, reportProgress, saveAudioPreference, saveSubtitlePreference, startPlaybackV3, stopPlayback, stopPlaybackKeepalive, type AudioTrack, type FileMarkers, subtitleUnplayable, type PlaybackChoices, type PlaybackFailure, type PlaybackPlan, type Quality, type SubtitleInventory, type Trickplay, type WatchDetail } from "../api/playback";
 import { audioChoiceLabel } from "../components/PlaybackOptions";
 import { classifyPlaybackFailure } from "./playbackFailure";
 import { currentAudioTrack, isAudioOnly, nowPlayingByline } from "./playerAudio";
@@ -41,7 +41,7 @@ import { episodeLabel } from "../core/episodeLabel";
 import { createSubtitleSyncStore, delaySecondsLabel, FORBIDDEN_MESSAGE, timingActionsFor, timingValue, type SubtitleSyncStore, type SyncUiState } from "../core/subtitleSync";
 import { crossesNextUpPoint, DEFAULT_NEXT_UP_PROMPT_SECONDS, delayLabel, localAudioSyncMs, nextUpOpensItself, nextUpPromptSeconds, localPassOutThreshold, localResumeRewindSeconds, localSubtitleSyncMs, markerAction, resumePositionWithRewind, setLocalAudioSyncMs, setLocalSubtitleSyncMs } from "../core/playerSettings";
 
-type PlaybackState = { plan: PlaybackPlan; playbackAttemptId: string; planAttemptId: string; attemptedKeys: string[] };
+type PlaybackState = { plan: PlaybackPlan; playbackAttemptId: string; planAttemptId: string; attemptedKeys: string[]; capKbps?: number | null };
 const ACTIVE_PLAYBACK_KEY = "silo-webos-active-playback-v1";
 /**
  * How far before the requested position playback may begin so that it does not have to seek
@@ -244,6 +244,8 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
   /** The source position a plan was asked to start at, until its stream first plays. */
   const startingAt = useRef<number | null>(null);
   const qualityRef = useRef("auto");
+  /** The rung picked in the Quality menu and the cap it plays at, so a restart of that file keeps it (#330). */
+  const pickedQuality = useRef<PickedQuality | null>(null);
   // Buffering quality: lowers Auto (or offers to) when playback keeps buffering. See
   // playerBufferingQuality. The sender is set once installPlan exists, below.
   const bufferingSend = useRef<(replan: BufferingQualityReplan) => Promise<boolean>>(async () => false);
@@ -1054,6 +1056,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
       const startVersion = parts && at ? parts[at.index].version : selectedVersion;
       setVersion(startVersion);
       bufferQuality.controller.reset();
+      pickedQuality.current = null;
       const started = await startPlaybackV3(session, watch, startVersion, "auto", choices?.audioIndex, choices?.subtitleOff ? -1 : choices?.subtitleIndex, at ? at.local : playbackStart, undefined, book.current ? "client" : "server");
       if (!alive) { void stopPlayback(session, started.plan.session_id); return; }
       installPlan({ ...started, attemptedKeys: [] }, PLAY_THROUGH_RESUME_SECONDS);
@@ -1402,7 +1405,8 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     };
   }
 
-  async function replan(operation: "track_change" | "quality_change", quality: string, audio?: { id: string; index?: number }, subtitle?: { id: string; index?: number }) {
+  /** `capKbps` replaces the session's cap (a quality pick, #330); left out, the replan keeps it. */
+  async function replan(operation: "track_change" | "quality_change", quality: string, audio?: { id: string; index?: number }, subtitle?: { id: string; index?: number }, capKbps?: number | null) {
     const active = stateRef.current;
     if (!active) return;
     replanning.current = true;
@@ -1410,8 +1414,10 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     const pick = operation === "quality_change";
     if (pick) bufferQuality.controller.onQualityPickSent();
     try {
-      const next = await replanPlaybackV3(session, active, operation, sourcePosition(), quality, { audio, subtitle });
+      const next = await replanPlaybackV3(session, active, operation, sourcePosition(), quality, { audio, subtitle }, null, undefined, capKbps);
       qualityRef.current = quality;
+      // A rung picked in the menu, on the file it now plays: a restart of that file keeps its cap.
+      if (pick) pickedQuality.current = pickedQualityOf(quality, playingFileId(next.plan, version?.file_id), next.capKbps);
       if (pick) bufferQuality.controller.onViewerQualityChange();
       installPlan(next);
       if (panel && hudTab !== "Audio") {
@@ -1583,7 +1589,9 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     void syncStore.current?.reload(syncKeys.split("|"));
   }, [panel, hudTab, syncKeys]);
   function selectQuality(quality: Quality | { label: string }) {
-    void replan("quality_change", quality.label, plan?.selected_tracks.audio, plan?.selected_tracks.subtitle);
+    // A rung plays at the rate its row lists, and Auto at Maximum Bitrate, as Android TV and tvOS do (#330).
+    const cap = pickedQualityCap(quality.label, plan?.available_qualities ?? []);
+    void replan("quality_change", quality.label, plan?.selected_tracks.audio, plan?.selected_tracks.subtitle, cap);
   }
 
   // Starts part `index` of a book from its beginning (#285). The part that ended is closed first,
@@ -1787,7 +1795,9 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
       const subtitleIndex = subtitle ? subtitle.index : -1;
       // The plan's track indexes are the playing file's, so the restart names that file (#277).
       const file = playingVersion(detail.versions, active.plan, version) ?? version;
-      const started = await startPlaybackV3(session, detail, file, qualityRef.current, audioPicked.current ? audio?.index : undefined, subtitleIndex, at, undefined, book.current ? "client" : "server");
+      // A rung picked on this file keeps the cap it played at; anything else takes Maximum Bitrate (#330).
+      const cap = isAudioOnlyFile(file) ? null : startCapKbps(qualityRef.current, file.file_id, pickedQuality.current);
+      const started = await startPlaybackV3(session, detail, file, qualityRef.current, audioPicked.current ? audio?.index : undefined, subtitleIndex, at, undefined, book.current ? "client" : "server", cap);
       if (unmounted.current || restartId.current !== id) { void stopPlayback(session, started.plan.session_id).catch(() => undefined); return; }
       if (file !== version) setVersion(file);
       installPlan({ ...started, attemptedKeys: [] });

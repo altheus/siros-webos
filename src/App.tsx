@@ -30,7 +30,7 @@ import { platformBack } from "./platform/back";
 import { installKeyboardTracking, virtualKeyboardVisible } from "./platform/keyboard";
 import type { SectionBrowseArgs } from "./screens/SectionBrowseScreen";
 import type { AudiobookGroup } from "./api/silo";
-import { invalidateWatchDetail, setPreferredResolution, type PlaybackChoices } from "./api/playback";
+import { invalidateWatchDetail, setPreferredResolution, setSavedBitrateCap, type PlaybackChoices } from "./api/playback";
 import { applyResumeState, applyServerUserData, applyWatchedState, publishPlaybackSettled, publishWatchState } from "./core/watchState";
 import { firstEpisodeOfSeason, nextEpisodeAfter } from "./core/episodeNavigation";
 import { publishRailsChanged } from "./core/watchState";
@@ -470,6 +470,7 @@ export default function App() {
   useEffect(() => {
     setThemeMusicSession(session ?? null);
     setPreferredResolution(null);
+    setSavedBitrateCap(null);
     if (!session?.profileId) return;
     let alive = true;
     void hydrateTitleArt(session);
@@ -478,6 +479,10 @@ export default function App() {
       setThemeMusicPreferences(effective.get("ui.theme_music_enabled")?.value === true, effective.get("ui.theme_music_loop")?.value === true);
       // Version Auto's cap (#199): the profile's Resolution setting.
       setPreferredResolution(effective.get("playback.preferred_quality")?.value);
+    }).catch(() => undefined);
+    // The cap every video start sends (#330). Its own read: a server that doesn't know a key refuses the whole read.
+    getEffectiveSettings(session, ["playback.max_bitrate_kbps"]).then(effective => {
+      if (alive) setSavedBitrateCap(effective.get("playback.max_bitrate_kbps")?.value);
     }).catch(() => undefined);
     return () => { alive = false; };
   }, [session?.profileId, session?.serverUrl]);

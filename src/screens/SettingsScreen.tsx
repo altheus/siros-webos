@@ -11,7 +11,7 @@ import { clearDeviceSubtitleAppearance, clearDeviceSubtitleBrightness, clearScop
 import { SUBTITLE_APPEARANCE_CHOICES, settingsAppearanceChoices, subtitleChoiceLabel } from "../core/subtitleStyle";
 import type { SettingDefinition, SettingOption, SettingsContract, SubtitleAppearance } from "../api/settings";
 import { brightnessChoices, dimmedRgba, isDefaultBrightness, DEFAULT_SUBTITLE_BRIGHTNESS, SUBTITLE_BRIGHTNESS_KEY, SUBTITLE_RANGE_LABELS, SUBTITLE_RANGES, type SubtitleBrightness, type SubtitleRange } from "../core/subtitleBrightness";
-import { loadPreferredResolution } from "../api/playback";
+import { loadPreferredResolution, loadSavedBitrateCap } from "../api/playback";
 import { audioLanguageLeadChoices, audioLanguagePickerValue, audioLanguageSpecialLabel, isOriginalLanguage } from "../api/audioLanguage";
 import { getPlaybackConnection, resetLearnedLimit, runSpeedTest } from "../api/playbackConnection";
 import type { PlaybackConnection } from "../api/playbackConnection";
@@ -704,6 +704,8 @@ export function SettingsScreen({
     const saved = await savePlaybackSettingValue(definition, value);
     // Version Auto follows the profile's Resolution (#199): pick up the new effective value.
     if (definition.key === "playback.preferred_quality") void loadPreferredResolution(session);
+    // Every video start sends Maximum Bitrate as its cap (#330).
+    if (definition.key === "playback.max_bitrate_kbps") void loadSavedBitrateCap(session);
     return saved;
   }
 
@@ -842,6 +844,9 @@ export function SettingsScreen({
       setValues(resolved);
       mirrorForPlayer(resolved);
       for (const key of NEWER_KEYS) if (definitions.has(key)) await refreshPlaybackValue(key);
+      // Playback reads these two outside Settings (#199, #330).
+      void loadPreferredResolution(session);
+      void loadSavedBitrateCap(session);
       setResetNotice("Now using your profile's settings.");
     } catch {
       setResetNotice("Couldn't confirm the change with the server. Try again later.");
