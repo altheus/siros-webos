@@ -59,9 +59,16 @@ export function probeDtsAudio(): Promise<void> {
   return probing;
 }
 
-/** Waits for the probe, at most `timeoutMs`, so the first playback request knows whether DTS is claimed. */
+let ready: Promise<void> | null = null;
+
+/**
+ * Waits for the probe, at most `timeoutMs`, so the first playback request knows whether DTS is
+ * claimed. The wait is shared: a probe that never answers delays the first request only, not every
+ * replay after it.
+ */
 export function dtsAudioReady(timeoutMs = 1000): Promise<void> {
-  return Promise.race([probeDtsAudio(), new Promise<void>(resolve => window.setTimeout(resolve, timeoutMs))]);
+  if (!ready) ready = Promise.race([probeDtsAudio(), new Promise<void>(resolve => window.setTimeout(resolve, timeoutMs))]);
+  return ready;
 }
 
 async function runProbe(): Promise<void> {

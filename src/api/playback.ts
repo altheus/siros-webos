@@ -212,7 +212,7 @@ export const CLIENT_SELECTED_AUDIO_CLAIM = "client_selected_audio_track_v1";
 export function elementAudioTrack(tracks: Array<Pick<AudioTrack, "codec">>, elementCount: number, index: number): number | null {
   if (!Number.isInteger(index) || index < 0 || index >= tracks.length) return null;
   if (elementCount === tracks.length) return index;
-  const playable = tracks.map((track, i) => ({ codec: (track.codec ?? "").toLowerCase(), i })).filter(track => DIRECT_PLAY_AUDIO.includes(track.codec)).map(track => track.i);
+  const playable = tracks.map((track, i) => ({ codec: (track.codec ?? "").toLowerCase(), i })).filter(track => DIRECT_PLAY_AUDIO.includes(track.codec) || (track.codec === "dts" && dtsDirectPlay())).map(track => track.i);
   if (playable.length !== elementCount) return null;
   const at = playable.indexOf(index);
   return at >= 0 ? at : null;
