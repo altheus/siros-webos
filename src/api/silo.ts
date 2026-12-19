@@ -2004,6 +2004,54 @@ export async function getEpisodes(session: Session, seriesId: string, seasonNumb
   return inLibrary((data.items ?? []).map((episode) => toItem({ ...episode, type: "episode", series_id: seriesId })), libraryId);
 }
 
+/**
+ * Whether the server lists a season's episodes without files (#304): `available` in
+ * `/capabilities/unavailable-episodes`, as Android's `unavailableEpisodesAvailable`. A 404 (an
+ * older server) is false; any other failure throws, so a later read can ask again.
+ */
+export async function getUnavailableEpisodesCapability(session: Session): Promise<boolean> {
+  try {
+    const capability = await requestV2<{ state?: string; allowed?: boolean }>(session, "/capabilities/unavailable-episodes");
+    return capability.state === "available" && capability.allowed !== false;
+  } catch (reason) {
+    if (reason instanceof Error && / 404 /.test(reason.message)) return false;
+    throw reason;
+  }
+}
+
+/** Every listed, dated episode of a season the library has no file for, aired or not (`listCatalogItemUnavailableEpisodes`). */
+export async function getUnavailableEpisodes(session: Session, seasonId: string, seriesId: string, libraryId?: string): Promise<SiloItem[]> {
+  const data = await requestV2<{ items?: NativeItem[] }>(session, `/catalog/items/${encodeURIComponent(seasonId)}/unavailable-episodes${libraryQuery(libraryId)}`);
+  return (data.items ?? []).map(episode => toItem({ ...episode, type: "episode", series_id: seriesId }));
+}
+
+/** What a season offers for requesting it (`getCatalogItemRequestState`). `request` is the body to send to create one. */
+export type SeasonRequestState = {
+  state: "requestable" | "requested" | "none";
+  requestedByViewer: boolean;
+  following: boolean;
+  tmdbId?: number;
+  request?: Record<string, unknown>;
+};
+
+export async function getSeasonRequestState(session: Session, seasonId: string, libraryId?: string): Promise<SeasonRequestState> {
+  const data = await requestV2<{ state?: string; requested_by_viewer?: boolean; following?: boolean; tmdb_id?: number; request?: Record<string, unknown> }>(
+    session, `/catalog/items/${encodeURIComponent(seasonId)}/request-state${libraryQuery(libraryId)}`
+  );
+  const state = data.state === "requestable" || data.state === "requested" ? data.state : "none";
+  return { state, requestedByViewer: data.requested_by_viewer === true, following: data.following === true, tmdbId: data.tmdb_id, request: data.request };
+}
+
+/** Requests a season with the body its request state gave. */
+export async function requestSeason(session: Session, request: Record<string, unknown>) {
+  await requestV2<unknown>(session, "/requests", { method: "POST", body: JSON.stringify(request) });
+}
+
+/** Follows (or stops following) someone else's request for a series, to hear when it arrives. */
+export async function setSeriesRequestFollow(session: Session, tmdbId: number, following: boolean) {
+  await requestV2<void>(session, `/requests/follows/series/${tmdbId}`, { method: following ? "PUT" : "DELETE" });
+}
+
 function assetUrl(session: Session, value?: string) {
   if (!value) return "";
   if (/^https?:\/\//.test(value)) return value;
