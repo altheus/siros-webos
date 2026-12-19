@@ -85,14 +85,25 @@ const probeSettings = new Map<string, BandwidthProbeSettings>();
 async function playbackInstallationId(session: Session): Promise<string> {
   const key = `${session.serverUrl}|${session.profileId ?? ""}`;
   const cached = installations.get(key);
-  if (cached) return cached;
+  if (cached) {
+    // Another server may have been in use since: its feature list must not gate this one's requests.
+    if (featuresServer !== session.serverUrl) {
+      serverFeatures = featuresByServer.get(session.serverUrl) ?? [];
+      featuresServer = session.serverUrl;
+    }
+    return cached;
+  }
   const capabilities = await requestV2<{ installation_id?: string; features?: string[]; bandwidth_probe_automatic?: boolean; bandwidth_probe_max_age_seconds?: number; bandwidth_probe_target_kbps?: number }>(session, "/playback/capabilities", {
     headers: { "X-Silo-Device-Id": getDeviceId() }
   });
   if (!capabilities.installation_id) throw new Error("Silo did not return a playback installation id.");
   installations.set(key, capabilities.installation_id);
   // The first start after a launch already knows what the server supports.
-  if (Array.isArray(capabilities.features)) serverFeatures = capabilities.features;
+  if (Array.isArray(capabilities.features)) {
+    serverFeatures = capabilities.features;
+    featuresByServer.set(session.serverUrl, capabilities.features);
+  }
+  featuresServer = session.serverUrl;
   probeSettings.set(key, {
     automatic: capabilities.bandwidth_probe_automatic !== false,
     maxAgeSeconds: capabilities.bandwidth_probe_max_age_seconds ?? null,
@@ -593,6 +604,9 @@ export function getMarkers(session: Session, itemId: string): Promise<FileMarker
  * BufferingQualityRequestGating does the same.
  */
 let serverFeatures: string[] = [];
+/** Each server's last feature list, and the server `serverFeatures` belongs to. */
+const featuresByServer = new Map<string, string[]>();
+let featuresServer: string | null = null;
 let bufferingMode: BufferingQualityMode = "always";
 /** The step-down estimate this playback attempt's Auto was last lowered with (see withKeptStepDownEstimate). */
 let keptEstimate: KeptStepDownEstimate | null = null;
@@ -601,7 +615,9 @@ let keptEstimate: KeptStepDownEstimate | null = null;
 export function setBufferingQualityMode(mode: BufferingQualityMode) { bufferingMode = mode; }
 
 function noteServerFeatures(decision: Decision) {
-  if (Array.isArray(decision.server_features)) serverFeatures = decision.server_features;
+  if (!Array.isArray(decision.server_features)) return;
+  serverFeatures = decision.server_features;
+  if (featuresServer) featuresByServer.set(featuresServer, decision.server_features);
 }
 
 function bufferingFeatureOn() { return serverFeatures.includes(BUFFERING_QUALITY_V1_FEATURE); }
@@ -617,7 +633,9 @@ const PAUSED_TIMEOUT_V1_FEATURE = "paused_timeout_v1";
  * Connection recovery (#317): plan summaries carry `clean_played_ms` and `headroom_kbps`, and the
  * connection read carries `retest_after`. Listed, and sent, only where the server advertises it.
  */
-export function recoveryFeatureOn() { return serverFeatures.includes(RECOVERY_FEATURE); }
+export function recoveryFeatureOn(session?: Session) {
+  return (session ? featuresByServer.get(session.serverUrl) ?? [] : serverFeatures).includes(RECOVERY_FEATURE);
+}
 
 function clientFeatures() {
   return [
@@ -800,7 +818,7 @@ export function planSummaryDiagnostics(summary: BufferingPlanSummary, throughput
 }
 
 export function reportPlanSummary(session: Session, plan: ReportedPlan, diagnostics: Record<string, string>) {
-  if (!serverFeatures.includes(PLAN_SUMMARY_FEATURE)) return;
+  if (!(featuresByServer.get(session.serverUrl) ?? serverFeatures).includes(PLAN_SUMMARY_FEATURE)) return;
   const sent = (async () => requestV2<unknown>(session, "/playback/route-events", {
     method: "POST",
     body: JSON.stringify({

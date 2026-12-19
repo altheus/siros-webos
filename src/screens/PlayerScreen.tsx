@@ -257,9 +257,9 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
       const reported = reportedPlans.current.get(summary.adoptionId);
       reportedPlans.current.delete(summary.adoptionId);
       if (!reported) return;
-      const withRecovery = recoveryFeatureOn() ? recovery : undefined;
+      const withRecovery = recoveryFeatureOn(session) ? recovery : undefined;
       reportPlanSummary(session, reported, planSummaryDiagnostics(summary, throughputKbps, withRecovery));
-      if (withRecovery?.headroomKbps != null) notePlaybackHeadroom(session, withRecovery.headroomKbps, withRecovery.cleanPlayedMs);
+      if (withRecovery?.headroomKbps != null) notePlaybackHeadroom(session, withRecovery.headroomKbps, withRecovery.cleanPlayedMs, withRecovery.windowMs);
     }
   });
   // Leaving the player reads the connection, so a limit learned while playing schedules its retest (#317).

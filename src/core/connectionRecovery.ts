@@ -21,7 +21,11 @@ export const MIN_SEGMENTS = 8;
 export const MIN_UNION_MS = 100;
 const HEADROOM_SHARE = 0.4;
 
-export type RecoveryEvidence = { cleanPlayedMs: number; headroomKbps: number | null };
+/**
+ * `windowMs` is how long ago the window started, holds included. It is not sent: it dates the
+ * window for the kept speed reading's check (core/bandwidthProbe).
+ */
+export type RecoveryEvidence = { cleanPlayedMs: number; headroomKbps: number | null; windowMs: number };
 type Segment = { bytes: number; first: number; last: number };
 
 /** The receiving time of these spans, overlaps counted once. */
@@ -100,6 +104,6 @@ export class RecoveryWindow {
 
   evidence(): RecoveryEvidence {
     const running = this.playingSince == null ? 0 : this.clock() - this.playingSince;
-    return { cleanPlayedMs: Math.max(0, Math.round(this.cleanMs + running)), headroomKbps: headroomKbps(this.segments) };
+    return { cleanPlayedMs: Math.max(0, Math.round(this.cleanMs + running)), headroomKbps: headroomKbps(this.segments), windowMs: Math.max(0, this.clock() - this.windowStart) };
   }
 }

@@ -48,9 +48,10 @@ const MIN_CLEAN_PLAYED_MS = 120_000;
  * clean play began, below the probe target, and beaten by `headroomKbps` by 25%. Recovery never
  * lowers a reading.
  */
-export function outgrownReading(reading: { kbps: number; at: number; targetKbps?: number | null }, headroomKbps: number, cleanPlayedMs: number, now: number): boolean {
+export function outgrownReading(reading: { kbps: number; at: number; targetKbps?: number | null }, headroomKbps: number, cleanPlayedMs: number, windowMs: number, now: number): boolean {
   if (cleanPlayedMs < MIN_CLEAN_PLAYED_MS) return false;
-  if (reading.at > now - cleanPlayedMs) return false;
+  // Dated from when the window started, holds included, not from its playing time.
+  if (reading.at > now - windowMs) return false;
   if (reading.targetKbps != null && reading.kbps >= reading.targetKbps) return false;
   return headroomKbps >= Math.ceil(reading.kbps * 1.25);
 }
@@ -59,10 +60,10 @@ export function outgrownReading(reading: { kbps: number; at: number; targetKbps?
  * A plan summary sent recovery evidence: the kept reading takes the same replacement the server
  * makes to its probe, so the next start doesn't send a stale estimate.
  */
-export function notePlaybackHeadroom(session: Session, headroomKbps: number, cleanPlayedMs: number) {
+export function notePlaybackHeadroom(session: Session, headroomKbps: number, cleanPlayedMs: number, windowMs: number) {
   const reading = readAll()[session.serverUrl];
   const now = Date.now();
-  if (!reading || now - reading.at > reading.lifetimeMs || !outgrownReading(reading, headroomKbps, cleanPlayedMs, now)) return;
+  if (!reading || now - reading.at > reading.lifetimeMs || !outgrownReading(reading, headroomKbps, cleanPlayedMs, windowMs, now)) return;
   store(session.serverUrl, { ...reading, kbps: headroomKbps, at: now });
   console.info("[Hopper] speed reading raised by playback headroom", { from: reading.kbps, to: headroomKbps });
 }
@@ -76,6 +77,7 @@ const playing = () => document.querySelector(".player-shell") != null;
 async function runAutomaticTest(session: Session): Promise<boolean> {
   const settings = await bandwidthProbeSettings(session);
   if (!settings.automatic) return false;
+  testStarted.set(session.serverUrl, Date.now());
   const result = await runSpeedTest(session, false);
   const lifetimeMs = settings.maxAgeSeconds != null && settings.maxAgeSeconds > 0 ? settings.maxAgeSeconds * 1000 : DEFAULT_LIFETIME_MS;
   store(session.serverUrl, { kbps: result.kbps, at: Date.now(), lifetimeMs, targetKbps: settings.targetKbps });
@@ -98,21 +100,32 @@ function quietFor(): number {
  */
 const retestAfter = new Map<string, number>();
 const retested = new Set<string>();
-let retestTimer: number | undefined;
+/** One armed retest per server, so a read of one server never cancels another's. */
+const retestTimers = new Map<string, number>();
+/** When each server's last automatic test started: one that started after a deadline answers it. */
+const testStarted = new Map<string, number>();
 
 /** Reads `retest_after` from a connection read (getPlaybackConnection reports every one here). */
 export function noteConnectionRead(session: Session, connection: PlaybackConnection) {
-  if (!recoveryFeatureOn()) return;
+  if (!recoveryFeatureOn(session)) return;
+  const server = session.serverUrl;
   const at = connection.retest_after ? Date.parse(connection.retest_after) : Number.NaN;
-  window.clearTimeout(retestTimer);
-  if (!Number.isFinite(at)) { retestAfter.delete(session.serverUrl); return; }
-  retestAfter.set(session.serverUrl, at);
-  const key = `${session.serverUrl}|${connection.retest_after}`;
+  window.clearTimeout(retestTimers.get(server));
+  retestTimers.delete(server);
+  if (!Number.isFinite(at)) { retestAfter.delete(server); return; }
+  retestAfter.set(server, at);
+  const key = `${server}|${connection.retest_after}`;
   if (retested.has(key)) return;
   const retest = async () => {
     const wait = quietFor();
-    if (running || wait > 0) { retestTimer = window.setTimeout(() => void retest(), wait || PROBE_START_DELAY_MS); return; }
+    if (running || wait > 0) { retestTimers.set(server, window.setTimeout(() => void retest(), wait || PROBE_START_DELAY_MS)); return; }
+    retestTimers.delete(server);
     retested.add(key);
+    // An ordinary automatic test that started after the deadline already answered it.
+    if ((testStarted.get(server) ?? Number.NEGATIVE_INFINITY) >= at) {
+      await getPlaybackConnection(session).catch(() => undefined);
+      return;
+    }
     running = true;
     try {
       if (await runAutomaticTest(session)) {
@@ -126,7 +139,7 @@ export function noteConnectionRead(session: Session, connection: PlaybackConnect
       running = false;
     }
   };
-  retestTimer = window.setTimeout(() => void retest(), Math.max(0, at - Date.now()));
+  retestTimers.set(server, window.setTimeout(() => void retest(), Math.max(0, at - Date.now())));
 }
 
 onConnectionRead(noteConnectionRead);
@@ -136,7 +149,7 @@ onConnectionRead(noteConnectionRead);
  * waits for the ending plan's summary (getPlaybackConnection), which may already clear the limit.
  */
 export function checkConnectionAfterPlayback(session: Session) {
-  if (!recoveryFeatureOn()) return;
+  if (!recoveryFeatureOn(session)) return;
   window.setTimeout(() => void getPlaybackConnection(session).catch(() => undefined), 0);
 }
 
@@ -159,7 +172,12 @@ export function scheduleBandwidthProbe(session: Session) {
     }
     running = true;
     try {
-      await runAutomaticTest(session);
+      const started = Date.now();
+      // A deadline already passed: this test answers it, and a read adopts what the server now holds.
+      if (await runAutomaticTest(session) && hold != null && hold <= started) {
+        running = false;
+        await getPlaybackConnection(session).catch(() => undefined);
+      }
     } catch (error) {
       console.warn("[Hopper] automatic speed test failed", error);
     } finally {

@@ -101,4 +101,14 @@ describe("RecoveryWindow", () => {
     for (let i = 0; i < 8; i++) window.segment(1_000_000, at() + i * 100, at() + i * 100 + 100);
     expect(window.evidence().headroomKbps).toBe(32_000);
   });
+  it("reports how long ago the window started, holds included", () => {
+    const { window, advance } = setup();
+    window.playing();
+    advance(10_000);
+    window.held();
+    advance(30_000);
+    window.playing();
+    advance(5_000);
+    expect(window.evidence()).toMatchObject({ cleanPlayedMs: 15_000, windowMs: 45_000 });
+  });
 });

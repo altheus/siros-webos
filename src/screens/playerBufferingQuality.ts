@@ -175,6 +175,8 @@ export function usePlayerBufferingQuality(options: {
         lastTime = time;
         stillSince = now;
         if (meantToPlay && phase === "waiting") playing();
+        // A seek that needed no wait leaves the phase at playing: the moving playhead restarts the clock.
+        else if (meantToPlay && phase === "playing") recovery.playing();
         return;
       }
       if (meantToPlay && phase !== "waiting" && now - stillSince >= STUCK_MS) waiting();
@@ -196,7 +198,7 @@ export function usePlayerBufferingQuality(options: {
       video.removeEventListener("seeking", onSeeking);
       document.removeEventListener("visibilitychange", onVisibility);
     };
-  }, [controller, options.videoRef]);
+  }, [controller, recovery, options.videoRef]);
 
   /** A plan became the playing one. `controllerInitiated`: it answers the controller's own replan. */
   const adopt = useCallback((plan: PlaybackPlan, adoptionId: string, quality: string, controllerInitiated: boolean, replacesPlaying: boolean) => {
@@ -255,7 +257,9 @@ export function usePlayerBufferingQuality(options: {
   /** hls.js failed to load media and will retry. */
   const noteTransportError = useCallback(() => {
     if (controller.inTransportTrouble) return;
-    recovery.interrupted();
+    // The window starts over at the start of the outage. Buffered media may keep playing through
+    // it, so the clock keeps running from now; a stall it causes stops it as any other does.
+    recovery.restart();
     controller.onTransportErrorStart();
   }, [controller, recovery]);
 

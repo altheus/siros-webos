@@ -21,9 +21,9 @@ describe("planSummaryDiagnostics (#317)", () => {
 
   it("adds recovery evidence only when given, and headroom only when measured", () => {
     expect(planSummaryDiagnostics(summary, null)).not.toHaveProperty("clean_played_ms");
-    const both = planSummaryDiagnostics(summary, null, { cleanPlayedMs: 185000.4, headroomKbps: 52000 });
+    const both = planSummaryDiagnostics(summary, null, { cleanPlayedMs: 185000.4, headroomKbps: 52000, windowMs: 190000 });
     expect(both.clean_played_ms).toBe("185000");
     expect(both.headroom_kbps).toBe("52000");
-    expect(planSummaryDiagnostics(summary, null, { cleanPlayedMs: 9000, headroomKbps: null })).not.toHaveProperty("headroom_kbps");
+    expect(planSummaryDiagnostics(summary, null, { cleanPlayedMs: 9000, headroomKbps: null, windowMs: 9000 })).not.toHaveProperty("headroom_kbps");
   });
 });

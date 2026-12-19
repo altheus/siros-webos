@@ -49,4 +49,13 @@ describe("retest_after (#317)", () => {
     await vi.advanceTimersByTimeAsync(60 * 60_000);
     expect(runSpeedTest).not.toHaveBeenCalled();
   });
+  it("keeps each server's retest when another server is read", async () => {
+    const { noteConnectionRead } = await import("./bandwidthProbe");
+    const first = { serverUrl: "https://first.test", profileId: "p" } as Session;
+    const other = { serverUrl: "https://other.test", profileId: "p" } as Session;
+    noteConnectionRead(first, { connection: "regular", learned_limit: null, retest_after: "2026-12-20T10:05:00Z" });
+    noteConnectionRead(other, { connection: "regular", learned_limit: null });
+    await vi.advanceTimersByTimeAsync(5 * 60_000);
+    expect(runSpeedTest).toHaveBeenCalledTimes(1);
+  });
 });
