@@ -88,7 +88,7 @@ function writeLocalSettings(values: Record<string, unknown>) {
  * defines one, Settings saves it there, so the value it ends up with is copied to the TV too;
  * otherwise a server-side switch never reached playback.
  */
-const PLAYER_READS_LOCALLY = ["player.hdr_enabled", "player.dolby_vision_enabled"];
+const PLAYER_READS_LOCALLY = ["player.hdr_enabled", "player.dolby_vision_enabled", "player.force_hdr_passthrough"];
 
 function mirrorForPlayer(entries: Iterable<[string, unknown]>) {
   const local = readLocalSettings();
@@ -845,7 +845,7 @@ export function SettingsScreen({
           {deviceToggle("player.match_frame_rate", "Match Content Frame Rate")}
           {deviceToggle("player.force_hdr_passthrough", "Force HDR Passthrough")}
           {deviceToggle("player.true_black_bars", "True Black Bars")}
-          <p className="settings-footer">{qualityDescription(settingValue("playback.preferred_quality"), settingValue("playback.max_bitrate_kbps"))} HDR and Dolby Vision apply from the next title you start. With HDR off, Hopper stops telling Silo that this screen shows HDR. Force HDR Passthrough allows HDR playback when this TV doesn't report support. It does not force the HDMI output into HDR; webOS may still convert the picture to SDR. Enable it only if you've confirmed your TV supports the source format. Unsupported formats may produce a black screen or incorrect colors. True Black Bars stops Silo from drawing the bars around the picture during playback. Try it if they look grey in HDR or Dolby Vision, and turn it off again if they get lighter or show a thin line.</p>
+          <p className="settings-footer">{qualityDescription(settingValue("playback.preferred_quality"), settingValue("playback.max_bitrate_kbps"))} HDR and Dolby Vision apply from the next title you start. With HDR off, Hopper stops telling Silo that this screen shows HDR. Force HDR Passthrough tells Silo this screen shows HDR10 and HLG even when the TV doesn't say so, so HDR titles aren't converted to SDR. It does not force the TV into HDR; webOS may still convert the picture to SDR. Turn it on only if you know your TV shows HDR. Otherwise HDR titles may look dark or washed out. True Black Bars stops Silo from drawing the bars around the picture during playback. Try it if they look grey in HDR or Dolby Vision, and turn it off again if they get lighter or show a thin line.</p>
         </section>
         {connectionVisible ? (
           <section className="settings-group">
