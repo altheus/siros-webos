@@ -17,6 +17,7 @@ import { AlsoInSection } from "../components/AlsoInSection";
 import type { PlaybackChoices, WatchDetail } from "../api/playback";
 import type { DetailPerson, DetailTrailer, SeasonRequestState } from "../api/silo";
 import { localToday, seasonRail, type EpisodeGap, type RailEntry } from "../core/episodeGaps";
+import { showMissingEpisodes } from "../core/missingEpisodes";
 import type { Session, SiloItem } from "../types";
 import { applyWatchedState, publishWatchState } from "../core/watchState";
 import { RatingStars } from "../components/RatingStars";
@@ -255,6 +256,7 @@ export function SeriesScreen({ session, series, initialEpisode, onPlayEpisode, o
   // Upcoming and missing episodes (#304), read per season where the server lists them.
   const [gapsAvailable, setGapsAvailable] = useState<boolean | null>(null);
   const [requestsOffered, setRequestsOffered] = useState(false);
+  const [showMissing] = useState(showMissingEpisodes);
   const [unavailableBySeason, setUnavailableBySeason] = useState<Record<number, SiloItem[]>>({});
   const [requestStates, setRequestStates] = useState<Record<number, SeasonRequestState | "busy">>({});
   const [unfolded, setUnfolded] = useState<ReadonlySet<string>>(() => new Set());
@@ -278,8 +280,8 @@ export function SeriesScreen({ session, series, initialEpisode, onPlayEpisode, o
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [gapsAvailable, railSeasonId, railSeasonNumber, session, series.Id]);
   const railEntries = useMemo(
-    () => seasonRail(railEpisodes, unavailableBySeason[railSeasonNumber] ?? [], localToday(), unfolded),
-    [railEpisodes, unavailableBySeason, railSeasonNumber, unfolded]
+    () => seasonRail(railEpisodes, unavailableBySeason[railSeasonNumber] ?? [], localToday(), unfolded, showMissing),
+    [railEpisodes, unavailableBySeason, railSeasonNumber, unfolded, showMissing]
   );
   const seasonHasMissing = railEntries.some(entry => entry.type === "stack" || entry.type === "gap" && entry.gap.kind === "missing");
   useEffect(() => {
