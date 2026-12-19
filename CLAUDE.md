@@ -27,7 +27,9 @@ GitHub issues are the only list of work. Do not keep to-do lists in docs.
 | Public repo | What must happen before the repository is made public (closed) |
 | Store submission | What must happen before Hopper is submitted to the LG Content Store, including features the maintainer wants in the first store release (closed) |
 | v1.1 | The first update after the 1.0 store release (closed 18 December 2026) |
-| v1.2 | The next update. New work goes here from 18 December 2026 |
+| v1.2 | Released as 1.2.670 (closed 20 December 2026) |
+| v1.3 | The next update: picture and sound only (frame rate and HDR matching, DTS, audio choices, quality and speed), plus the next LG store update |
+| v1.4 | Watch Party and the Theatre Glass settings redesign |
 | After store release | Features and improvements not yet planned for a release |
 
 Work the earliest milestone that has open issues, unless the maintainer names an issue. An issue with no milestone has not been triaged yet; ask before starting it.
@@ -40,8 +42,8 @@ gh api 'repos/wjbeckett/hopper-webos/issues?state=open&milestone=<number>&per_pa
 
 - **Working an issue** uses the `fix-issue` skill (`/fix-issue <number>`), for features and verification as well as bugs. The PR says `Fixes #<number>` so merging closes the issue.
 - **Labels:** `maintainer` issues need a decision or action from the maintainer; don't attempt them. `needs: tv` and `needs: live server` issues can't be finished without that hardware or server: do what can be done, say exactly what is left, and leave the issue open. `verification` issues are checks of things already built.
-- **Keeping up with Silo** uses the `silo-watch` skill (`/silo-watch`), run when the maintainer asks. It reports server API contract, Android TV and tvOS changes since the checkpoint in `scripts/silo-watch.json`, files the items worth doing as `upstream` issues in the v1.2 milestone, and moves the checkpoint in a PR.
-- **Work you find but don't do** becomes a new issue, with area labels, in the v1.2 milestone. The maintainer moves it if it belongs elsewhere. Don't leave it as a note in a doc or a code comment.
+- **Keeping up with Silo** uses the `silo-watch` skill (`/silo-watch`), run when the maintainer asks. It reports server API contract, Android TV and tvOS changes since the checkpoint in `scripts/silo-watch.json`, files the items worth doing as `upstream` issues (in v1.3 if they are about picture or sound, otherwise in After store release), and moves the checkpoint in a PR.
+- **Work you find but don't do** becomes a new issue, with area labels: in v1.3 if it is about picture or sound, otherwise in After store release. The maintainer moves it if it belongs elsewhere. Don't leave it as a note in a doc or a code comment.
 - **Partly done:** if a PR finishes only part of an issue, say `Part of #<number>` and comment on the issue with what is left.
 
 ## Commands
@@ -49,15 +51,15 @@ gh api 'repos/wjbeckett/hopper-webos/issues?state=open&milestone=<number>&per_pa
 npm install
 SILO_DEV_SERVER=https://silo.example.com npm run dev   # Vite on 0.0.0.0; proxies /__silo -> SILO_DEV_SERVER (ws too, self-signed OK)
 npm run build                                          # tsc -b + vite build -> dist/
-npm test                                               # unit tests (Vitest, jsdom): src/**/*.test.ts
+npm test                                               # unit tests (Vitest, jsdom): src/**/*.test.ts, scripts/**/*.test.mjs
 WEBOS_DEVICE=livingroom npm run webos:deploy           # build, package IPK (app + services/pairing), install, launch
 WEBOS_DEVICE=livingroom npm run webos:inspect          # LG Web Inspector
 npm run webos:check                                    # verify node/ares tooling and devices
-node scripts/release-notes.mjs --version 1.0.999       # preview the next release's notes (needs gh)
+node scripts/release-notes.mjs --version 1.3.0         # preview the next release's notes (needs gh; --prerelease for a candidate)
 node scripts/silo-watch.mjs                            # what Silo changed upstream since scripts/silo-watch.json (the /silo-watch skill)
 ```
-- There is no linter. `npm run build`, which type-checks, and `npm test` are the checks to run before committing; CI runs both. Tests sit next to the code as `*.test.ts` and cover logic only (API parsing, token refresh, navigation scoring, the Dolby splitter, resume and episode rules). Add one when you change that kind of logic. They do not replace a check on the TV. It fails on unused locals, imports and parameters (`noUnusedLocals`, `noUnusedParameters`); prefix a parameter you must keep with `_`.
-- Every build gets its own version, `<major>.<minor>.<commit count>` (for example 1.0.390), from `vite.config.ts`. It is stamped into the packaged `appinfo.json`, shown under Settings → Accounts with the commit hash, and sent in playback requests. `package.json` holds only `<major>.<minor>`; bump it there to start a new release line. Don't hand-edit version numbers anywhere else.
+- There is no linter. `npm run build`, which type-checks, and `npm test` are the checks to run before committing; CI runs both. Tests sit next to the code as `*.test.ts` (`*.test.mjs` for the scripts in `scripts/`) and cover logic only (API parsing, token refresh, navigation scoring, the Dolby splitter, resume and episode rules, release numbering). Add one when you change that kind of logic. They do not replace a check on the TV. It fails on unused locals, imports and parameters (`noUnusedLocals`, `noUnusedParameters`); prefix a parameter you must keep with `_`.
+- The version is semantic, `MAJOR.MINOR.PATCH`, held in full in `package.json` (#339, from 1.3.0): a feature release bumps the minor version, a fix to a shipped release the patch. Every build of `main` carries the version being worked towards; `vite.config.ts` stamps it into the packaged `appinfo.json` and sends it as `app_version` in playback requests. Builds are told apart by the build number, the commit count (`__APP_BUILD__`), which is not part of the version: Settings → Accounts, Report a Problem and exported logs show "1.3.0 (build 712, abc1234)" (`versionLabel` in `src/core/appVersion.ts`). Release candidates are tagged `v1.3.0-rc.N` and the release `v1.3.0`. After a release, bump `package.json` in a PR before the next one (the Release workflow refuses a version that is already released). Don't hand-edit version numbers anywhere else.
 - `WEBOS_APP_ID` overrides the app ID for launch and inspect.
 - In the browser, arrow keys move focus, Enter selects, and Escape or Backspace act as Back.
 - During `vite dev`, `POST /__client-log` echoes client logs to the terminal.
@@ -151,6 +153,7 @@ Keep each concern in its own layer:
   - `episodeLabel.ts` labels an episode by its air date instead of its season and episode code when the series asks for it (`episode_labels: "air_date"`, sports). Use it wherever a code is shown.
   - `episodeRange.ts` handles a file that plays several episodes (#261): Silo lists it once, as its first episode, with `episode_number_end` and `spanned_episodes` (season episode lists only). The Series screen shows the range in the code ("S1:E1–E2"), an "N episodes" tag on the card, every episode's description in the overview popup when they differ, and opens a folded episode at its row.
   - `cardSpeech.ts` is what a card says to LG Audio Guidance, the TV's screen reader (#257): `appinfo.json` declares `accessibility.supportsAudioGuidance`, which LG requires before the TV reads an app's ARIA, and a card's `aria-label` (which replaces its contents) carries the title, the caption with episode codes as words, and the watched state or progress.
+  - `frameRate.ts` reads frame rates for the player's Stats view and the playback summary (#252): the title's rate from the plan (`source.frame_rate`) and how fast the TV decodes it, measured from the video's frame counter over unbroken playback. Hopper can't set the TV's refresh rate (LG documents no API for it), so these readings are how a TV check tells which path keeps a title's rate. The decode rate is not the panel's refresh rate.
   - The other modules cover artwork and title art, theme music, profile launch/PIN gating, subtitle styling and sync, browse prefs and episode navigation.
 - **Home, For You and library Recommended** are `FeaturedRailsScreen`. It is built for a slow TV, so keep these properties when changing it (measurements and reasons in `docs/PERFORMANCE.md`):
   - Only rows near focus render cards, and each `MediaRail` renders the cards around the focused one. Other positions are empty `.media-card-wrap` placeholders.

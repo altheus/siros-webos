@@ -1,19 +1,21 @@
 name: Promote release candidate
 
 # Makes a tested release candidate the release, without building again: the IPK the testers
-# installed is the one that ships.
+# installed is the one that ships. It already carries the release's version (#339).
 #
-# Run it from the Actions tab ("Run workflow") with the candidate's tag, for example v1.2.600.
-# It removes the candidate banner from the notes (between the <!-- candidate --> markers that
-# scripts/release-notes.mjs writes), keeps any edits made to the rest, renames
-# "Hopper 1.2.600 RC 2" to "Hopper 1.2.600", clears the pre-release flag and marks it Latest.
-# The notes already cover everything since the last full release. See docs/MAINTAINING.md, "Releases".
+# Run it from the Actions tab ("Run workflow") with the candidate's tag, for example v1.3.0-rc.2.
+# It creates the release's tag, v1.3.0, on the candidate's commit and moves the release to it,
+# renames "Hopper 1.3.0 RC 2" to "Hopper 1.3.0", removes the candidate banner from the notes
+# (between the <!-- candidate --> markers that scripts/release-notes.mjs writes) and keeps any
+# edits made to the rest, clears the pre-release flag and marks it Latest. The candidate's tag
+# stays, so links to it keep working. The notes already cover everything since the last full
+# release. See docs/MAINTAINING.md, "Releases".
 
 on:
   workflow_dispatch:
     inputs:
       tag:
-        description: The release candidate's tag, for example v1.2.600
+        description: The release candidate's tag, for example v1.3.0-rc.2
         required: true
         type: string
 
@@ -34,9 +36,10 @@ jobs:
       TAG: ${{ inputs.tag }}
     steps:
       - name: Check the candidate
+        id: candidate
         run: |
-          if ! printf '%s' "$TAG" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
-            echo "::error::'$TAG' is not a release tag like v1.2.600."
+          if ! printf '%s' "$TAG" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+-rc\.[0-9]+$'; then
+            echo "::error::'$TAG' is not a release candidate's tag like v1.3.0-rc.2."
             exit 1
           fi
           state="$(gh release view "$TAG" --json isDraft,isPrerelease --jq '"\(.isDraft) \(.isPrerelease)"')" || {
@@ -47,12 +50,49 @@ jobs:
             echo "::error::$TAG is not a published release candidate (draft and pre-release: $state)."
             exit 1
           fi
+          release="${TAG%-rc.*}"
+          if gh release view "$release" >/dev/null 2>&1; then
+            echo "::error::${release#v} has already been released ($release)."
+            exit 1
+          fi
+          # The commit the candidate was built from: its tag, peeled to the commit.
+          sha="$(gh api "repos/$GH_REPO/commits/$TAG" --jq .sha)"
+          echo "release=$release" >> "$GITHUB_OUTPUT"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "$TAG is commit $sha; it becomes $release."
+
+      - name: Tag the release
+        env:
+          RELEASE: ${{ steps.candidate.outputs.release }}
+          SHA: ${{ steps.candidate.outputs.sha }}
+        run: |
+          # Made here rather than left to `gh release edit --tag`, which would make a missing tag
+          # from the release's target_commitish (the branch it was built from), not the commit.
+          # On an error gh prints GitHub's answer to stdout, so only a successful lookup counts.
+          existing=""
+          if found="$(gh api "repos/$GH_REPO/git/ref/tags/$RELEASE" --jq .object.sha 2>/dev/null)"; then existing="$found"; fi
+          if [ -z "$existing" ]; then
+            gh api "repos/$GH_REPO/git/refs" -f ref="refs/tags/$RELEASE" -f sha="$SHA" >/dev/null
+            echo "Tagged $SHA as $RELEASE."
+          elif [ "$existing" != "$SHA" ]; then
+            echo "::error::The tag $RELEASE already exists on another commit ($existing), not the candidate's ($SHA)."
+            exit 1
+          else
+            echo "$RELEASE is already on $SHA (an earlier run)."
+          fi
 
       - name: Promote it
+        env:
+          RELEASE: ${{ steps.candidate.outputs.release }}
+          SHA: ${{ steps.candidate.outputs.sha }}
         run: |
-          gh release view "$TAG" --json body --jq .body > candidate.md
+          # Notes saved in GitHub's web editor come back with CRLF line endings, which the markers below
+          # would never match (v1.2.670 kept its banner), so drop the carriage returns first.
+          gh release view "$TAG" --json body --jq .body | tr -d '\r' > candidate.md
           # Drop the candidate banner and the blank line after its closing marker; stop if it is never closed.
-          awk '/^<!-- candidate -->$/ { skip = 1; next } skip && /^<!-- \/candidate -->$/ { skip = 0; drop = 1; next } skip { next } drop && /^$/ { drop = 0; next } { drop = 0; print } END { if (skip) { print "The candidate banner has no closing marker." > "/dev/stderr"; exit 1 } }' candidate.md > release-notes.md
+          awk '/^<!-- candidate -->$/ { skip = 1; found = 1; next } skip && /^<!-- \/candidate -->$/ { skip = 0; drop = 1; next } skip { next } drop && /^$/ { drop = 0; next } { drop = 0; print } END { if (skip) { print "The candidate banner has no closing marker." > "/dev/stderr"; exit 1 } if (!found) { print "No candidate banner found; the notes are kept as they are." > "/dev/stderr" } }' candidate.md > promoted.md
+          # "All changes" compares up to the candidate's tag; point it at the release's.
+          awk -v from="...$TAG" -v to="...$RELEASE" 'index($0, "**All changes:**") == 1 && substr($0, length($0) - length(from) + 1) == from { $0 = substr($0, 1, length($0) - length(from)) to } { print }' promoted.md > release-notes.md
           cat release-notes.md
-          gh release edit "$TAG" --title "Hopper ${TAG#v}" --notes-file release-notes.md --prerelease=false --latest
-          echo "Released: $(gh release view "$TAG" --json url --jq .url)" >> "$GITHUB_STEP_SUMMARY"
+          gh release edit "$TAG" --tag "$RELEASE" --target "$SHA" --title "Hopper ${RELEASE#v}" --notes-file release-notes.md --prerelease=false --latest
+          echo "Released: $(gh release view "$RELEASE" --json url --jq .url)" >> "$GITHUB_STEP_SUMMARY"

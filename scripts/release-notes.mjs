@@ -1,14 +1,21 @@
 #!/usr/bin/env node
 // Writes the draft release notes for a Hopper release (Markdown, to stdout).
 //
-//   node scripts/release-notes.mjs --version 0.3.331 [--previous v0.3.300] [--ipk name.ipk] [--prerelease]
+//   node scripts/release-notes.mjs --version 1.3.0 [--previous v1.2.670] [--ipk name.ipk] [--prerelease] [--print-tag]
 //
-// The notes list the pull requests merged into main since the previous full release: the newest
-// published release that is not a pre-release (or the start of history for the first release).
-// Release candidates are pre-releases, so a candidate's notes, and the release it becomes, cover
-// everything since the last full release. With --prerelease the notes start with a candidate
-// banner, numbered after the candidates made since then (drafts included), and a link to what changed since
-// the last one, between <!-- candidate --> markers that the Promote workflow removes. Each pull request's "## Release note" section
+// --version is the semantic version being released, MAJOR.MINOR.PATCH (#339). The release is
+// tagged v<version>; with --prerelease it is the next release candidate, v<version>-rc.<n>,
+// numbered after the candidates already made for that version (drafts included). --print-tag
+// prints only that tag, for the Release workflow, and writes no notes.
+//
+// The notes list the pull requests merged into main since the previous full release: the published
+// release that is not a pre-release with the highest version below this one, on HEAD's history
+// (or the start of history for the first release). Versions are compared by number, so 1.3.0
+// follows v1.2.670, the last release numbered by commit count. Release candidates are
+// pre-releases, so a candidate's notes, and the release it becomes, cover everything since the
+// last full release. With --prerelease the notes start with a candidate banner and, from the
+// second candidate on, a link to what changed since the last one, between <!-- candidate -->
+// markers that the Promote workflow removes. Each pull request's "## Release note" section
 // (.github/pull_request_template.md) gives its line and section:
 //   New: ... / Changed: ...   -> New and improved
 //   Fixed: ...                -> Fixed
@@ -22,6 +29,7 @@
 //
 // Needs the GitHub CLI (`gh`), signed in or given GH_TOKEN, and a clone with full history.
 import { execFileSync } from "node:child_process";
+import { candidatesFor, nextCandidate, previousRelease } from "./release-versions.mjs";
 
 const args = Object.fromEntries(process.argv.slice(2).reduce((pairs, arg, i, all) => {
   if (arg.startsWith("--")) pairs.push([arg.slice(2), all[i + 1] && !all[i + 1].startsWith("--") ? all[i + 1] : "true"]);
@@ -29,41 +37,44 @@ const args = Object.fromEntries(process.argv.slice(2).reduce((pairs, arg, i, all
 }, []));
 const version = args.version;
 if (!version) { console.error("--version is required"); process.exit(1); }
+if (!/^\d+\.\d+\.\d+$/.test(version)) { console.error(`--version must be MAJOR.MINOR.PATCH, not ${version}`); process.exit(1); }
+const candidate = args.prerelease === "true";
 
 const run = (cmd, cmdArgs) => execFileSync(cmd, cmdArgs, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
 const repo = process.env.GITHUB_REPOSITORY || run("gh", ["repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner"]);
 const api = path => JSON.parse(run("gh", ["api", path]));
 
-// Published releases whose tag is on HEAD's history, newest first. Drafts have no tag yet.
+// Whether a tag or commit is on HEAD's history (or on `of`'s).
 const isAncestor = (tag, of = "HEAD") => {
   try { run("git", ["merge-base", "--is-ancestor", tag, of]); return true; } catch { return false; }
 };
 // A failed query stops the script: guessing would start the notes at the wrong release.
 // The list is needed to find the previous release and to number a candidate.
-const needsReleaseList = !args.previous || args.prerelease === "true";
+const needsReleaseList = !args.previous || candidate;
 const releases = !needsReleaseList ? [] : JSON.parse(run("gh", ["api", "--paginate", "--slurp", `repos/${repo}/releases?per_page=100`])).flat();
-const published = releases
-  .filter(release => !release.draft && release.tag_name.startsWith("v") && isAncestor(release.tag_name))
-  .sort((a, b) => Date.parse(b.published_at) - Date.parse(a.published_at));
 
-// The previous release: the newest published release that is not a pre-release, unless given.
-// Release candidates are pre-releases, so every candidate, and the release itself, lists
+// The candidates already made for this version, lowest number first; a new one is numbered after
+// them. A draft candidate counts too (a deleted one doesn't).
+const candidates = candidate ? candidatesFor(releases, version) : [];
+const tag = candidate ? `v${version}-rc.${nextCandidate(releases, version)}` : `v${version}`;
+if (args["print-tag"] === "true") {
+  process.stdout.write(`${tag}\n`);
+  process.exit(0);
+}
+
+// The previous release, unless given: the highest full release below this version on HEAD's
+// history. Release candidates are pre-releases, so every candidate, and the release itself, lists
 // everything since the last full release.
 let previous = args.previous;
 if (!previous) {
-  previous = published.find(release => !release.prerelease)?.tag_name ?? "";
-  if (!previous && !published.length) {
-    try { previous = run("git", ["describe", "--tags", "--abbrev=0", "--match", "v*", "HEAD"]); } catch { previous = ""; }
+  previous = previousRelease(releases, version, tagName => isAncestor(tagName))?.tag_name ?? "";
+  if (!previous && !releases.some(release => !release.draft)) {
+    try { previous = run("git", ["describe", "--tags", "--abbrev=0", "--match", "v*", "--exclude", "*-rc.*", "HEAD"]); } catch { previous = ""; }
   }
 }
-// The candidates since then, oldest first: a new candidate is numbered after them. A draft
-// candidate counts too (a deleted one doesn't): it has no tag yet, so it is placed by the commit
-// it was built from (`--target` in release.yml).
+// A draft candidate has no tag yet, so it is placed by the commit it was built from (`--target`
+// in release.yml).
 const candidateRef = release => release.draft ? release.target_commitish : release.tag_name;
-const candidates = releases
-  .filter(release => release.prerelease && release.tag_name.startsWith("v") && release.tag_name !== `v${version}` && isAncestor(candidateRef(release)) && (!previous || isAncestor(previous, candidateRef(release))))
-  .sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at));
-const candidate = args.prerelease === "true";
 const range = previous ? `${previous}..HEAD` : "HEAD";
 
 // Pull requests merged on main's first-parent line: merge commits, or squash commits ending "(#n)".
@@ -134,11 +145,11 @@ if (candidate) {
   // The Promote workflow removes everything between these markers when the candidate becomes the release.
   out.push(
     "<!-- candidate -->",
-    `> **Release candidate ${candidates.length + 1}.** A test build of the next release. Please report problems in the app (Settings → Diagnostics → Report a Problem) or in an issue.`,
+    `> **Release candidate ${tag.slice(tag.lastIndexOf(".") + 1)}.** A test build of the next release. Please report problems in the app (Settings → Diagnostics → Report a Problem) or in an issue.`,
     ""
   );
   const last = candidates[candidates.length - 1];
-  if (last) out.push(`**Changed since ${last.name || last.tag_name}:** https://github.com/${repo}/compare/${candidateRef(last)}...v${version}`, "");
+  if (last) out.push(`**Changed since ${last.name || last.tag_name}:** https://github.com/${repo}/compare/${candidateRef(last)}...${tag}`, "");
   out.push("<!-- /candidate -->", "");
 }
 out.push("## Highlights", "");
@@ -165,5 +176,6 @@ out.push(
   `Check the download against \`SHA256SUMS\`: \`sha256sum -c SHA256SUMS\`.`,
   ""
 );
-if (previous) out.push(`**All changes:** https://github.com/${repo}/compare/${previous}...v${version}`, "");
+// Promote changes the candidate's tag here to the release's.
+if (previous) out.push(`**All changes:** https://github.com/${repo}/compare/${previous}...${tag}`, "");
 process.stdout.write(out.join("\n"));

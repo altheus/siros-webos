@@ -4,11 +4,12 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "
 import { connectionStatus, holdConnectionDialog, NetworkError, onceReachable, reportNetworkFailure, subscribeConnection } from "../api/connection";
 import type Hls from "hls.js";
 import { pinFocusedRailItem } from "../navigation/spatial";
-import { notePlan, notePlaybackEvent } from "../core/playbackSummary";
+import { noteCadence, notePlan, notePlaybackEvent } from "../core/playbackSummary";
+import { frameRateLabel, nextCadence, NO_CADENCE, type Cadence } from "../core/frameRate";
 import { allowDirectPlay, isAudioOnlyFile, pickedQualityCap, pickedQualityOf, startCapKbps, type PickedQuality, recoveryFeatureOn, planSummaryDiagnostics, reportPlanSummary, type ReportedPlan, degradationCodes, elementAudioTrack, playingFileId, playingVersion, syncProgress, isDirectPlay, allowDolbyAudio, playbackServerEnd, playbackServerEndNotice, setBufferingQualityMode, selectPlaybackVersion, getMarkers, isDolbyAudio, getTrickplay, getWatchDetail, prefetchWatchDetail, playbackUrl, replanPlaybackV3, reportProgress, saveAudioPreference, saveSubtitlePreference, startPlaybackV3, stopPlayback, stopPlaybackKeepalive, type AudioTrack, type FileMarkers, subtitleUnplayable, type PlaybackChoices, type PlaybackFailure, type PlaybackPlan, type Quality, type SubtitleInventory, type Trickplay, type WatchDetail } from "../api/playback";
 import { audioChoiceLabel } from "../components/PlaybackOptions";
 import { classifyPlaybackFailure } from "./playbackFailure";
-import { isAudioOnly, nowPlayingByline } from "./playerAudio";
+import { currentAudioTrack, isAudioOnly, nowPlayingByline } from "./playerAudio";
 import { bookLength, bookParts, partAt, type BookPart } from "../core/audiobookParts";
 import { checkConnectionAfterPlayback, notePlaybackHeadroom } from "../core/bandwidthProbe";
 import { thumbhashToDataURL } from "../core/artwork";
@@ -283,7 +284,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
   const aspectLabel = (mode: "Fit" | "Zoom" | "Stretch") => mode === "Fit" ? "Letterbox" : mode === "Zoom" ? "Zoom (crop)" : "Stretch";
   const [sleepDeadline, setSleepDeadline] = useState<number | null>(null);
   const [sleepRemaining, setSleepRemaining] = useState<number | null>(null);
-  const [playerStats, setPlayerStats] = useState<{ totalFrames?: number; droppedFrames?: number; resolution?: string }>({});
+  const [playerStats, setPlayerStats] = useState<{ totalFrames?: number; droppedFrames?: number; resolution?: string; decodedFps?: number }>({});
   // The view inside the open menu: the menu's own list, or (from Playback) Chapters, Info or Stats.
   const [hudTab, setHudTab] = useState<HudTab>("Video");
   const [busy, setBusy] = useState(true);
@@ -347,16 +348,34 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
   }, [sleepDeadline]);
 
   useEffect(() => {
+    // How fast the TV decodes this plan (#252), logged once after 20 s of unbroken playback so a
+    // TV session can compare it with the title's rate on each path. It is not the panel's rate.
+    let cadence: Cadence = NO_CADENCE;
+    let logged = false;
     const read = () => {
       const video = videoRef.current as (HTMLVideoElement & { webkitDecodedFrameCount?: number; webkitDroppedFrameCount?: number }) | null;
       if (!video) return;
       const quality = video.getVideoPlaybackQuality?.();
       const totalFrames = quality?.totalVideoFrames ?? video.webkitDecodedFrameCount;
       const droppedFrames = quality?.droppedVideoFrames ?? video.webkitDroppedFrameCount;
+      if (typeof totalFrames === "number") {
+        const playing = !video.paused && !video.seeking && video.readyState >= 3 && video.playbackRate === 1;
+        cadence = nextCadence(cadence, { frames: totalFrames, at: Date.now(), playing });
+        if (!logged && cadence.fps != null && cadence.seconds >= 20) {
+          logged = true;
+          const decoded = `${cadence.fps.toFixed(2)} fps`;
+          const title = frameRateLabel(plan?.source?.frame_rate) ?? "?";
+          const sent = frameRateLabel(plan?.effective_recipe?.frame_rate);
+          const route = isDirectPlay(plan) ? "direct" : plan?.stream.protocol ?? "?";
+          console.info("[Hopper] video cadence", { route, decodedFps: Number(cadence.fps.toFixed(3)), seconds: Math.round(cadence.seconds), sourceFps: plan?.source?.frame_rate, deliveredFps: plan?.effective_recipe?.frame_rate, dropped: droppedFrames, hasVideoFrameCallback: "requestVideoFrameCallback" in video });
+          if (!session.temporary) noteCadence(`${route}: decoded ${decoded}, title ${title}${sent && sent !== title ? `, sent ${sent}` : ""}, dropped ${typeof droppedFrames === "number" ? droppedFrames : "?"}`);
+        }
+      }
       setPlayerStats({
         totalFrames: typeof totalFrames === "number" ? totalFrames : undefined,
         droppedFrames: typeof droppedFrames === "number" ? droppedFrames : undefined,
-        resolution: video.videoWidth && video.videoHeight ? `${video.videoWidth} × ${video.videoHeight}` : undefined
+        resolution: video.videoWidth && video.videoHeight ? `${video.videoWidth} × ${video.videoHeight}` : undefined,
+        decodedFps: cadence.fps ?? undefined
       });
     };
     read();
@@ -2321,10 +2340,8 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
   const audioTracks = playingFile?.audio_tracks ?? [];
   playingAudioTracks.current = audioTracks;
   const plannedAudioIndex = Number(plan?.selected_tracks.audio?.id.match(/audio:(\d+)$/)?.[1]);
-  const effectiveAudioIndex = Number.isFinite(plannedAudioIndex) ? plannedAudioIndex : playingFile?.effective_audio_track_index;
-  // Silo's audio tracks may have no `index`; then a track's number is its place in the list, as in
-  // the picker and in selectAudio. Matching on `track.index` alone always fell back to the default (#127).
-  const selectedAudioTrack = audioTracks.find((track, i) => (track.index ?? i) === effectiveAudioIndex) ?? audioTracks.find(track => track.default) ?? audioTracks[0];
+  // Silo chooses the track; see currentAudioTrack (#127, #321).
+  const selectedAudioTrack = currentAudioTrack(audioTracks, plannedAudioIndex, playingFile?.effective_audio_track_index);
   // The Output column shows what reaches the TV, as Android's HUD does: the plan's delivered codec
   // (effective_recipe, else the audio claim). The source codec is only right for direct play; when
   // the server converts the audio (server_transcode_hls) it showed DTS or TrueHD the TV never got (#100).
@@ -2668,6 +2685,8 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
             {playerStats.resolution ? <div className="player-hud-readonly"><span>Resolution</span><strong>{playerStats.resolution}</strong></div> : null}
             {typeof playerStats.totalFrames === "number" ? <div className="player-hud-readonly"><span>Decoded frames</span><strong>{playerStats.totalFrames.toLocaleString()}</strong></div> : null}
             {(playerStats.droppedFrames ?? 0) > 0 ? <div className="player-hud-readonly"><span>Dropped frames</span><strong>{playerStats.droppedFrames!.toLocaleString()}</strong></div> : null}
+            {frameRateLabel(plan?.source?.frame_rate) ? <div className="player-hud-readonly"><span>Frame rate</span><strong>{frameRateLabel(plan?.source?.frame_rate)}</strong></div> : null}
+            {playerStats.decodedFps != null ? <div className="player-hud-readonly"><span>Decoding at</span><strong>{`${playerStats.decodedFps.toFixed(2)} fps`}</strong></div> : null}
             <div className="player-hud-readonly"><span>Audio codec</span><strong>{deliveredAudioCodec || "—"}</strong></div>
             <div className="player-hud-readonly"><span>Audio mode</span><strong>Browser managed</strong></div>
           </div>

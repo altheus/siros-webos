@@ -7,22 +7,22 @@ import { classicScriptsHtml } from "./src/platform/classicScripts";
 import { flexGapFallback } from "./src/platform/flexGapFallback";
 
 /**
- * Every build gets its own version, so a TV can always say which build it is running.
- *
- * The version is <major>.<minor> from package.json plus the number of commits on the
- * branch being built: 0.3.412. LG requires three numeric parts, and a count only goes up.
- * The commit hash goes alongside for exact identification, with "+" when the working tree
- * has uncommitted changes. Without git (a source archive) it falls back to package.json.
+ * The version is the semantic version in package.json (MAJOR.MINOR.PATCH, #339): every build of
+ * main carries the version being worked towards, and LG needs three numbers that go up between
+ * store submissions. Builds are told apart by the build number, the count of commits on the
+ * branch being built, and the commit hash, with "+" when the working tree has uncommitted
+ * changes. The build number is not part of the version. Without git (a source archive) both are
+ * empty.
  */
 function buildVersion() {
-  const base = JSON.parse(readFileSync(resolve(__dirname, "package.json"), "utf8")).version as string;
+  const version = JSON.parse(readFileSync(resolve(__dirname, "package.json"), "utf8")).version as string;
+  if (!/^\d+\.\d+\.\d+$/.test(version)) throw new Error(`package.json version must be MAJOR.MINOR.PATCH, not ${version}`);
   const git = (command: string) => execSync(`git ${command}`, { cwd: __dirname, stdio: ["ignore", "pipe", "ignore"] }).toString().trim();
   try {
-    const [major, minor] = base.split(".");
     const commit = git("rev-parse --short HEAD") + (git("status --porcelain") ? "+" : "");
-    return { version: `${major}.${minor}.${git("rev-list --count HEAD")}`, commit };
+    return { version, build: git("rev-list --count HEAD"), commit };
   } catch {
-    return { version: base, commit: "" };
+    return { version, build: "", commit: "" };
   }
 }
 
@@ -31,6 +31,7 @@ const build = buildVersion();
 export default defineConfig({
   define: {
     __APP_VERSION__: JSON.stringify(build.version),
+    __APP_BUILD__: JSON.stringify(build.build),
     __APP_COMMIT__: JSON.stringify(build.commit)
   },
   plugins: [
