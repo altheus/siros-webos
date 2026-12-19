@@ -4,13 +4,16 @@ name: Release
 #
 # Run it from the Actions tab ("Run workflow", branch main). It:
 #   1. builds, tests and packages the app with the pairing service (`npm run webos:package`);
-#   2. reads the version the build stamped into appinfo.json (<major>.<minor>.<commit count>);
+#   2. reads the version the build stamped into appinfo.json: the semantic version in package.json,
+#      MAJOR.MINOR.PATCH (#339), and stops if that version has already been released;
 #   3. writes release notes from the merged pull requests' "Release note" lines
 #      (scripts/release-notes.mjs);
 #   4. creates a DRAFT release v<version> with the IPK and SHA256SUMS attached.
 # Review the draft, fill in Highlights, and publish it: publishing creates the tag on the commit
-# that was built. With "pre-release" ticked it is a release candidate ("Hopper 1.2.600 RC 1");
-# once one has been tested, the Promote workflow makes that same build the release.
+# that was built. With "pre-release" ticked it is the next release candidate for that version,
+# tagged v<version>-rc.<n> ("Hopper 1.3.0 RC 1"); once one has been tested, the Promote workflow
+# makes that same build the release. After a release, bump the version in package.json in a PR
+# before cutting the next one.
 # See docs/MAINTAINING.md, "Releases".
 
 on:
@@ -36,7 +39,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
-          # The version's third number is the commit count, and the notes need the previous tag.
+          # The build number is the commit count, and the notes need the previous tag.
           fetch-depth: 0
           persist-credentials: false
 
@@ -60,13 +63,29 @@ jobs:
         run: |
           version="$(node -p "require('./dist/appinfo.json').version")"
           ipk="$(ls release/*.ipk)"
-          if gh release view "v$version" >/dev/null 2>&1 || git rev-parse -q --verify "refs/tags/v$version" >/dev/null; then
-            echo "::error::A release or tag v$version already exists. Merge a new commit to main first."
+          if ! printf '%s' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "::error::The version $version is not MAJOR.MINOR.PATCH."
             exit 1
           fi
+          exists() { gh release view "$1" >/dev/null 2>&1 || git rev-parse -q --verify "refs/tags/$1" >/dev/null; }
+          # A released version, or one with a draft release waiting, gets no more builds: bump
+          # package.json first (1.3.1 for a fix, 1.4.0 for features).
+          if exists "v$version"; then
+            echo "::error::Version $version already has a release or tag v$version. Bump the version in package.json in a PR first."
+            exit 1
+          fi
+          tag="$(node scripts/release-notes.mjs --version "$version" ${{ inputs.prerelease && '--prerelease' || '' }} --print-tag)"
+          if [ "$tag" != "v$version" ] && exists "$tag"; then
+            echo "::error::A release or tag $tag already exists."
+            exit 1
+          fi
+          title="Hopper $version"
+          case "$tag" in *-rc.*) title="$title RC ${tag##*-rc.}" ;; esac
           echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "title=$title" >> "$GITHUB_OUTPUT"
           echo "ipk=$ipk" >> "$GITHUB_OUTPUT"
-          echo "Version $version, package $ipk"
+          echo "$title, tag $tag, package $ipk"
         env:
           GH_TOKEN: ${{ github.token }}
 
@@ -81,16 +100,13 @@ jobs:
 
       - name: Draft the release
         run: |
-          title="Hopper ${{ steps.version.outputs.version }}"
-          candidate="$(sed -n 's/.*\*\*Release candidate \([0-9]*\)\..*/\1/p' release-notes.md | head -n 1)"
-          if [ -n "$candidate" ]; then title="$title RC $candidate"; fi
-          gh release create "v${{ steps.version.outputs.version }}" \
+          gh release create "${{ steps.version.outputs.tag }}" \
             --draft \
             --target "$GITHUB_SHA" \
-            --title "$title" \
+            --title "${{ steps.version.outputs.title }}" \
             --notes-file release-notes.md \
             ${{ inputs.prerelease && '--prerelease' || '' }} \
             "${{ steps.version.outputs.ipk }}" release/SHA256SUMS
-          echo "Draft: $(gh release view "v${{ steps.version.outputs.version }}" --json url --jq .url)" >> "$GITHUB_STEP_SUMMARY"
+          echo "Draft: $(gh release view "${{ steps.version.outputs.tag }}" --json url --jq .url)" >> "$GITHUB_STEP_SUMMARY"
         env:
           GH_TOKEN: ${{ github.token }}
