@@ -74,7 +74,7 @@ Hopper is an independent, community-built client. It is not affiliated with or e
 - With several files of a title, Auto opens the best one up to your profile's Resolution setting (Settings → Playback).
 - MP4 and MKV files the TV can open (H.264 or HEVC, HDR10 and HDR10+ included, with AAC, Dolby Digital or Dolby Digital Plus audio) play directly, so the server only sends the file. Other audio such as DTS or TrueHD, or an image subtitle, plays over HLS. Choosing another audio track in a file that plays directly switches at once, with no new stream, when the TV can decode that track.
 - On a slow connection, quality lowers when playback keeps buffering (or asks first, per the "Lower quality when buffering" setting), with an option to restore it.
-- Subtitle appearance, sync and online search (when the server has a subtitle provider), plus AI subtitle translation where the server supports it. Subtitle brightness can be set separately for SDR, HDR and Dolby Vision on recent Silo servers.
+- Subtitle appearance, sync and online search (when the server has a subtitle provider), plus AI subtitle translation where the server supports it. Subtitle brightness can be set separately for SDR, HDR and Dolby Vision on recent Silo servers. Secondary subtitles show a second text track under the main one, for example the original language with a translation.
 - Sleep timer and audio delay in the player. HDR and Dolby Vision are switched on or off in Settings → Playback.
 - Dolby Digital and Dolby Digital Plus audio is sent to the TV untouched, so the TV can pass it to a soundbar or receiver. If the stream fails, playback starts again where it stopped, and the server converts the audio if it fails a second time.
 

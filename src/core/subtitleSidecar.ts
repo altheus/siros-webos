@@ -75,15 +75,21 @@ export async function attachSidecarSubtitle(video: HTMLVideoElement, plan: Playb
   if (previous) previous.mode = "disabled";
   const artifact = sidecarSubtitleArtifact(plan);
   if (!artifact) return null;
-  const response = await fetch(playbackUrl(session, artifact.url), { headers });
+  return loadCueTrack(video, session, headers, artifact.url, artifact.format, sidecarCueShift(plan), "Sidecar", delayMs);
+}
+
+async function loadCueTrack(video: HTMLVideoElement, session: Session, headers: Record<string, string>, url: string, format: string | undefined, shift: number, label: string, delayMs: number): Promise<TextTrack | null> {
+  const response = await fetch(playbackUrl(session, url), { headers });
   if (!response.ok) return null;
   let text = await response.text();
-  if (!/webvtt/i.test(artifact.format ?? "") && (artifact.format ?? "").toLowerCase() !== "vtt" && !text.trimStart().startsWith("WEBVTT")) {
+  if (!/webvtt/i.test(format ?? "") && (format ?? "").toLowerCase() !== "vtt" && !text.trimStart().startsWith("WEBVTT")) {
     text = srtToVtt(text);
   }
-  const track = video.addTextTrack("subtitles", "Sidecar", "");
+  const cues = placeSidecarCues(parseSubtitleCues(text), shift);
+  if (!cues.length) return null;
+  const track = video.addTextTrack("subtitles", label, "");
   track.mode = "showing";
-  for (const cue of placeSidecarCues(parseSubtitleCues(text), sidecarCueShift(plan))) {
+  for (const cue of cues) {
     const base: [number, number] = [cue.start, cue.end];
     const [start, end] = delayedCueTimes(base, delayMs);
     const vtt = new VTTCue(start, end, cue.text);
@@ -91,4 +97,31 @@ export async function attachSidecarSubtitle(video: HTMLVideoElement, plan: Playb
     track.addCue(vtt);
   }
   return track;
+}
+
+/** Image subtitles can't be drawn as text, and styled ASS/SSA needs a renderer Hopper doesn't have. */
+const NOT_SECONDARY_CODECS = ["pgs", "hdmv_pgs_subtitle", "sup", "dvd_subtitle", "dvdsub", "vobsub", "dvb_subtitle", "dvbsub", "xsub", "ass", "ssa"];
+
+/**
+ * The tracks that can be shown as secondary subtitles, under the main ones (#302, tvOS's
+ * `canRenderAsSecondarySubtitle`): text tracks the plan's inventory lists as a sidecar with a URL,
+ * other than the main track. Hopper loads the second track from that URL itself, as tvOS does
+ * (`protocolV3InventorySidecarURL`); the server plans only the main one.
+ */
+export function secondarySubtitleChoices(plan: Pick<PlaybackPlan, "subtitle" | "selected_tracks">) {
+  const primary = plan.selected_tracks.subtitle?.id;
+  return plan.subtitle.inventory.filter(track => track.delivery === "sidecar" && Boolean(track.url?.trim()) && track.track_id !== primary && !track.unplayable && !NOT_SECONDARY_CODECS.includes((track.codec ?? "").toLowerCase()));
+}
+
+/**
+ * Shows the secondary track `trackId` from its sidecar, timed from the start of the file like any
+ * sidecar (`timing_origin_seconds` 0), with the viewer's subtitle delay. Null when the track isn't
+ * a choice in this plan or has no cues Hopper can read.
+ */
+export async function attachSecondarySubtitle(video: HTMLVideoElement, plan: PlaybackPlan, session: Session, headers: Record<string, string>, previous: TextTrack | null, trackId: string | null, delayMs = 0): Promise<TextTrack | null> {
+  if (previous) previous.mode = "disabled";
+  const track = trackId ? secondarySubtitleChoices(plan).find(candidate => candidate.track_id === trackId) : undefined;
+  if (!track?.url) return null;
+  const offset = plan.timeline.timeline_offset_seconds ?? 0;
+  return loadCueTrack(video, session, headers, track.url, track.codec, Number.isFinite(offset) ? -offset : 0, "Secondary", delayMs);
 }
