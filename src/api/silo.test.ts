@@ -71,6 +71,25 @@ describe("catalog items", () => {
     fetchMock.mockResolvedValueOnce(json({ content_id: "movie-2", type: "movie", title: "Untouched" }));
     expect((await getCatalogItem(session, "movie-2")).UserData).toBeUndefined();
   });
+
+  it("reads an audiobook's series, other narrations and related books (#305)", async () => {
+    const session = signedIn();
+    fetchMock.mockResolvedValueOnce(json({
+      content_id: "book-2", type: "audiobook", title: "Book Two",
+      audiobook: {
+        authors: [{ name: "A. Writer" }],
+        series: { name: "The Saga", entries: [{ content_id: "book-1", title: "Book One", series_index: 1, played: true }, { content_id: "book-2", title: "Book Two", series_index: 2, progress_ratio: 0.25 }] },
+        other_narrations: [{ content_id: "book-2b", title: "Book Two", year: 2020, narrators: [{ name: "B. Voice" }, { name: "C. Voice" }] }],
+        related: { also_by_author: [{ content_id: "other", title: "Other Book", year: 2019 }], similar: [] }
+      }
+    }));
+    const item = await getCatalogItem(session, "book-2");
+    expect(item.AudiobookSeriesName).toBe("The Saga");
+    expect(item.AudiobookSeriesItems?.map(book => [book.Id, book.CardCaption, book.UserData?.Played, book.UserData?.PlayedPercentage])).toEqual([["book-1", "Book 1", true, undefined], ["book-2", "Book 2", false, 25]]);
+    expect(item.AudiobookNarrations?.[0]).toMatchObject({ Id: "book-2b", Type: "AudioBook", CardCaption: "Narrated by B. Voice, C. Voice" });
+    expect(item.AudiobookAlsoByAuthor?.[0]).toMatchObject({ Id: "other", CardCaption: "Audiobook · 2019" });
+    expect(item.AudiobookSimilar).toEqual([]);
+  });
 });
 
 describe("sign-in refresh", () => {

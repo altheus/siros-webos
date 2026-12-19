@@ -4325,6 +4325,13 @@ body {
   font-size: 1.4rem;
 }
 
+/* An audiobook's Chapters list (#305): number (or ✓ / ▶), title, then length · start. */
+.book-chapters { width: min(760px, 86vw); max-height: 80vh; overflow-y: auto; }
+.book-chapters .browse-panel-row b { flex: 0 0 2.2rem; color: rgba(255,255,255,.6); font-weight: calc(600 + var(--font-weight-boost)); font-variant-numeric: tabular-nums; }
+.book-chapters .browse-panel-row span { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.book-chapters .browse-panel-row small { flex: 0 0 auto; color: rgba(255,255,255,.6); font-variant-numeric: tabular-nums; }
+.book-chapters .browse-panel-row[data-chapter-current] b { color: var(--server-accent, #fff); }
+
 .series-screen {
   height: 100vh;
   overflow-y: auto;
