@@ -68,6 +68,7 @@ WEBOS_DEVICE=livingroom npm run webos:inspect  # open LG Web Inspector for the a
 | `npm run webos:launch` | Launch the app on the TV |
 | `npm run webos:deploy` | Package, install and launch |
 | `npm run webos:inspect` | Open Web Inspector for the app |
+| `node scripts/speed-budget.mjs` | Time launch, opening a title, playback start, seeks and held keys on the TV, against the budgets in [`docs/PERFORMANCE.md`](docs/PERFORMANCE.md) ("Speed budgets"). `--help` lists the options |
 
 ## Project conventions
 

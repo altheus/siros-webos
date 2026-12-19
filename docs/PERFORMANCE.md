@@ -21,6 +21,60 @@ ROW=1 node scripts/tvbench/play.mjs  # Play to first frame, with video events an
 
 The scripts were rewritten for the repository from the ones used for the numbers below. `home.mjs` and `layers.mjs` ran on the TV in this form on 2026-11-18 (Node 20 with `--experimental-websocket`), for the poster badges below; `play.mjs` has not.
 
+## Speed budgets (#254)
+
+How fast Hopper has to be, checked on the TV before each release is promoted (`docs/MAINTAINING.md`, "Releases"). `scripts/speed-budget.mjs` drives the app over the TV's inspector with remote keys and times each measure from the moment the key reaches the page.
+
+### Running it
+
+On the TV, with Developer Mode on, a build installed, a saved sign-in, a profile chosen and Home open, and nothing else attached to the app's inspector:
+
+```sh
+TV_HOST=<the TV's address> WEBOS_DEVICE=<name from ares-setup-device> \
+  node scripts/speed-budget.mjs --play <row:col of a direct-play title> --play <row:col of an HLS title> \
+  --out speed-budget-<version>.json --compare <last release's JSON>
+```
+
+- Cards are given as Home row and position, counted from 0 (`2:1` is the second card of the third row). Pick one title the TV plays directly and one Silo streams over HLS; the output says which delivery each one got. Use titles that are fine to move: each plays for about ten seconds and skips forward twice, so its resume position moves by about a minute. Skips are left out when under three minutes are left, and nothing is played to the end.
+- Each launch closes the app and starts it again with `ares-launch`, so it is a cold launch with the saved session.
+- It takes a few minutes with the defaults (3 runs of each). `--only launch,details,play,frames` picks steps, `--runs` sets the count, `--help` lists the rest.
+- In a desktop Chrome started with `--remote-debugging-port=<port>` on the dev server, `--cdp http://127.0.0.1:<port>` runs the same steps, with page reloads for launches. That is for trying the script, not for budgets: a desktop is no stand-in for the TV (see the top of this page).
+- It prints a table and a JSON report with the build, the date and every run. The report has no server address, title, token or URL. Attach it to the release (`docs/MAINTAINING.md`) so the next release can `--compare` with it.
+- It exits with 1 if a step failed (a playback error or timeout, a seek that never resumed, or Back not returning to a Home card count too; the other steps still run and the report is still written) and 2 if a median missed its budget.
+
+What each measure is:
+
+| Measure | From | To |
+| --- | --- | --- |
+| Cold launch | Navigation start of the page (webOS's own launch before that is not counted) | The later of the splash leaving (keys reach the app from then) and the first frame with Home's rows: `splash-gone` and `home-rows` in the launch timeline (`window.__bootSplashLog`) |
+| Opening a title | OK on a Home card | The frame after focus lands on the title's page (Details or Series) |
+| Back to Home | Back on that page | The frame after focus is back on a Home card |
+| Play to first frame | OK on Play (on Details) or on the episode (on Series) | The first video frame presented after the `playing` event (`requestVideoFrameCallback`), or, where that never fires, the clock moving while playing, read every frame. The output says which (`rvfc` or `clock`) |
+| Seek | A Fast Forward key press (a skip forward) | Playback moving again after the stream jumped (the video seeking, or its clock moving more than a second further than the time that passed) |
+| Held Down, held Right | The first key down, then a repeat every 80 ms for 3 s | Frames dropped per second, against the frame interval measured just before, up to 500 ms after the last focus move. Down runs from Home's first card; Right along the first row with ten cards or more (`--row`) |
+
+It measures only with the page's own events and timers. The Network domain, tracing and the profiler are left off, because they slow the TV down (see "Playback start").
+
+### Budgets
+
+Not set yet. Each budget is set from the first TV run, then written here and in `BUDGETS` at the top of the script. The proposals come from the measurements further down this page, which were taken in other ways, so they are a starting point to check against the first run, not targets.
+
+| Measure | Budget | Proposal | First TV run (build, date) |
+| --- | --- | --- | --- |
+| Cold launch to a usable Home | TBD | 6.0 s: the splash lifted 5.2 to 5.6 s after launch ("Startup splash"), and the fade adds 0.4 s | TBD |
+| OK on a Home card to its page drawn | TBD | none: not measured before | TBD |
+| Back from a title's page to Home | TBD | none: not measured before | TBD |
+| Play to first frame, direct play | TBD | 3.5 s: 2.1 to 4.1 s for MKV files and 5.9 s for one MP4 (#251), 3.0 to 3.4 s for another MP4 (#58) | TBD |
+| Play to first frame, HLS | TBD | 3.0 s: 1.4 to 2.5 s for titles after the first play ("Playback start"); the first play after launch was 3.3 to 4.5 s | TBD |
+| Seek, direct play | TBD | 1.0 s for MP4 (0.35 to 0.77 s, #58); MKV seeks took 1.5 to 3.2 s (#251) | TBD |
+| Seek, HLS | TBD | 3.0 s: 2 to 5 s (#58) | TBD |
+| Held Down on Home, dropped frames per second | TBD | none: earlier runs counted frames per single press (7 to 28 of 42 on Down, "Poster badges" and "Corner wash") | TBD |
+| Held Right along a row, dropped frames per second | TBD | none: earlier runs drew 18 to 40 of 42 frames per single Right press | TBD |
+
+### Trial run
+
+The script has not yet run on a TV. It was tried on 2026-12-20 in desktop Chrome 159 against the dev server and Silo's public demo server, to check that every step works and reports. Those numbers say nothing about the TV and are not recorded here.
+
 ## Home navigation
 
 Measured per key press, in the 700 ms after it, straight after a cold launch with the CPU profiler on (first table) and with a trace on (second).

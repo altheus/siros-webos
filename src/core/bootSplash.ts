@@ -45,6 +45,11 @@ function contentReady(): boolean {
 
 type SplashWindow = Window & { __bootSplashStart?: number; __bootSplashPlay?: () => void; __bootSplashLog?: Array<[string, number]> };
 
+/** Adds a step to the launch timeline (ms since navigation), which scripts/speed-budget.mjs reads. */
+export function noteLaunchStep(name: string) {
+  (window as SplashWindow).__bootSplashLog?.push([name, Math.round(performance.now())]);
+}
+
 /**
  * @param play false on a launch with no saved session: the splash is dropped at once and the
  *   sign-in or pairing screen shows, as before.
@@ -81,6 +86,8 @@ export function releaseBootSplashWhenDone(play: boolean) {
     console.info("[Hopper] startup splash", timeline.map(([name, at]) => `${name}@${at}`).join(" "));
     splash.classList.add("reveal", "leaving");
     window.setTimeout(() => {
+      // Keys reach the app from here on (scripts/speed-budget.mjs reads this).
+      noteLaunchStep("splash-gone");
       splash.remove();
       window.removeEventListener("keydown", swallow, true);
       window.removeEventListener("keyup", swallow, true);
