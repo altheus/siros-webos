@@ -1,0 +1,58 @@
+name: Promote release candidate
+
+# Makes a tested release candidate the release, without building again: the IPK the testers
+# installed is the one that ships.
+#
+# Run it from the Actions tab ("Run workflow") with the candidate's tag, for example v1.2.600.
+# It removes the candidate banner from the notes (between the <!-- candidate --> markers that
+# scripts/release-notes.mjs writes), keeps any edits made to the rest, renames
+# "Hopper 1.2.600 RC 2" to "Hopper 1.2.600", clears the pre-release flag and marks it Latest.
+# The notes already cover everything since the last full release. See docs/MAINTAINING.md, "Releases".
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: The release candidate's tag, for example v1.2.600
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  promote:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ inputs.tag }}
+    steps:
+      - name: Check the candidate
+        run: |
+          if ! printf '%s' "$TAG" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "::error::'$TAG' is not a release tag like v1.2.600."
+            exit 1
+          fi
+          state="$(gh release view "$TAG" --json isDraft,isPrerelease --jq '"\(.isDraft) \(.isPrerelease)"')" || {
+            echo "::error::There is no release $TAG."
+            exit 1
+          }
+          if [ "$state" != "false true" ]; then
+            echo "::error::$TAG is not a published release candidate (draft and pre-release: $state)."
+            exit 1
+          fi
+
+      - name: Promote it
+        run: |
+          gh release view "$TAG" --json body --jq .body > candidate.md
+          # Drop the candidate banner and the blank line after its closing marker; stop if it is never closed.
+          awk '/^<!-- candidate -->$/ { skip = 1; next } skip && /^<!-- \/candidate -->$/ { skip = 0; drop = 1; next } skip { next } drop && /^$/ { drop = 0; next } { drop = 0; print } END { if (skip) { print "The candidate banner has no closing marker." > "/dev/stderr"; exit 1 } }' candidate.md > release-notes.md
+          cat release-notes.md
+          gh release edit "$TAG" --title "Hopper ${TAG#v}" --notes-file release-notes.md --prerelease=false --latest
+          echo "Released: $(gh release view "$TAG" --json url --jq .url)" >> "$GITHUB_STEP_SUMMARY"

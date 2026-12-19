@@ -65,26 +65,30 @@ To review any pull request on demand through the read-only path: **Actions → P
 - **Issues are the only work list.** There is no backlog or handoff file. Decisions that are not work (what Hopper does differently on purpose, what is not planned) are in `docs/DECISIONS.md`.
 - **Milestones:** *Public repo*, *Store submission* and *v1.1* (all closed), *v1.2* (the next update, where new work goes) and *After store release* (not yet planned for a release). An issue with no milestone has not been triaged; give it one or close it.
 - **You:** run `/fix-issue` in Claude Code to triage open issues, or `/fix-issue <number>` to work one. It lists them by milestone, severity and effort, investigates the one you pick, does the work on a branch and opens the PR. It handles features and verification checks as well as bugs. There is no automatic issue bot.
-- **Claude Code** opens a new issue, with no milestone, for work it finds but does not do.
-- **Keeping up with Silo:** run `/silo-watch` in Claude Code whenever you want to check upstream. `scripts/silo-watch.mjs` reports what changed since the last review in the server's API contract (`contracts/api/v2/openapi.json`), the Android TV app and the tvOS app, and marks the endpoints Hopper calls. Claude checks each item against Hopper, shows you what is worth doing, files the ones you approve as `upstream` issues with no milestone, and opens a PR that moves the checkpoint (`scripts/silo-watch.json`). Nothing runs it on a schedule.
+- **Claude Code** opens a new issue in the v1.2 milestone for work it finds but does not do. Move it if it belongs elsewhere.
+- **Keeping up with Silo:** run `/silo-watch` in Claude Code whenever you want to check upstream. `scripts/silo-watch.mjs` reports what changed since the last review in the server's API contract (`contracts/api/v2/openapi.json`), the Android TV app and the tvOS app, and marks the endpoints Hopper calls. Claude checks each item against Hopper, shows you what is worth doing, files the ones you approve as `upstream` issues in v1.2, and opens a PR that moves the checkpoint (`scripts/silo-watch.json`). Nothing runs it on a schedule.
 
 ## Releases
 
 `main` is always the latest accepted code. A release is a tested `main` commit, packaged as an IPK for sideloading and published as a GitHub release.
 
-**Version.** Every build has its own version number: `<major>.<minor>.<commit count>`, for example 0.3.215. The build stamps it into the packaged app, where the TV's app details show it, and into Settings → Server, next to the commit hash. A release is named after the build it ships: Hopper 0.3.331, tag `v0.3.331`. To start a new release line (1.0 was the first LG Content Store submission), change `<major>.<minor>` in `package.json` in a PR; the third number takes care of itself. A hash ending in `+` means the build had uncommitted changes.
+**Version.** Every build has its own version number: `<major>.<minor>.<commit count>`, for example 0.3.215. The build stamps it into the packaged app, where the TV's app details show it, and into Settings → Accounts, next to the commit hash. A release is named after the build it ships: Hopper 0.3.331, tag `v0.3.331`. To start a new release line (1.0 was the first LG Content Store submission), change `<major>.<minor>` in `package.json` in a PR; the third number takes care of itself. A hash ending in `+` means the build had uncommitted changes.
 
-**Release notes** come from the pull requests. Each PR's description has a **Release note** line written for viewers: "New: …", "Changed: …" or "Fixed: …", or "None" for changes they will not notice. `scripts/release-notes.mjs` collects the lines of every PR merged since the previous release into *New and improved*, *Fixed* and a collapsed *Behind the scenes*. A PR whose change is worth leading the release with also has a **Highlight** section, one or two sentences for viewers; the script gathers those under *Highlights*. Older PRs without the line are sorted by labels. There is no change log file: the releases are the record of what shipped.
+**Release notes** come from the pull requests. Each PR's description has a **Release note** line written for viewers: "New: …", "Changed: …" or "Fixed: …", or "None" for changes they will not notice. `scripts/release-notes.mjs` collects the lines of every PR merged since the previous full release (the newest published release that is not a pre-release) into *New and improved*, *Fixed* and a collapsed *Behind the scenes*. A PR whose change is worth leading the release with also has a **Highlight** section, one or two sentences for viewers; the script gathers those under *Highlights*. Older PRs without the line are sorted by labels. There is no change log file: the releases are the record of what shipped.
+
+**Release candidates.** A release starts as one or more candidates: test builds published as GitHub pre-releases, named "Hopper 1.2.600 RC 1", "RC 2" and so on. Every candidate made since the last full release counts, drafts included; delete a draft you don't want counted before cutting the next one. Each candidate's notes cover everything since the last full release, so the last candidate's notes are the release's notes. They open with a banner saying it is a test build and, from RC 2 on, a link to what changed since the previous candidate. Once a candidate passes testing, **Promote release candidate** turns that same build into the release: same tag, same IPK, the banner removed, any edits to the notes kept. Nothing is built again, so what was tested is what ships, and it is the IPK to submit to the LG Content Store.
 
 **To cut a release:**
 
-1. **You:** make sure the `main` commit you want to ship has been tested on a TV.
-2. **You:** Actions → **Release** → **Run workflow**, on `main`. Tick **pre-release** only for a test build that is not going to the LG Content Store.
-3. **Automatic:** the workflow runs the tests, builds and packages the IPK (app plus pairing service), writes `SHA256SUMS`, and creates a **draft** release `v<version>` with both attached and the notes filled in. The run's summary links to the draft. It stops if that version already has a release or tag.
+1. **You:** start the release line if it is new: change `<major>.<minor>` in `package.json` in a PR (for example 1.2).
+2. **You:** Actions → **Release** → **Run workflow**, on `main`, with **Release candidate** ticked.
+3. **Automatic:** the workflow runs the tests, builds and packages the IPK (app plus pairing service), writes `SHA256SUMS`, and creates a **draft** pre-release `v<version>` titled "Hopper <version> RC <n>", with both attached and the notes filled in. The run's summary links to the draft. It stops if that version already has a release or tag.
 4. **You:** open the draft, trim **Highlights** to the two or three that matter most (or write them if no PR had one), trim or reword any note, and **Publish**. Publishing creates the tag on the commit that was built.
-5. **You:** update the README Availability table (GitHub Releases row: status and version) in a PR.
+5. **You:** test the candidate on TVs: `ares-install --device <tv> com.hopperapp.hopper_<version>_all.ipk`. Fix what testing finds in PRs (only fixes, no new features), then cut the next candidate from step 2. Highlights you wrote on a candidate are not carried to the next one; copy them across.
+6. **You:** when a candidate passes, Actions → **Promote release candidate** → **Run workflow** with its tag (for example `v1.2.600`). It becomes "Hopper 1.2.600", loses the pre-release flag and is marked Latest.
+7. **You:** update the README Availability table (GitHub Releases row: status and version) in a PR.
 
-To check a release before publishing, install the attached IPK on a TV: `ares-install --device <tv> com.hopperapp.hopper_<version>_all.ipk`. A draft can be deleted and the workflow run again.
+A small fix release can skip candidates: run **Release** with the box unticked and publish the draft. A draft can be deleted and the workflow run again.
 
 ## What each workflow does
 
@@ -94,6 +98,7 @@ To check a release before publishing, install the attached IPK on a TV: `ares-in
 | **PR intake** (`pr-intake.yml`), `triage` job | Every PR | Adds labels and welcomes outside contributors. Never checks out PR code. |
 | **PR intake**, `external-review` job | PRs from forks, and manual runs | Read-only Claude review. Cannot build, run or push. |
 | **Release** (`release.yml`) | You, by hand from `main` | Tests, builds and packages the IPK, writes the release notes from the PRs' Release note lines, and creates a draft GitHub release with the IPK and `SHA256SUMS`. See "Releases". |
+| **Promote release candidate** (`promote.yml`) | You, by hand | Turns a published release candidate into the release: removes the candidate banner from the notes, drops "RC n" from the title, clears the pre-release flag and marks it Latest. Builds nothing. See "Releases". |
 | **Claude PR review** (`claude-review.yml`) | PRs from branches in this repository | Full Claude review: runs the build, pushes small `review: ` fixes, comments. If no review is posted (skipped, failed, cancelled), a **Claude review status** comment says why; it is deleted once a review is posted. |
 
 ## Labels

@@ -23,6 +23,9 @@ export type TemporaryLane = {
   onRefused(): void;
 };
 
+/** One later episode of a multi-episode file (#261): its own number, title and description. */
+export type SpannedEpisode = { Id: string; IndexNumber: number; Name: string; Overview?: string };
+
 export type SiloItem = {
   Id: string;
   Name: string;
@@ -32,6 +35,10 @@ export type SiloItem = {
   SeasonName?: string;
   ParentIndexNumber?: number;
   IndexNumber?: number;
+  /** The last episode a multi-episode file plays (S12E15-E16 gives 16); absent for one episode (#261). */
+  IndexNumberEnd?: number;
+  /** The later episodes that file plays, listed here instead of as rows of their own (#261). */
+  SpannedEpisodes?: SpannedEpisode[];
   ProductionYear?: number;
   DateAdded?: string;
   ReleaseDate?: string;
@@ -51,6 +58,14 @@ export type SiloItem = {
   AudiobookDurationSeconds?: number;
   AudiobookAuthorNames?: string;
   AudiobookNarratorNames?: string;
+  /** An audiobook page's rows (#305), from the title read's `audiobook` extension. */
+  AudiobookSeriesName?: string;
+  /** A card's caption when the row sets its own (an audiobook's series position or narrators). */
+  CardCaption?: string;
+  AudiobookSeriesItems?: SiloItem[];
+  AudiobookNarrations?: SiloItem[];
+  AudiobookAlsoByAuthor?: SiloItem[];
+  AudiobookSimilar?: SiloItem[];
   Overview?: string;
   /** The viewer's language the overview is still missing; a translation can be asked for (metadata AI). */
   PendingTranslationLanguage?: string;
@@ -203,10 +218,27 @@ export type SiloCollection = {
   groupName?: string;
 };
 
+/**
+ * One account saved on a server (#181). `id` is made on the TV; the server's `userId` only
+ * spots a second sign-in as the same user, which refreshes this account instead of adding one.
+ * No `session` means the sign-in has ended (refused or unreadable): the account stays, to sign
+ * in again.
+ */
+export type Account = {
+  id: string;
+  userId: string;
+  username: string;
+  lastUsedAt: number;
+  session?: Session;
+};
+
 export type ServerEntry = {
   id: string;
   name: string;
   url: string;
   lastUsedAt: number;
+  accounts: Account[];
+  activeAccountId?: string;
+  /** The active account's session, if it has one. Read only: the registry writes `accounts`. */
   session?: Session;
 };

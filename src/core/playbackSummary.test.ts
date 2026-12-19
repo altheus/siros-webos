@@ -29,6 +29,11 @@ describe("playbackSummary (#269)", () => {
     expect(lines[2]).toMatch(/src mkv hevc 1606p sdr dts$/);
   });
 
+  it("says when Force HDR Passthrough was on (#310)", () => {
+    noteDisplayOutput({ hdrEvidence: "exact", hdr10: true, hlg: true, dolbyVisionProfiles: [], hdrPassthrough: true, dolbyVision: false, forceHdr: true });
+    expect(playbackSummaryLines()).toContain("Sent: exact, hdr10 true, hlg true, dv none; passthrough on, dv setting off, force hdr on");
+  });
+
   it("keeps the last four plans and strips addresses from events", () => {
     for (let i = 0; i < 6; i++) notePlan({ delivery: `d${i}` }, []);
     notePlaybackEvent("direct play failed: https://example.test/stream?token=x");

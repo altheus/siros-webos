@@ -186,11 +186,35 @@ Every file played with no error and no fallback. During direct play of an MKV:
 
 - A seek set on the video takes 1.5 to 3.2 s (three seeks of 10 to 30 minutes), slower than the 0.35 to 0.77 s measured for an MP4 above.
 - Turning a text subtitle on or off asks Silo for a new plan, which stays direct and starts again at the same place: 2.7 to 3.4 s (four switches; the first switch after starting took 8.8 s). The same switches over HLS took 3.2 to 4.6 s.
-- Picking an audio track other than the file's default makes Silo remux over HLS, and picking the default again returns to direct play: 2.0 to 3.6 s either way.
+- Picking an audio track other than the file's default made Silo remux over HLS, and picking the default again returned to direct play: 2.0 to 3.6 s either way. Since #265 a track the TV decodes is switched in its own player (`audioTracks`) with no new stream: on a webOS 22 TV, playback carried on without a pause (3 s of playback in 3 s). A track the TV can't decode (TrueHD) still goes over HLS.
 - Picking an image subtitle (PGS) makes Silo transcode with it burned in: 4.8 s.
 - Resume starts at the saved position: 2.3 s to the first frame.
 
 Not measured: whether the TV switches its picture mode to HDR for a direct HDR10 file (the inspector can't see the video layer), and the first play after a launch.
+
+## Next episode (#255)
+
+From the end of an episode to the next one's first frame, on the LG 50UQ9000PSD (webOS 22), with Silo's demo server (reached over the internet) and a series it plays directly (H.264, 480p MP4). The times come from the page's own request and video events, not the Network domain.
+
+| | Before | After |
+| --- | --- | --- |
+| Countdown runs out | 6.3 s | 3.7 s |
+| Play Now on Up Next | 4.1 s | 4.25 s |
+
+Where the time went when the countdown ran out:
+
+| Step | Before | After |
+| --- | --- | --- |
+| Next episode's `/watch` read | 1.5 s | Done while Up Next was on screen |
+| Stopping the last episode | A progress report, then the stop, not waited for | One stop with the final position: 0.45 s |
+| Playback start | 0.4 s | 0.33 s |
+| The TV opening the file | 4.2 s | 2.9 s |
+
+- **The next episode's `/watch` is read while Up Next is on screen** (`prefetchWatchDetail`), and read again every 20 s so the copy the next player finds is under a minute old. Nothing else can be prepared: Silo's API has no way to plan playback without starting a session (`POST /playback/start` is the only plan), and a second session can't start while the first plays.
+- **The stop carries the final position,** as Android TV's does (`PlaybackStopBody` takes `sequence`, `position` and `is_paused`), so ending a session is one request instead of a progress report and then a stop. Back, the Home key and leaving at the end all save the position this way. Checked on the TV: a finished episode was marked played, and Back at 303 s saved 303.3 s.
+- **A start waits for the stops sent before it,** 3 s at most (`stopsSettled` in `src/api/playback.ts`). Before, the next episode's start could reach Silo while the last session was still open: in the Play Now run above it went out 33 ms before the stop. That is why Play Now is no faster: the start now waits for the stop, which the old flow didn't. One session at a time is what Android TV does and what an account's stream limit (`max_streams`) expects.
+- **Most of the gap is the TV opening the file,** 2.9 to 4.2 s here, which can't begin until there is a session. It varied from run to run on the demo server; a server on the home network should be faster, but was not measured, because playing episodes to their end marks them watched.
+- **The player is not kept mounted between episodes.** It is mounted again about 0.12 s before its first request, and a new file needs a new media pipeline either way.
 
 ## Cold launch (#208)
 

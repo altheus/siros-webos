@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { degradationCodes, type PlaybackPlan } from "../api/playback";
-import { BufferingQualityController, RENDERER_WAIT_BUFFER_MS, RENDERER_WAIT_MAX_MS, type BufferingQualityMode, type BufferingQualityNotice, type BufferingQualityPill, type BufferingQualityReplan } from "../core/bufferingQuality";
+import { RecoveryWindow, type RecoveryEvidence } from "../core/connectionRecovery";
+import { BufferingQualityController, RENDERER_WAIT_BUFFER_MS, RENDERER_WAIT_MAX_MS, type BufferingPlanSummary, type BufferingQualityMode, type BufferingQualityNotice, type BufferingQualityPill, type BufferingQualityReplan } from "../core/bufferingQuality";
 
 /** How often a renderer wait is checked to see whether it has become the network's. */
 const WAIT_CHECK_MS = 500;
@@ -55,13 +56,32 @@ function bufferedAheadMs(video: HTMLVideoElement) {
  * check handles a server that stops answering), and no start deadline (Hopper restarts a start
  * that fails, see recoverStream).
  */
+/** The rate a plan's media arrived at: its bytes over the time requests were in flight. */
+function throughputKbps(meter: { bytes: number; ms: number; inFlight: number; since: number }): number | null {
+  const elapsed = meter.ms + (meter.inFlight > 0 ? performance.now() - meter.since : 0);
+  return meter.bytes > 0 && elapsed > 0 ? Math.round((meter.bytes * 8) / elapsed) : null;
+}
+
 export function usePlayerBufferingQuality(options: {
   videoRef: React.RefObject<HTMLVideoElement | null>;
   /** Sends the controller's replan. Resolves true when the new plan was installed. */
   sendReplan: (replan: BufferingQualityReplan) => Promise<boolean>;
+  /**
+   * A plan stopped playing (#317): its summary, and the rate its media arrived at in kbps, or null
+   * when nothing was measured.
+   */
+  onPlanSummary?: (summary: BufferingPlanSummary, throughputKbps: number | null, recovery: RecoveryEvidence) => void;
 }) {
   const sendRef = useRef(options.sendReplan);
   sendRef.current = options.sendReplan;
+  const summaryRef = useRef(options.onPlanSummary);
+  summaryRef.current = options.onPlanSummary;
+  // The ending plan's rate, kept while a new plan is adopted: adopting resets the tally before the
+  // controller reports the plan it replaces.
+  const endingThroughput = useRef<number | null | undefined>(undefined);
+  const endingRecovery = useRef<RecoveryEvidence | undefined>(undefined);
+  /** Connection recovery evidence for the playing plan (#317, `connection_recovery_v1`). */
+  const recovery = useMemo(() => new RecoveryWindow(() => performance.now()), []);
   const [pill, setPill] = useState<BufferingQualityPill>({ kind: "hidden" });
   const [notice, setNotice] = useState<BufferingQualityNotice | null>(null);
   const noticeTimer = useRef<number | undefined>(undefined);
@@ -80,12 +100,13 @@ export function usePlayerBufferingQuality(options: {
       noticeTimer.current = window.setTimeout(() => setNotice(null), NOTICE_MS);
     },
     onPill: setPill,
-    onPlanSummary: summary => console.info("[Hopper] buffering_quality plan_summary", summary),
-    planThroughputKbps: () => {
-      const { bytes, ms, inFlight, since } = throughput.current;
-      const elapsed = ms + (inFlight > 0 ? performance.now() - since : 0);
-      return bytes > 0 && elapsed > 0 ? Math.round((bytes * 8) / elapsed) : null;
-    }
+    onPlanSummary: summary => {
+      const kbps = endingThroughput.current !== undefined ? endingThroughput.current : throughputKbps(throughput.current);
+      const evidence = endingRecovery.current ?? recovery.evidence();
+      console.info("[Hopper] buffering_quality plan_summary", summary, kbps, evidence);
+      summaryRef.current?.(summary, kbps, evidence);
+    },
+    planThroughputKbps: () => throughputKbps(throughput.current)
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }), []);
 
@@ -105,6 +126,7 @@ export function usePlayerBufferingQuality(options: {
       flags.current = { seeking: false, reload: false };
       if (phase === "playing") return;
       phase = "playing";
+      recovery.playing();
       controller.onPlaying();
     };
     const waiting = () => {
@@ -112,6 +134,9 @@ export function usePlayerBufferingQuality(options: {
       phase = "waiting";
       stopRendererCheck();
       const cause = flags.current.seeking ? "seek" : flags.current.reload ? "reload" : bufferedAheadMs(video) > RENDERER_WAIT_BUFFER_MS ? "renderer" : "network";
+      // Only a network stall starts the recovery window over; other waits only stop its clock.
+      if (cause === "network") recovery.interrupted();
+      else recovery.held();
       controller.onWaiting(cause);
       if (cause !== "renderer") return;
       rendererSince = performance.now();
@@ -121,6 +146,7 @@ export function usePlayerBufferingQuality(options: {
         const tooLong = performance.now() - rendererSince >= RENDERER_WAIT_MAX_MS && ahead < RESUME_BUFFER_MS;
         if (!drained && !tooLong) return;
         stopRendererCheck();
+        recovery.interrupted();
         controller.onWaiting("network");
       }, WAIT_CHECK_MS);
     };
@@ -128,11 +154,15 @@ export function usePlayerBufferingQuality(options: {
       stopRendererCheck();
       if (video.seeking || phase === "paused") return;
       phase = "paused";
+      // The end of the media is not a pause: its summary keeps the window it played.
+      if (video.ended) recovery.held();
+      else recovery.interrupted();
       controller.onPause();
     };
     const onPlayingEvent = () => { lastTime = video.currentTime; stillSince = performance.now(); playing(); };
     const onSeeking = () => {
       flags.current.seeking = true;
+      recovery.held();
       controller.onSeek();
       if (phase === "waiting") { phase = "playing"; waiting(); }
     };
@@ -145,6 +175,8 @@ export function usePlayerBufferingQuality(options: {
         lastTime = time;
         stillSince = now;
         if (meantToPlay && phase === "waiting") playing();
+        // A seek that needed no wait leaves the phase at playing: the moving playhead restarts the clock.
+        else if (meantToPlay && phase === "playing") recovery.playing();
         return;
       }
       if (meantToPlay && phase !== "waiting" && now - stillSince >= STUCK_MS) waiting();
@@ -166,14 +198,18 @@ export function usePlayerBufferingQuality(options: {
       video.removeEventListener("seeking", onSeeking);
       document.removeEventListener("visibilitychange", onVisibility);
     };
-  }, [controller, options.videoRef]);
+  }, [controller, recovery, options.videoRef]);
 
   /** A plan became the playing one. `controllerInitiated`: it answers the controller's own replan. */
   const adopt = useCallback((plan: PlaybackPlan, adoptionId: string, quality: string, controllerInitiated: boolean, replacesPlaying: boolean) => {
+    endingThroughput.current = throughputKbps(throughput.current);
+    endingRecovery.current = recovery.evidence();
     throughput.current = { bytes: 0, ms: 0, inFlight: 0, since: 0 };
+    recovery.restart();
     flags.current.reload = replacesPlaying;
-    controller.onPlanAdopted(bufferingPlanOf(plan, adoptionId, quality), controllerInitiated);
-  }, [controller]);
+    try { controller.onPlanAdopted(bufferingPlanOf(plan, adoptionId, quality), controllerInitiated); }
+    finally { endingThroughput.current = undefined; endingRecovery.current = undefined; }
+  }, [controller, recovery]);
 
   /**
    * Follows one media (segment) request: bytes count as they arrive, so a start whose first
@@ -184,6 +220,8 @@ export function usePlayerBufferingQuality(options: {
     const meter = throughput.current;
     let counted = 0;
     let open = false;
+    let firstByte: number | null = null;
+    let lastByte = 0;
     const start = () => {
       if (open) return;
       open = true;
@@ -201,15 +239,29 @@ export function usePlayerBufferingQuality(options: {
       start();
       meter.bytes += event.loaded - counted;
       counted = event.loaded;
+      if (event.loaded > 0) {
+        const now = performance.now();
+        if (firstByte == null) firstByte = now;
+        lastByte = now;
+      }
       if (controller.inTransportTrouble && event.loaded > 0) controller.onTransportErrorEnd();
     });
     xhr.addEventListener("loadend", end);
-  }, [controller]);
+    // A completed segment is recovery evidence: its bytes and the span its bytes arrived over.
+    xhr.addEventListener("load", () => {
+      if (throughput.current !== meter || firstByte == null || xhr.status < 200 || xhr.status >= 300) return;
+      recovery.segment(counted, firstByte, lastByte);
+    });
+  }, [controller, recovery]);
 
   /** hls.js failed to load media and will retry. */
   const noteTransportError = useCallback(() => {
-    if (!controller.inTransportTrouble) controller.onTransportErrorStart();
-  }, [controller]);
+    if (controller.inTransportTrouble) return;
+    // The window starts over at the start of the outage. Buffered media may keep playing through
+    // it, so the clock keeps running from now; a stall it causes stops it as any other does.
+    recovery.restart();
+    controller.onTransportErrorStart();
+  }, [controller, recovery]);
 
   const setMode = useCallback((mode: BufferingQualityMode) => controller.setMode(mode), [controller]);
 

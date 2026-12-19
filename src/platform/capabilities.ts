@@ -31,6 +31,33 @@ const MUXED_AUDIO: Record<string, string> = {
   opus: "opus"
 };
 
+/** Audio files the TV's player opens on its own with `<video src>`, by Silo's codec name. */
+const AUDIO_FILE_TESTS: Record<string, string> = {
+  mp3: "audio/mpeg",
+  aac: 'audio/mp4; codecs="mp4a.40.2"',
+  flac: "audio/flac",
+  vorbis: 'audio/ogg; codecs="vorbis"',
+  opus: 'audio/ogg; codecs="opus"'
+};
+
+/**
+ * Codecs of audio-only files (music, audiobooks) the TV plays as the original file. Unlike the
+ * video probe these are not checked next to video: the file is opened by itself, not through
+ * MediaSource.
+ */
+export function probeAudioFileCodecs(): string[] {
+  const audio = document.createElement("audio");
+  return Object.entries(AUDIO_FILE_TESTS).filter(([, mime]) => audio.canPlayType(mime) !== "").map(([name]) => name);
+}
+
+/**
+ * Whether the TV's player lists a direct-played file's audio tracks (`HTMLMediaElement.audioTracks`)
+ * so one can be chosen in place (#265). webOS 22 has it; Chrome on a desktop only behind a flag.
+ */
+export function mediaAudioTracksSupported(): boolean {
+  return typeof HTMLMediaElement !== "undefined" && "audioTracks" in HTMLMediaElement.prototype;
+}
+
 export function probePlaybackCapabilities(): WebOsPlaybackCapabilities {
   const video = document.createElement("video");
   const codecs: Record<string, boolean> = {};

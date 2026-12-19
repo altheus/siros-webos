@@ -7,9 +7,10 @@ import { playbackSummaryLines } from "../core/playbackSummary";
 import QRCode from "qrcode";
 import { serverRegistry } from "../core/serverRegistry";
 import { setCardOverlaysEnabled, useCardOverlays } from "../core/cardOverlayStore";
-import { clearDeviceSubtitleAppearance, clearScopedSetting, clearSetting, DEFAULT_SUBTITLE_APPEARANCE, getAccountRole, getEffectiveSettings, getMetadataAiAvailable, getSettingsContract, supportsTextOpacity, putProfileSubtitleAppearance, isClientLocal, putDeviceSubtitleAppearance, putScopedSetting, putSetting } from "../api/settings";
+import { clearDeviceSubtitleAppearance, clearDeviceSubtitleBrightness, clearScopedSetting, clearSetting, getSubtitleBrightness, putSubtitleBrightness, DEFAULT_SUBTITLE_APPEARANCE, getAccountRole, getEffectiveSettings, getMetadataAiAvailable, getSettingsContract, supportsTextOpacity, putProfileSubtitleAppearance, isClientLocal, putDeviceSubtitleAppearance, putScopedSetting, putSetting } from "../api/settings";
 import { SUBTITLE_APPEARANCE_CHOICES, settingsAppearanceChoices, subtitleChoiceLabel } from "../core/subtitleStyle";
 import type { SettingDefinition, SettingOption, SettingsContract, SubtitleAppearance } from "../api/settings";
+import { brightnessChoices, dimmedRgba, isDefaultBrightness, DEFAULT_SUBTITLE_BRIGHTNESS, SUBTITLE_BRIGHTNESS_KEY, SUBTITLE_RANGE_LABELS, SUBTITLE_RANGES, type SubtitleBrightness, type SubtitleRange } from "../core/subtitleBrightness";
 import { loadPreferredResolution } from "../api/playback";
 import { getPlaybackConnection, resetLearnedLimit, runSpeedTest } from "../api/playbackConnection";
 import type { PlaybackConnection } from "../api/playbackConnection";
@@ -27,11 +28,12 @@ import { isChildProfile } from "../api/diagnostics";
 import { clearClientLogs, exportClientLogs, getClientLogCount, getClientLogEntries, isDebugLoggingEnabled, setDebugLoggingEnabled } from "../core/clientLogs";
 import { LoadingState } from "../components/LoadingState";
 import { TvButton } from "../components/TvButton";
-import type { Session } from "../types";
+import type { Account, ServerEntry, Session } from "../types";
 import { LOCAL_SETTINGS_STORAGE } from "../core/playerSettings";
 import { allowedPhones, subscribeAllowedPhones } from "../core/allowedPhones";
 import { forgetRemotePhone } from "../control/hub";
 import { remoteControlAvailable } from "../platform/remoteControl";
+import { setShowMissingEpisodes, showMissingEpisodes } from "../core/missingEpisodes";
 import { SCREENSAVER_DELAYS, screensaverLabel, screensaverMinutes, setScreensaverMinutes } from "../core/screensaver";
 import { ACCENT_PRESETS, cachedAccent, profileAccentChoice, setProfileAccentChoice } from "../core/accent";
 
@@ -47,7 +49,7 @@ const categories: Array<{ id: Category; label: string; blurb: string; pane: stri
   { id: "playback", label: "Playback", blurb: "Quality and episodes", pane: "Streaming quality and episode behavior for this TV." },
   { id: "subtitles", label: "Subtitles", blurb: "Language and appearance", pane: "Language, behavior, and on-screen appearance." },
   { id: "diagnostics", label: "Diagnostics", blurb: "Report a problem, local debug logs", pane: "Report a problem with Hopper, and review and export debug logs from this TV. Nothing is sent to Silo." },
-  { id: "server", label: "Server", blurb: "Connection, phones and version", pane: "The Silo server this TV is connected to, and the phones that can control it." }
+  { id: "server", label: "Accounts", blurb: "Accounts, phones and version", pane: "The accounts signed in on this TV, on each saved server, and the phones that can control it." }
 ];
 
 type KeyGroup = { title: string; keys: string[]; footer?: string; labels?: Record<string, string> };
@@ -81,14 +83,39 @@ function writeLocalSettings(values: Record<string, unknown>) {
   localStorage.setItem(LOCAL_SETTINGS_STORAGE, JSON.stringify(values));
 }
 
+/**
+ * Settings the player reads from this TV's storage (`core/playerSettings`). Where the server
+ * defines one, Settings saves it there, so the value it ends up with is copied to the TV too;
+ * otherwise a server-side switch never reached playback.
+ */
+const PLAYER_READS_LOCALLY = ["player.hdr_enabled", "player.dolby_vision_enabled", "player.force_hdr_passthrough"];
+
+function mirrorForPlayer(entries: Iterable<[string, unknown]>) {
+  const local = readLocalSettings();
+  let changed = false;
+  for (const [key, value] of entries) {
+    if (!PLAYER_READS_LOCALLY.includes(key) || typeof value !== "boolean" || local[key] === value) continue;
+    local[key] = value;
+    changed = true;
+  }
+  if (changed) writeLocalSettings(local);
+}
+
 const USE_PROFILE = "use_profile_setting";
+/** Show Next Up's Off choice: `playback.next_up_enabled` false, offered where the server has the key. */
+const NEXT_UP_OFF = "next_up_off";
+/**
+ * Keys newer servers added. An older server refuses a read that names a key it doesn't know (422),
+ * which would fail every setting in that read, so each is read on its own once the contract has it.
+ */
+const NEWER_KEYS = ["playback.next_up_enabled"];
 const RESOLUTION_OPTIONS: Array<{ label: string; value: string }> = [
   { label: "Auto", value: "auto" }, { label: "4K", value: "2160p" }, { label: "1080p", value: "1080p" },
   { label: "720p", value: "720p" }, { label: "480p", value: "480p" }
 ];
 const profileLayeredKeys = [
   "playback.preferred_quality", "playback.max_bitrate_kbps", "playback.audio_language",
-  "playback.buffering_quality_mode", "playback.next_up_prompt_seconds", "playback.intro_skip_mode",
+  "playback.buffering_quality_mode", "playback.next_up_prompt_seconds", "playback.next_up_enabled", "playback.intro_skip_mode",
   "playback.auto_play_next", "playback.auto_skip_credits", "ui.theme_music_enabled", "ui.theme_music_loop"
 ];
 const BITRATE_CHOICES_KBPS = [200000, 100000, 60000, 40000, 20000, 15000, 10000, 6000, 4000, 2000, 1500];
@@ -96,6 +123,7 @@ const SEEK_CHOICES = [5, 10, 15, 30, 45, 60, 90];
 const RESUME_REWIND_OPTIONS = [0, 3, 5, 7, 10, 15, 20, 30];
 const PASS_OUT_OPTIONS = [0, 2, 3, 4, 5];
 const DEVICE_DEFAULTS: Record<string, unknown> = {
+  "player.hdr_enabled": true,
   "player.dolby_vision_enabled": true,
   "player.dv_profile7_hdr10_fallback": false,
   "player.match_frame_rate": false,
@@ -320,11 +348,16 @@ function ChoicePicker({ picker, onClose }: { picker: PickerRequest; onClose: () 
 export function SettingsScreen({
   session,
   onSignOut,
+  onSignOutAccount,
+  onChangeAccount,
   onChangeServer,
   onSwitchProfile
 }: {
   session: Session;
   onSignOut: () => void;
+  /** Signs out of one saved account (#181); the open one signs out as the menu does. */
+  onSignOutAccount: (server: ServerEntry, account: Account) => void;
+  onChangeAccount: () => void;
   onChangeServer: () => void;
   onSwitchProfile: () => void;
 }) {
@@ -340,8 +373,13 @@ export function SettingsScreen({
   const refocusAfterLoad = useRef(false);
   const [picker, setPicker] = useState<PickerRequest | null>(null);
   const [screensaver, setScreensaver] = useState(screensaverMinutes);
+  const [missingEpisodes, setMissingEpisodes] = useState(showMissingEpisodes);
   const [accentChoice, setAccentChoice] = useState(() => profileAccentChoice(session.serverUrl, session.profileId));
   const [confirmSignOut, setConfirmSignOut] = useState(false);
+  /** Settings → Accounts: the account whose Sign Out is being confirmed (#181). */
+  const [confirmAccount, setConfirmAccount] = useState<{ server: ServerEntry; account: Account; index: number } | null>(null);
+  /** Goes up when an account is signed out here, so the list is read again. */
+  const [, setAccountsVersion] = useState(0);
   const [diagEligible, setDiagEligible] = useState<boolean | null>(null);
   const [accountRole, setAccountRole] = useState("");
   const [metadataAi, setMetadataAi] = useState(false);
@@ -373,8 +411,12 @@ export function SettingsScreen({
     void deviceCaptioningAppearance(subtitleAppearance).then(value => { if (alive) setPreviewAppearance(value); });
     return () => { alive = false; };
   }, [subtitleMatchesDevice, subtitleAppearance]);
+  // Subtitle brightness per dynamic range (#262); null until read, and on a server without it.
+  const [brightness, setBrightness] = useState<{ value: SubtitleBrightness; deviceOnly: boolean } | null>(null);
+  const [brightnessRange, setBrightnessRange] = useState<SubtitleRange>("sdr");
   const [posterSize, setPosterSize] = useState("standard");
   const [sources, setSources] = useState<Map<string, string>>(new Map());
+  const writeGeneration = useRef(new Map<string, number>());
   const [connection, setConnection] = useState<PlaybackConnection | null>(null);
   const [connectionVisible, setConnectionVisible] = useState(false);
   const [probeUrl, setProbeUrl] = useState("");
@@ -392,7 +434,7 @@ export function SettingsScreen({
   const railRef = useRef<HTMLDivElement | null>(null);
   const activeServer = serverRegistry.active();
 
-  const allKeys = useMemo(() => [...Object.values(keysByCategory).flat().flatMap(group => group.keys), "ui.card_presentation", "ui.title_art", "ui.theme_music_enabled", "ui.theme_music_loop", "playback.subtitle_appearance", "playback.preferred_quality", "playback.max_bitrate_kbps", "playback.audio_language", "playback.buffering_quality_mode", "playback.next_up_prompt_seconds", "playback.intro_skip_mode", "playback.auto_play_next", "playback.auto_skip_credits", "playback.auto_skip_recap", "player.dolby_vision_enabled", "player.dv_profile7_hdr10_fallback", "player.match_frame_rate", "player.resume_rewind_seconds", "player.passout_threshold", "player.video_skip_back_seconds", "player.video_skip_forward_seconds", "player.audiobook_skip_back_seconds", "player.audiobook_skip_forward_seconds",
+  const allKeys = useMemo(() => [...Object.values(keysByCategory).flat().flatMap(group => group.keys), "ui.card_presentation", "ui.title_art", "ui.theme_music_enabled", "ui.theme_music_loop", "playback.subtitle_appearance", "playback.preferred_quality", "playback.max_bitrate_kbps", "playback.audio_language", "playback.buffering_quality_mode", "playback.next_up_prompt_seconds", "playback.intro_skip_mode", "playback.auto_play_next", "playback.auto_skip_credits", "playback.auto_skip_recap", "player.hdr_enabled", "player.dolby_vision_enabled", "player.dv_profile7_hdr10_fallback", "player.match_frame_rate", "player.resume_rewind_seconds", "player.passout_threshold", "player.video_skip_back_seconds", "player.video_skip_forward_seconds", "player.audiobook_skip_back_seconds", "player.audiobook_skip_forward_seconds",
     // Shown under Playback by hand (not from a contract group), so they must be loaded here too,
     // or both rows start as Off and a press can only ever turn them on.
     "catalog.hide_unwatched_episode_images", "catalog.hide_unwatched_episode_overviews"], []);
@@ -435,7 +477,10 @@ export function SettingsScreen({
         setLoadError("");
         setRetrying(false);
         setContract(loadedContract);
-        const resolved = new Map(Array.from(effective.entries()).map(([key, entry]) => [key, entry.value]));
+        if (loadedContract.definitions.some(definition => definition.key === SUBTITLE_BRIGHTNESS_KEY)) {
+          void getSubtitleBrightness(session).then(result => { if (alive && result.known) setBrightness({ value: result.value, deviceOnly: result.deviceOnly }); });
+        }
+        const resolved =new Map(Array.from(effective.entries()).map(([key, entry]) => [key, entry.value]));
         setSources(new Map(Array.from(effective.entries()).map(([key, entry]) => [key, entry.source ?? ""])));
         const local = readLocalSettings();
         for (const definition of loadedContract.definitions) {
@@ -447,6 +492,8 @@ export function SettingsScreen({
           if (!resolved.has(key) || resolved.get(key) == null) resolved.set(key, key in local && !loadedContract.definitions.some(definition => definition.key === key && !isClientLocal(definition)) ? local[key] : fallback);
         }
         setValues(resolved);
+        mirrorForPlayer(resolved);
+        for (const key of NEWER_KEYS) if (loadedContract.definitions.some(definition => definition.key === key)) void refreshPlaybackValue(key);
         for (const [key, item] of effective) if (item.suggested_values?.length) languageSuggestions.set(key, item.suggested_values);
         const appearance = effective.get("playback.subtitle_appearance")?.value;
         const parsedAppearance = typeof appearance === "string" ? (() => { try { return JSON.parse(appearance); } catch { return null; } })() : appearance;
@@ -513,6 +560,21 @@ export function SettingsScreen({
   }, []);
 
   useEffect(() => {
+    if (!confirmAccount) return;
+    const back = () => document.querySelector<HTMLElement>(`[data-setting-key="account-${confirmAccount.index}"]`)?.focus();
+    requestAnimationFrame(() => document.querySelector<HTMLElement>(".settings-confirm [data-tv-focusable='true']")?.focus());
+    const onKey = (event: KeyboardEvent) => {
+      if (!isBackKey(event)) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      setConfirmAccount(null);
+      requestAnimationFrame(back);
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [confirmAccount]);
+
+  useEffect(() => {
     if (!confirmSignOut) return;
     requestAnimationFrame(() => document.querySelector<HTMLElement>(".settings-confirm [data-tv-focusable='true']")?.focus());
     const onKey = (event: KeyboardEvent) => {
@@ -528,7 +590,7 @@ export function SettingsScreen({
 
   const definitions = useMemo(() => new Map((contract?.definitions ?? []).map(definition => [definition.key, definition])), [contract]);
 
-  async function save(definition: SettingDefinition, value: unknown) {
+  async function save(definition: SettingDefinition, value: unknown): Promise<boolean> {
     const previous = values.get(definition.key);
     setValues(current => new Map(current).set(definition.key, value));
     setError("");
@@ -537,14 +599,17 @@ export function SettingsScreen({
       if (value == null) delete local[definition.key];
       else local[definition.key] = value;
       writeLocalSettings(local);
-      return;
+      return true;
     }
     try {
       if (value == null) await clearSetting(session, definition);
       else await putSetting(session, definition, value);
+      mirrorForPlayer([[definition.key, value ?? DEVICE_DEFAULTS[definition.key]]]);
+      return true;
     } catch (reason) {
       setValues(current => new Map(current).set(definition.key, previous));
       setError(reason instanceof Error ? reason.message : "Could not save this setting.");
+      return false;
     }
   }
 
@@ -601,23 +666,36 @@ export function SettingsScreen({
     return key === "playback.preferred_quality" ? "Resolution" : key === "playback.max_bitrate_kbps" ? "Maximum Bitrate" : key === "playback.audio_language" ? "Audio Language" : key === "playback.buffering_quality_mode" ? "Lower quality when buffering" : key === "playback.next_up_prompt_seconds" ? "Show Next Up" : key === "playback.intro_skip_mode" ? "Skip Intros" : key.startsWith("player.video_skip_") || key.startsWith("player.audiobook_skip_") ? `${key.includes("audiobook") ? "Audiobooks" : "Video"} ${key.includes("back") ? "Skip Back" : "Skip Forward"}` : definitions.get(key)?.label ?? key;
   }
 
+  /** Bumped by every write, so a read that started before it can't overwrite what the viewer chose. */
+  function bumpWrite(key: string): number {
+    const next = (writeGeneration.current.get(key) ?? 0) + 1;
+    writeGeneration.current.set(key, next);
+    return next;
+  }
+
   async function refreshPlaybackValue(key: string) {
+    const started = writeGeneration.current.get(key) ?? 0;
     try {
       const effective = await getEffectiveSettings(session, [key]);
+      if ((writeGeneration.current.get(key) ?? 0) !== started) return;
       const entry = effective.get(key);
       setValues(current => new Map(current).set(key, entry?.value ?? DEVICE_DEFAULTS[key] ?? null));
+      mirrorForPlayer([[key, entry?.value ?? DEVICE_DEFAULTS[key]]]);
       setSources(current => new Map(current).set(key, entry?.source ?? ""));
     } catch { /* keep the optimistic value */ }
   }
 
-  async function savePlaybackSetting(definition: SettingDefinition, value: unknown) {
-    await savePlaybackSettingValue(definition, value);
+  /** Resolves true once the value is saved; a refused write has already put up its error. */
+  async function savePlaybackSetting(definition: SettingDefinition, value: unknown): Promise<boolean> {
+    const saved = await savePlaybackSettingValue(definition, value);
     // Version Auto follows the profile's Resolution (#199): pick up the new effective value.
     if (definition.key === "playback.preferred_quality") void loadPreferredResolution(session);
+    return saved;
   }
 
-  async function savePlaybackSettingValue(definition: SettingDefinition, value: unknown) {
+  async function savePlaybackSettingValue(definition: SettingDefinition, value: unknown): Promise<boolean> {
     const key = definition.key;
+    bumpWrite(key);
     if (layered(key)) {
       const previous = values.get(key);
       const previousSource = sources.get(key);
@@ -630,8 +708,9 @@ export function SettingsScreen({
         setValues(current => new Map(current).set(key, previous));
         setSources(current => new Map(current).set(key, previousSource ?? ""));
         setError(reason instanceof Error ? reason.message : "Could not save this setting.");
+        return false;
       }
-      return;
+      return true;
     }
     if (!definitions.has(key)) {
       const local = readLocalSettings();
@@ -639,18 +718,54 @@ export function SettingsScreen({
       else local[key] = value;
       writeLocalSettings(local);
       setValues(current => new Map(current).set(key, value));
-      return;
+      return true;
     }
-    await save(definition, value);
+    return save(definition, value);
   }
 
-  async function useProfileSetting(key: string) {
+  async function useProfileSetting(key: string): Promise<boolean> {
+    bumpWrite(key);
     try {
       await clearScopedSetting(session, key, "profile_device");
       await refreshPlaybackValue(key);
+      return true;
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Could not reset this setting.");
+      return false;
     }
+  }
+
+  /**
+   * Show Next Up with Off first, as on tvOS (silo-apple #1219), where the server has
+   * `playback.next_up_enabled`. Off writes that key; a time writes it on and the time, so a profile's
+   * Off can't hide this TV's choice. Use Profile Setting clears both. An older server keeps the
+   * plain list of times.
+   */
+  function openNextUpPicker() {
+    const seconds = definitions.get("playback.next_up_prompt_seconds")!;
+    const enabled = definitions.get("playback.next_up_enabled");
+    if (!enabled) { activate(seconds); return; }
+    const key = seconds.key;
+    const both = layered(key) && layered(enabled.key);
+    const lead: Choice[] = both ? [{ label: "Use profile setting", value: USE_PROFILE }] : [];
+    const choices: Choice[] = [...lead, { label: "Off", value: NEXT_UP_OFF, detail: "Episodes play to the end, then the player closes." }, ...choicesFor(seconds, contract!, values.get(key))];
+    const overridden = isDeviceOverridden(key) || isDeviceOverridden(enabled.key);
+    setPicker({
+      title: pickerTitle(key),
+      choices,
+      current: both && !overridden ? USE_PROFILE : values.get(enabled.key) === false ? NEXT_UP_OFF : values.get(key),
+      returnKey: key,
+      onPick: value => {
+        setPicker(null);
+        refocus(key);
+        // Each second write waits for the first, so a refused first write leaves both as they were.
+        if (value === USE_PROFILE) { void useProfileSetting(enabled.key).then(cleared => { if (cleared) void useProfileSetting(key); }); return; }
+        if (value === NEXT_UP_OFF) { void savePlaybackSetting(enabled, false); return; }
+        void savePlaybackSetting(enabled, true).then(async turnedOn => {
+          if (turnedOn && !(await savePlaybackSetting(seconds, value))) setError("Next Up is on, but the new time wasn't saved. Try again.");
+        });
+      }
+    });
   }
 
   function openLocalPicker(key: string, title: string, choices: Choice[]) {
@@ -684,10 +799,14 @@ export function SettingsScreen({
   }
 
   async function resetPlaybackOverrides() {
-    const scoped = contract ? contract.definitions.filter(definition => definition.allowed_scopes?.includes("profile_device") && allKeys.includes(definition.key)) : [];
+    const scoped = contract ? contract.definitions.filter(definition => definition.allowed_scopes?.includes("profile_device") && (allKeys.includes(definition.key) || NEWER_KEYS.includes(definition.key))) : [];
     try {
       for (const definition of scoped) {
-        if (isDeviceOverridden(definition.key)) await clearScopedSetting(session, definition.key, "profile_device");
+        bumpWrite(definition.key);
+        // A newer key is read on its own, and that read may have failed: confirm its source
+        // before deciding there is nothing to clear, or the reset would report success over it.
+        const source = sources.has(definition.key) ? sources.get(definition.key) : (await getEffectiveSettings(session, [definition.key])).get(definition.key)?.source;
+        if (source === "profile_device" || source === "device") await clearScopedSetting(session, definition.key, "profile_device");
       }
       const local = readLocalSettings();
       for (const key of ["player.force_hdr_passthrough", "player.true_black_bars", "player.resume_rewind_seconds", "player.passout_threshold"]) delete local[key];
@@ -707,6 +826,8 @@ export function SettingsScreen({
         if (!resolved.has(key) || resolved.get(key) == null) resolved.set(key, fallback);
       }
       setValues(resolved);
+      mirrorForPlayer(resolved);
+      for (const key of NEWER_KEYS) if (definitions.has(key)) await refreshPlaybackValue(key);
       setResetNotice("Now using your profile's settings.");
     } catch {
       setResetNotice("Couldn't confirm the change with the server. Try again later.");
@@ -783,12 +904,13 @@ export function SettingsScreen({
           {limitShown ? valueRow("playback-learned-limit", `Limited to ${rateLabel(limit!.kbps)} after buffering${shortDate(limit!.observed_at) ? ` on ${shortDate(limit!.observed_at)}` : ""}`, "Reset", () => void resetLearnedLimitRow()) : null}
           {learnedResetFailed ? <p className="settings-footer">Couldn't reset the limit. Try again.</p> : null}
           {definitions.has("playback.audio_language") ? valueRow("playback.audio_language", "Audio Language", describe(definitions.get("playback.audio_language")!, settingValue("playback.audio_language"), contract), () => activate(definitions.get("playback.audio_language")!)) : null}
+          {deviceToggle("player.hdr_enabled", "HDR")}
           {deviceToggle("player.dolby_vision_enabled", "Dolby Vision")}
           {dolbyOn ? deviceToggle("player.dv_profile7_hdr10_fallback", "Profile 7 HDR10 Fallback") : null}
           {deviceToggle("player.match_frame_rate", "Match Content Frame Rate")}
           {deviceToggle("player.force_hdr_passthrough", "Force HDR Passthrough")}
           {deviceToggle("player.true_black_bars", "True Black Bars")}
-          <p className="settings-footer">{qualityDescription(settingValue("playback.preferred_quality"), settingValue("playback.max_bitrate_kbps"))} Force HDR Passthrough allows HDR playback when this TV doesn't report support. It does not force the HDMI output into HDR; webOS may still convert the picture to SDR. Enable it only if you've confirmed your TV supports the source format. Unsupported formats may produce a black screen or incorrect colors. True Black Bars stops Silo from drawing the bars around the picture during playback. Try it if they look grey in HDR or Dolby Vision, and turn it off again if they get lighter or show a thin line.</p>
+          <p className="settings-footer">{qualityDescription(settingValue("playback.preferred_quality"), settingValue("playback.max_bitrate_kbps"))} HDR and Dolby Vision apply from the next title you start. With HDR off, Hopper stops telling Silo that this screen shows HDR. Force HDR Passthrough tells Silo this screen shows HDR10 and HLG even when the TV doesn't say so, so HDR titles aren't converted to SDR. It does not force the TV into HDR; webOS may still convert the picture to SDR. Turn it on only if you know your TV shows HDR. Otherwise HDR titles may look dark or washed out. True Black Bars stops Silo from drawing the bars around the picture during playback. Try it if they look grey in HDR or Dolby Vision, and turn it off again if they get lighter or show a thin line.</p>
         </section>
         {connectionVisible ? (
           <section className="settings-group">
@@ -801,15 +923,18 @@ export function SettingsScreen({
         ) : null}
         <section className="settings-group">
           <h3>Episodes</h3>
-          {deviceToggle("playback.auto_play_next", "Auto-Play Next Episode")}
-          {layered("playback.auto_play_next") && isDeviceOverridden("playback.auto_play_next") ? valueRow("use-profile-auto-play-next", "Use Profile Setting", "", () => void useProfileSetting("playback.auto_play_next")) : null}
-          {definitions.has("playback.next_up_prompt_seconds") ? valueRow("playback.next_up_prompt_seconds", "Show Next Up", nextUpPromptLabel(settingValue("playback.next_up_prompt_seconds")), () => activate(definitions.get("playback.next_up_prompt_seconds")!)) : null}
+          {settingValue("playback.next_up_enabled") === false ? null : <>
+            {deviceToggle("playback.auto_play_next", "Auto-Play Next Episode")}
+            {layered("playback.auto_play_next") && isDeviceOverridden("playback.auto_play_next") ? valueRow("use-profile-auto-play-next", "Use Profile Setting", "", () => void useProfileSetting("playback.auto_play_next")) : null}
+          </>}
+          {definitions.has("playback.next_up_prompt_seconds") ? valueRow("playback.next_up_prompt_seconds", "Show Next Up", definitions.has("playback.next_up_enabled") && settingValue("playback.next_up_enabled") === false ? "Off" : nextUpPromptLabel(settingValue("playback.next_up_prompt_seconds")), openNextUpPicker) : null}
           {definitions.has("playback.intro_skip_mode") ? valueRow("playback.intro_skip_mode", "Skip Intros", describe(definitions.get("playback.intro_skip_mode")!, settingValue("playback.intro_skip_mode"), contract), () => activate(definitions.get("playback.intro_skip_mode")!)) : null}
           {deviceToggle("playback.auto_skip_credits", "Skip Credits")}
           {layered("playback.auto_skip_credits") && isDeviceOverridden("playback.auto_skip_credits") ? valueRow("use-profile-auto-skip-credits", "Use Profile Setting", "", () => void useProfileSetting("playback.auto_skip_credits")) : null}
           {valueRow("player.resume_rewind_seconds", "Rewind on Resume", resumeRewindLabel(settingValue("player.resume_rewind_seconds")), () => openLocalPicker("player.resume_rewind_seconds", "Rewind on Resume", RESUME_REWIND_OPTIONS.map(seconds => ({ label: resumeRewindLabel(seconds), value: seconds }))))}
           {valueRow("player.passout_threshold", "Still Watching Prompt", passOutThresholdLabel(settingValue("player.passout_threshold")), () => openLocalPicker("player.passout_threshold", "Still Watching Prompt", PASS_OUT_OPTIONS.map(count => ({ label: passOutThresholdLabel(count), value: count }))))}
-          <p className="settings-footer">Rewind on Resume skips back when you return to a partly watched title. Still Watching Prompt sets how many episodes play in a row before Silo asks whether you're still watching.</p>
+          {toggleRow("missing-episodes", "Show Missing Episodes", missingEpisodes, () => { const next = !missingEpisodes; setMissingEpisodes(next); setShowMissingEpisodes(next); })}
+          <p className="settings-footer">Rewind on Resume skips back when you return to a partly watched title. Still Watching Prompt sets how many episodes play in a row before Silo asks whether you're still watching. Show Missing Episodes adds episodes that aired but aren't in your library to a series' episode row, where the server lists them; upcoming episodes show either way. Kept on this TV.</p>
         </section>
         <section className="settings-group">
           <h3>Spoilers</h3>
@@ -1109,6 +1234,54 @@ export function SettingsScreen({
     } catch (reason) { setError(reason instanceof Error ? reason.message : "Could not reset subtitle appearance."); }
   }
 
+  async function saveBrightness(value: SubtitleBrightness, focusKey: string) {
+    if (!brightness) return;
+    const previous = brightness;
+    setBrightness({ ...brightness, value });
+    try { await putSubtitleBrightness(session, value, brightness.deviceOnly); }
+    catch { setBrightness(previous); setError("Couldn't save subtitle brightness. Try again."); }
+    refocus(focusKey);
+  }
+  function pickBrightness(range: SubtitleRange) {
+    if (!brightness) return;
+    setBrightnessRange(range);
+    const current = brightness.value[range];
+    const returnKey = `subtitle-brightness-${range}`;
+    setPicker({ title: `${SUBTITLE_RANGE_LABELS[range]} Brightness`, choices: brightnessChoices(current).map(value => ({ label: `${value}%`, value })), current, returnKey, onPick: value => { setPicker(null); void saveBrightness({ ...brightness.value, [range]: Number(value) }, returnKey); } });
+  }
+  async function toggleBrightnessDeviceOnly() {
+    if (!brightness) return;
+    try {
+      if (!brightness.deviceOnly) {
+        await putSubtitleBrightness(session, brightness.value, true);
+        setBrightness({ ...brightness, deviceOnly: true });
+      } else {
+        // Back to the profile's brightness, which may differ from this TV's.
+        await clearDeviceSubtitleBrightness(session);
+        const restored = await getSubtitleBrightness(session);
+        setBrightness({ value: restored.value, deviceOnly: restored.deviceOnly });
+      }
+    } catch { setError("Couldn't save subtitle brightness. Try again."); }
+  }
+
+  /** Brightness per dynamic range (#262), laid out as Android TV's: the preview follows the focused range. */
+  function renderSubtitleBrightness() {
+    if (!brightness) return null;
+    // "Use Device Settings" draws the TV's own caption style, at full brightness.
+    const enabled = !subtitleMatchesDevice;
+    const pv = previewAppearance ?? subtitleAppearance;
+    const percent = enabled ? brightness.value[brightnessRange] : 100;
+    const rowProps = (key: string, extra = "") => ({ "data-tv-focusable": enabled ? "true" : undefined, "data-setting-key": key, disabled: !enabled, className: `option-row settings-row${extra}${enabled ? "" : " is-dim"}` });
+    const canReset = enabled && !isDefaultBrightness(brightness.value);
+    return <><section className="settings-group"><h3>Brightness</h3>
+      <div className="subtitle-settings-preview subtitle-brightness-preview"><span className="subtitle-preview-range">{SUBTITLE_RANGE_LABELS[brightnessRange]}</span><span style={{ color: dimmedRgba(pv.fontColor, percent, pv.textOpacity), fontFamily: pv.fontFamily, fontSize: "1.5rem" }}>Subtitles will look like this</span></div>
+      {SUBTITLE_RANGES.map(range => <button key={range} {...rowProps(`subtitle-brightness-${range}`)} onFocus={() => setBrightnessRange(range)} onClick={() => pickBrightness(range)}><span>{SUBTITLE_RANGE_LABELS[range]} Brightness</span><strong>{brightness.value[range]}%</strong></button>)}
+      <button {...rowProps("subtitle-brightness-device-only", ` settings-toggle${brightness.deviceOnly ? " is-on" : ""}`)} aria-pressed={brightness.deviceOnly} onClick={() => void toggleBrightnessDeviceOnly()}><span>Only on This Device</span><strong aria-hidden="true">{brightness.deviceOnly ? "On" : "Off"}</strong></button>
+      <button data-tv-focusable={canReset ? "true" : undefined} data-setting-key="subtitle-brightness-reset" disabled={!canReset} className={`option-row settings-row settings-destructive${canReset ? "" : " is-dim"}`} onClick={() => void saveBrightness(DEFAULT_SUBTITLE_BRIGHTNESS, `subtitle-brightness-${brightnessRange}`)}><span>Reset Brightness</span></button>
+    </section>
+    <p className="settings-footer">Dims subtitles without making them transparent. Subtitles the server draws into the picture aren't dimmed. {brightness.deviceOnly ? "Brightness is saved only on this device. Other devices use the profile’s settings." : "Brightness is saved for this profile on all devices."}</p></>;
+  }
+
   function renderSubtitleAppearance() {
     if (!appearanceDefinition) return null;
     const a = subtitleAppearance;
@@ -1207,18 +1380,59 @@ export function SettingsScreen({
     );
   }
 
+  /**
+   * Settings → Accounts (#181, Android TvAccountsScreen): each saved server with its accounts.
+   * OK on an account asks to sign out of it; Change Account and Manage Servers follow.
+   */
+  function renderAccounts() {
+    let index = 0;
+    const servers = serverRegistry.all();
+    return (
+      <>
+        {servers.map(server => (
+          <section className="settings-group" key={server.id}>
+            <h3>{server.name}</h3>
+            {server.id === activeServer?.id && session.serverUrl && server.name !== session.serverUrl ? <div className="option-row settings-static"><span>Address</span><strong>{session.serverUrl}</strong></div> : null}
+            {server.accounts.length ? server.accounts.map(account => {
+              const at = index++;
+              const current = server.id === activeServer?.id && account.id === server.activeAccountId;
+              return (
+                <button key={account.id} data-tv-focusable="true" data-setting-key={`account-${at}`} className="option-row settings-row" onClick={() => setConfirmAccount({ server, account, index: at })}>
+                  <span>{account.username || "Account"}{current ? " (current)" : account.session ? "" : " (sign in again)"}</span><strong>Sign Out</strong>
+                </button>
+              );
+            }) : <div className="option-row settings-static"><span>No accounts signed in</span></div>}
+          </section>
+        ))}
+        <section className="settings-group">
+          <button data-tv-focusable="true" className="option-row settings-row" onClick={onChangeAccount}><span>Change Account</span></button>
+          <button data-tv-focusable="true" className="option-row settings-row" onClick={onChangeServer}><span>Manage Servers</span></button>
+        </section>
+      </>
+    );
+  }
+
+  function signOutConfirmed() {
+    if (!confirmAccount) return;
+    const { server, account, index } = confirmAccount;
+    setConfirmAccount(null);
+    onSignOutAccount(server, account);
+    setAccountsVersion(version => version + 1);
+    requestAnimationFrame(() => {
+      const next = document.querySelector<HTMLElement>(`[data-setting-key="account-${index}"]`)
+        ?? document.querySelector<HTMLElement>(`[data-setting-key="account-${index - 1}"]`)
+        ?? document.querySelector<HTMLElement>(`[data-settings-category="server"]`);
+      next?.focus({ preventScroll: true });
+    });
+  }
+
   let pane;
   if (category === "diagnostics") {
     pane = renderDiagnosticsPane();
   } else if (category === "server") {
     pane = (
       <>
-        <section className="settings-group">
-          <h3>Active Server</h3>
-          <div className="option-row settings-static"><span>Server</span><strong>{activeServer?.name || "Not configured"}</strong></div>
-          {session.serverUrl && activeServer?.name !== session.serverUrl ? <div className="option-row settings-static"><span>Address</span><strong>{session.serverUrl}</strong></div> : null}
-          <button data-tv-focusable="true" className="option-row settings-row" onClick={onChangeServer}><span>Manage Servers</span></button>
-        </section>
+        {renderAccounts()}
         {renderPhoneRemote()}
         <section className="settings-group">
           <h3>About</h3>
@@ -1238,7 +1452,7 @@ export function SettingsScreen({
       </section>
     ) : <LoadingState />;
   } else if (category === "subtitles") {
-    pane = <>{renderGroups(keysByCategory.subtitles)}{renderSubtitleAppearance()}</>;
+    pane = <>{renderGroups(keysByCategory.subtitles)}{renderSubtitleAppearance()}{renderSubtitleBrightness()}</>;
   } else if (category === "general") {
     pane = <>{renderProfileLaunch()}{renderHomeSections()}{renderAccent()}{renderCardPresentation()}{renderTitleArt()}{renderThemeMusic()}{renderScreensaver()}{renderGroups(keysByCategory.general)}</>;
   } else {
@@ -1415,6 +1629,19 @@ export function SettingsScreen({
             <div className="settings-confirm-actions">
               <TvButton className="secondary" onClick={() => { setConfirmSubtitleReset(false); refocus("subtitle-appearance-reset"); }}>Cancel</TvButton>
               <TvButton className="destructive" autoFocus onClick={() => { setConfirmSubtitleReset(false); void resetSubtitleAppearance(); refocus("subtitle-appearance-reset"); }}>Reset</TvButton>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {confirmAccount ? (
+        <div className="details-more-scrim" data-modal="true" onClick={() => setConfirmAccount(null)}>
+          <div className="details-more settings-confirm" role="alertdialog" aria-label="Sign out" onClick={event => event.stopPropagation()}>
+            <h2>Sign out of {confirmAccount.account.username || "this account"}?</h2>
+            <p>It is removed from this TV, with what the TV kept for its profiles. Its profiles and watch history stay on {confirmAccount.server.name}.</p>
+            <div className="settings-confirm-actions">
+              <TvButton className="secondary" onClick={() => { const at = confirmAccount.index; setConfirmAccount(null); requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-setting-key="account-${at}"]`)?.focus()); }}>Cancel</TvButton>
+              <TvButton className="destructive" autoFocus onClick={signOutConfirmed}>Sign out</TvButton>
             </div>
           </div>
         </div>

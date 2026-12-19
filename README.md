@@ -29,7 +29,7 @@ Hopper is an independent, community-built client. It is not affiliated with or e
 | --- | --- | --- | --- |
 | LG Content Store | In review (resubmitted 23 November 2026) | 1.0.518 | Waiting for LG's QA. The first submission, 1.0.388, was returned by LG's pretest for how the file was registered |
 | GitHub Releases (IPK) | Available | 1.0.561 | [Latest release](https://github.com/wjbeckett/hopper-webos/releases/latest), sideload with LG Developer Mode |
-| Build from source | Available | 1.0.x (every build has its own number) | Sideload with LG Developer Mode |
+| Build from source | Available | 1.2.x (every build has its own number) | Sideload with LG Developer Mode |
 
 ## Screenshots
 
@@ -47,7 +47,7 @@ Hopper is an independent, community-built client. It is not affiliated with or e
 - Phone pairing: the TV advertises itself on your network over mDNS. In the Silo phone app, choose "Sign in on TV" and pick the TV. The phone sends the server and approves the sign-in, so there's nothing to type with the remote. This is the first screen whenever the TV is signed out; a button on it leads to code sign-in.
 - Sign in with a QR code or a code on another device, or with a username and password. If your server allows it, create an account on the TV with an invite code.
 - First-run setup for a brand-new Silo server.
-- Several saved servers, with switching and removal.
+- Several accounts, on one server or several: Change Account in the profile menu switches between them, and Settings → Accounts signs out of any of them. Signing out clears what the TV kept for that account's profiles and ends the session on the server; if the server can't be reached or doesn't accept the sign-out, the account still leaves the TV but its session may stay open on the server.
 
 **Profiles**
 - "Who's watching?" profile picker with PIN-protected profiles.
@@ -58,8 +58,9 @@ Hopper is an independent, community-built client. It is not affiliated with or e
 - Continue Watching with a time-left ring. It updates live when you watch on another device.
 - Movies, TV, music and audiobook libraries, each opened on its own from the top menu (pick the library, then Recommended, Browse, Collections and so on), with sorting, filters, an A–Z jump bar, collections and shuffle. Music libraries can also be browsed by genre.
 - Details pages with cast and crew, trailers and extras, facts, related titles and theme music. When the server has AI translation set up, a description in another language can be translated, on Details and Series pages and, automatically, for episodes.
-- Series pages with season tabs, episode rails and spoiler protection for unwatched episodes.
-- Search, calendar, watchlist, favorites, history and media requests. Requests are in the profile menu, where you can also remove a request that failed; a household manager can turn requests off for one profile. Home and library pages show rows of collections when the server has them. Rate movies and series with stars, and mark titles Not Interested from the For You and Recommended pages to tune your recommendations. Movie box sets show on a movie's page and in search, with a page of their own, and a title's page lists the other collections it's in.
+- Series pages with season tabs, episode rails and spoiler protection for unwatched episodes. Where the server lists them, upcoming episodes show in the row too. Missing episodes can be added to the row in Settings → Playback; a long run of them folds into one card, and a missing episode can request its season (or follow someone else's request for it) when requests are on.
+- Audiobook pages with a Chapters list (a book's files, for a book of several), other narrations of the same book, the rest of its series, more by the author and similar books, when the server has that information.
+- Search, calendar, watchlist, favorites, history and media requests. Requests are in the profile menu, where you can also remove a request that failed; a household manager can turn requests off for one profile. Home and library pages show rows of collections when the server has them. Rate movies and series with stars, and mark titles Not Interested from the For You and Recommended pages to tune your recommendations. Movie box sets show on a movie's page and in search, with a page of their own, and a title's page lists the other collections it's in. Add a movie or series to one of your own collections, or take it out, from More → Add to Collection on its page.
 - Hold OK on a card for quick actions: mark watched, favorite and watchlist.
 - Poster badges for resolution, HDR, audio, ratings and more, following the card overlay settings on your Silo server. Settings → General → Poster Badges turns them off for the profile.
 - An accent colour on progress bars and switches, with a soft glow of it behind the screens: your server's, set by its admin, or one each profile picks for itself in Settings → General.
@@ -67,23 +68,24 @@ Hopper is an independent, community-built client. It is not affiliated with or e
 **Playback**
 - Silo decides direct play, remux or transcode for each file, based on what the TV can play.
 - HLS playback with resume, seek previews (trickplay), chapter markers, and skip intro and credits.
-- Up Next with an auto-play countdown, "Still watching?" prompts and shuffle.
-- Audio, subtitle, version and quality switching while you watch.
+- Up Next with an auto-play countdown, "Still watching?" prompts and shuffle. Up Next can be turned off in Settings → Playback → Show Next Up, where the server supports it.
+- Audio, subtitle and quality switching while you watch. The version is picked on the title's page, in Playback Options, before you press Play.
 - Titles with several editions open on the cut Silo recommends (the one you last watched, else the standard cut), so every Silo app opens the same one; Playback Options switches between them.
 - With several files of a title, Auto opens the best one up to your profile's Resolution setting (Settings → Playback).
-- MP4 and MKV files the TV can open (H.264 or HEVC, HDR10 and HDR10+ included, with AAC, Dolby Digital or Dolby Digital Plus audio) play directly, so the server only sends the file. DTS audio plays directly too where the TV reports that it can play it. Other audio such as TrueHD, a non-default audio track or an image subtitle plays over HLS.
+- MP4 and MKV files the TV can open (H.264 or HEVC, HDR10 and HDR10+ included, with AAC, Dolby Digital or Dolby Digital Plus audio) play directly, so the server only sends the file. DTS audio plays directly too where the TV reports that it can play it. Other audio such as TrueHD, or an image subtitle, plays over HLS. Choosing another audio track in a file that plays directly switches at once, with no new stream, when the TV can decode that track.
 - On a slow connection, quality lowers when playback keeps buffering (or asks first, per the "Lower quality when buffering" setting), with an option to restore it.
-- Subtitle appearance, sync and online search (when the server has a subtitle provider), plus AI subtitle translation where the server supports it.
-- Sleep timer, audio delay, and HDR / Dolby Vision options.
+- Subtitle appearance, sync and online search (when the server has a subtitle provider), plus AI subtitle translation where the server supports it. Subtitle brightness can be set separately for SDR, HDR and Dolby Vision on recent Silo servers. Secondary subtitles show a second text track under the main one, for example the original language with a translation.
+- Sleep timer and audio delay in the player. HDR and Dolby Vision are switched on or off in Settings → Playback.
 - Dolby Digital and Dolby Digital Plus audio is sent to the TV untouched, so the TV can pass it to a soundbar or receiver. If the stream fails, playback starts again where it stopped, and the server converts the audio if it fails a second time.
 
 **Built for the TV**
-- Phone remote: the Silo phone app on the same network finds the TV and controls what's playing (play, pause, seek, audio and subtitles, quality, mute, next episode), and can start a title on the TV. A title started from a phone on another profile plays as that profile, once the phone approves it, and the TV shows "Playing as <profile> · From <phone>". If another profile's title is playing, the phone asks before replacing it. The TV has to be showing Hopper, with a profile open. The first time a phone connects, the TV asks whether to allow it; Settings → Server lists the allowed phones, and you can forget one there.
+- Phone remote: the Silo phone app on the same network finds the TV and controls what's playing (play, pause, seek, audio and subtitles, quality, mute, next episode), and can start a title on the TV. A title started from a phone on another profile plays as that profile, once the phone approves it, and the TV shows "Playing as <profile> · From <phone>". If another profile's title is playing, the phone asks before replacing it. The TV has to be showing Hopper, with a profile open. The first time a phone connects, the TV asks whether to allow it; Settings → Accounts lists the allowed phones, and you can forget one there.
 - Every screen works with arrows, OK and Back on the LG remote, and the remote's media keys control playback.
 - The Magic Remote pointer works too: point at a control to select it, use the arrows at the ends of a row to see more of it, scroll with the wheel, and click the timeline to seek.
 - Press Home during a video and Hopper stops it with its position saved; when you come back you're on its page, ready to resume.
 - Text sized to be read from the sofa: at least 20 px at the default size, as LG recommends, with larger descriptions. A larger text size chosen in the profile's appearance settings on the server is followed.
 - An animated startup splash, and performance tuning for older webOS TVs.
+- The time of day in the top bar, beside your profile.
 - A screensaver when the TV sits idle: artwork from your library, with each title's name revealed a few seconds later, so you can guess it first. Settings → General → Screensaver sets the delay or turns it off.
 - If the server can't be reached, Hopper says so, keeps trying, and carries on when it answers: screens load again and a video resumes where it stopped. If the server ends your sign-in, you return to the sign-in screen for the same server.
 - Settings for General, Playback, Subtitles, Diagnostics and Server, laid out like the official Android TV client.
@@ -92,7 +94,7 @@ Hopper is an independent, community-built client. It is not affiliated with or e
 
 ## Known limitations
 
-- **Music and audiobooks** play in the video player, with a now-playing view (cover art, title and progress) in place of a picture. There is no queue, artist or album view, because Silo doesn't offer that information to apps yet. Multi-part books don't have one continuous timeline yet, and bookmarks are missing.
+- **Music and audiobooks** play in the video player, with a now-playing view (cover art, title and progress) in place of a picture. There is no queue, artist or album view, because Silo doesn't offer that information to apps yet. A book made of several files plays its parts in order and resumes in the right part, but the progress bar and chapters cover only the part that is playing, and bookmarks are missing.
 - **TV models:** Hopper needs webOS 6 (2021 TVs) or later. Playback has been tested on one LG TV (webOS 22). Other webOS versions and codecs haven't been fully tested, and webOS 6 hasn't been tried on a TV yet.
 - **Phone remote:** the phone can't open Hopper on the TV, and can't start a title while the TV shows the profile picker or uses a different Silo server. The connection between phone and TV isn't encrypted, as with Silo's other TV apps.
 - **Connection errors:** the connection-lost and signed-out screens have been tested in a desktop browser only, not yet on a TV.

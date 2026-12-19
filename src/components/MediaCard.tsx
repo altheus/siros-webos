@@ -1,3 +1,4 @@
+import { cardSpeech } from "../core/cardSpeech";
 import { memo, useContext, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { isFavorite, setFavorite, setNotInterested, setWatched } from "../api/silo";
@@ -32,6 +33,7 @@ type Props = {
 };
 
 function subtitle(item: SiloItem) {
+  if (item.CardCaption) return item.CardCaption;
   // A row of collections (#170): how many titles the collection holds.
   if (item.CollectionCard) return `${item.CollectionCard.itemCount} ${item.CollectionCard.itemCount === 1 ? "title" : "titles"}`;
   // A movie box set (#171): what it is and how many films it holds.
@@ -49,6 +51,7 @@ export const MediaCard = memo(function MediaCard({ session, item, image, onOpen,
   const [live, setLive] = useState(item);
   const progress = Math.max(0, Math.min(100, live.UserData?.PlayedPercentage ?? 0));
   const watched = live.UserData?.Played === true || progress >= 100;
+  const metaText = caption ?? (browse ? live.ProductionYear || "" : subtitle(live));
   const [menuOpen, setMenuOpen] = useState(false);
   const [menuFavorite, setMenuFavorite] = useState(false);
 
@@ -143,7 +146,7 @@ export const MediaCard = memo(function MediaCard({ session, item, image, onOpen,
       data-media-id={item.Id}
       className={`media-card ${landscape ? "landscape" : ""} ${watched ? "watched" : ""} ${browse ? "browse" : ""} ${browse && (square ?? item.Type === "AudioBook") ? "square" : ""}`}
       onClick={onOpen}
-      aria-label={item.Name}
+      aria-label={cardSpeech(live.Name, metaText, watched, progress)}
     >
       <div className="media-card-art">
         <ArtworkImage
@@ -161,7 +164,7 @@ export const MediaCard = memo(function MediaCard({ session, item, image, onOpen,
         ) : null}
       </div>
       <div className="media-card-title">{live.Name}</div>
-      <div className="media-card-meta">{caption ?? (browse ? live.ProductionYear || "" : subtitle(live))}</div>
+      <div className="media-card-meta">{metaText}</div>
     </button>
     {menuOpen ? createPortal(
       <div className="details-more-scrim" data-modal="true" onClick={() => { setMenuOpen(false); requestAnimationFrame(() => cardRef.current?.focus({ preventScroll: true })); }}>

@@ -20,7 +20,7 @@ vi.mock("../core/secureStore", () => {
 const { getCatalogItem, refreshSession } = await import("./silo");
 const { serverRegistry } = await import("../core/serverRegistry");
 const { subscribeSessionExpired } = await import("./connection");
-const { logoutTemporary } = await import("./deviceLogin");
+const { logoutSession } = await import("./deviceLogin");
 const { settleTemporaryRefresh } = await import("./silo");
 
 const SERVER = "https://silo.test";
@@ -71,6 +71,25 @@ describe("catalog items", () => {
     fetchMock.mockResolvedValueOnce(json({ content_id: "movie-2", type: "movie", title: "Untouched" }));
     expect((await getCatalogItem(session, "movie-2")).UserData).toBeUndefined();
   });
+
+  it("reads an audiobook's series, other narrations and related books (#305)", async () => {
+    const session = signedIn();
+    fetchMock.mockResolvedValueOnce(json({
+      content_id: "book-2", type: "audiobook", title: "Book Two",
+      audiobook: {
+        authors: [{ name: "A. Writer" }],
+        series: { name: "The Saga", entries: [{ content_id: "book-1", title: "Book One", series_index: 1, played: true }, { content_id: "book-2", title: "Book Two", series_index: 2, progress_ratio: 0.25 }] },
+        other_narrations: [{ content_id: "book-2b", title: "Book Two", year: 2020, narrators: [{ name: "B. Voice" }, { name: "C. Voice" }] }],
+        related: { also_by_author: [{ content_id: "other", title: "Other Book", year: 2019 }], similar: [] }
+      }
+    }));
+    const item = await getCatalogItem(session, "book-2");
+    expect(item.AudiobookSeriesName).toBe("The Saga");
+    expect(item.AudiobookSeriesItems?.map(book => [book.Id, book.CardCaption, book.UserData?.Played, book.UserData?.PlayedPercentage])).toEqual([["book-1", "Book 1", true, undefined], ["book-2", "Book 2", false, 25]]);
+    expect(item.AudiobookNarrations?.[0]).toMatchObject({ Id: "book-2b", Type: "AudioBook", CardCaption: "Narrated by B. Voice, C. Voice" });
+    expect(item.AudiobookAlsoByAuthor?.[0]).toMatchObject({ Id: "other", CardCaption: "Audiobook · 2019" });
+    expect(item.AudiobookSimilar).toEqual([]);
+  });
 });
 
 describe("sign-in refresh", () => {
@@ -101,6 +120,19 @@ describe("sign-in refresh", () => {
     expect(copy.refreshToken).toBe("refresh-2");
   });
 
+  it("a refused refresh for an account no longer in use leaves the active account signed in (#181)", async () => {
+    const older = signedIn();
+    const current = signedIn();
+    const expired = vi.fn();
+    const stop = subscribeSessionExpired(expired);
+    fetchMock.mockResolvedValueOnce(new Response("", { status: 401 }));
+    await expect(refreshSession(older)).rejects.toThrow("AUTH_EXPIRED");
+    stop();
+    expect(expired).toHaveBeenCalledWith(SERVER, older.userId);
+    expect(serverRegistry.active()?.session).toMatchObject({ userId: current.userId, refreshToken: "refresh-1" });
+    expect(serverRegistry.sessionFor(SERVER, older.userId)).toBeUndefined();
+  });
+
   it("ends the sign-in when the server refuses the refresh token, and keeps the server", async () => {
     const session = signedIn();
     const expired = vi.fn();
@@ -108,7 +140,7 @@ describe("sign-in refresh", () => {
     fetchMock.mockResolvedValueOnce(new Response("", { status: 401 }));
     await expect(refreshSession(session)).rejects.toThrow("AUTH_EXPIRED");
     stop();
-    expect(expired).toHaveBeenCalledWith(SERVER);
+    expect(expired).toHaveBeenCalledWith(SERVER, session.userId);
     expect(serverRegistry.active()?.url).toBe(SERVER);
     expect(serverRegistry.active()?.session).toBeUndefined();
   });
@@ -194,7 +226,7 @@ describe("a borrowed sign-in (#156)", () => {
       .mockResolvedValueOnce(new Response("", { status: 401 }))
       .mockResolvedValueOnce(json({ access_token: "phone-access-2", refresh_token: "phone-refresh-2" }))
       .mockResolvedValueOnce(new Response(null, { status: 204 }));
-    await logoutTemporary(session);
+    await logoutSession(session);
     expect(fetchMock).toHaveBeenCalledTimes(3);
     expect(String(fetchMock.mock.calls[1][0])).toContain("/api/v2/auth/refresh");
     expect(String(fetchMock.mock.calls[2][0])).toContain("/api/v2/auth/logout");
@@ -211,7 +243,33 @@ describe("a borrowed sign-in (#156)", () => {
     expect(await refreshing).toMatchObject({ message: "AUTH_EXPIRED" });
     expect(lane).toMatchObject({ accessToken: "phone-access-2", refreshToken: "phone-refresh-2" });
     fetchMock.mockResolvedValueOnce(new Response(null, { status: 204 }));
-    await logoutTemporary({ ...session, accessToken: lane.accessToken, refreshToken: lane.refreshToken });
+    await logoutSession({ ...session, accessToken: lane.accessToken, refreshToken: lane.refreshToken });
     expect(fetchMock.mock.calls[1][1].headers).toMatchObject({ Authorization: "Bearer phone-access-2" });
+  });
+  it("signing out of an account with no access token renews it once, lists its profiles and logs out (#181)", async () => {
+    const session = signedIn({ accessToken: "" });
+    serverRegistry.removeAccount(SERVER, session.userId);
+    fetchMock
+      .mockResolvedValueOnce(new Response(null, { status: 401 }))
+      .mockResolvedValueOnce(json({ access_token: "access-2", refresh_token: "refresh-2" }))
+      .mockResolvedValueOnce(json({ items: [{ id: "p1" }, { id: 7 }] }))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }));
+    const listed: string[][] = [];
+    await logoutSession(session, { onProfiles: ids => listed.push(ids) });
+    expect(listed).toEqual([["p1", "7"]]);
+    expect(fetchMock.mock.calls.map(call => String(call[0]).replace(SERVER, ""))).toEqual(["/api/v2/profiles", "/api/v2/auth/refresh", "/api/v2/profiles", "/api/v2/auth/logout"]);
+    expect(fetchMock.mock.calls[3][1].headers).toMatchObject({ Authorization: "Bearer access-2" });
+    // Nothing is saved: the account stays removed.
+    expect(serverRegistry.sessionFor(SERVER, session.userId)).toBeUndefined();
+  });
+
+  it("hands over the profile IDs even when the logout fails", async () => {
+    const session = signedIn();
+    fetchMock
+      .mockResolvedValueOnce(json({ items: [{ id: "p1" }, { id: "p2" }] }))
+      .mockResolvedValueOnce(new Response(null, { status: 503 }));
+    const listed: string[][] = [];
+    await expect(logoutSession(session, { onProfiles: ids => listed.push(ids) })).rejects.toThrow("/auth/logout: 503");
+    expect(listed).toEqual([["p1", "p2"]]);
   });
 });

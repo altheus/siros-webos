@@ -51,8 +51,20 @@ export function dtsAudioDetail() {
 
 type DecodingInfo = (config: unknown) => Promise<{ supported: boolean }>;
 
-/** Asks the browser once, at launch. Safe to call where nothing answers. */
-export async function probeDtsAudio(): Promise<void> {
+let probing: Promise<void> | null = null;
+
+/** Asks the browser once, at launch; later calls share the first answer. Safe to call where nothing answers. */
+export function probeDtsAudio(): Promise<void> {
+  if (!probing) probing = runProbe();
+  return probing;
+}
+
+/** Waits for the probe, at most `timeoutMs`, so the first playback request knows whether DTS is claimed. */
+export function dtsAudioReady(timeoutMs = 1000): Promise<void> {
+  return Promise.race([probeDtsAudio(), new Promise<void>(resolve => window.setTimeout(resolve, timeoutMs))]);
+}
+
+async function runProbe(): Promise<void> {
   try {
     const video = document.createElement("video");
     canPlay = Object.fromEntries(DTS_TYPES.map(([label, mime]) => [label, video.canPlayType(mime)]));

@@ -9,13 +9,15 @@ name: Release
 #      (scripts/release-notes.mjs);
 #   4. creates a DRAFT release v<version> with the IPK and SHA256SUMS attached.
 # Review the draft, fill in Highlights, and publish it: publishing creates the tag on the commit
-# that was built. See docs/MAINTAINING.md, "Releases".
+# that was built. With "pre-release" ticked it is a release candidate ("Hopper 1.2.600 RC 1");
+# once one has been tested, the Promote workflow makes that same build the release.
+# See docs/MAINTAINING.md, "Releases".
 
 on:
   workflow_dispatch:
     inputs:
       prerelease:
-        description: Mark the release as a pre-release (a test build, not one for the LG Content Store)
+        description: Release candidate (a pre-release for testing; promote it once tested)
         type: boolean
         default: false
 
@@ -73,16 +75,19 @@ jobs:
         run: sha256sum *.ipk > SHA256SUMS && cat SHA256SUMS
 
       - name: Release notes
-        run: node scripts/release-notes.mjs --version "${{ steps.version.outputs.version }}" --ipk "$(basename "${{ steps.version.outputs.ipk }}")" > release-notes.md && cat release-notes.md
+        run: node scripts/release-notes.mjs --version "${{ steps.version.outputs.version }}" --ipk "$(basename "${{ steps.version.outputs.ipk }}")" ${{ inputs.prerelease && '--prerelease' || '' }} > release-notes.md && cat release-notes.md
         env:
           GH_TOKEN: ${{ github.token }}
 
       - name: Draft the release
         run: |
+          title="Hopper ${{ steps.version.outputs.version }}"
+          candidate="$(sed -n 's/.*\*\*Release candidate \([0-9]*\)\..*/\1/p' release-notes.md | head -n 1)"
+          if [ -n "$candidate" ]; then title="$title RC $candidate"; fi
           gh release create "v${{ steps.version.outputs.version }}" \
             --draft \
             --target "$GITHUB_SHA" \
-            --title "Hopper ${{ steps.version.outputs.version }}" \
+            --title "$title" \
             --notes-file release-notes.md \
             ${{ inputs.prerelease && '--prerelease' || '' }} \
             "${{ steps.version.outputs.ipk }}" release/SHA256SUMS

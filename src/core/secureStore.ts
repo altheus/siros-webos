@@ -1,7 +1,7 @@
 /**
  * Keeps sign-in secrets out of readable storage.
  *
- * Each server's refresh token and profile token are encrypted with AES-GCM (WebCrypto) and
+ * Each account's refresh token and profile token are encrypted with AES-GCM (WebCrypto) and
  * the result is stored in localStorage. The key is generated on the TV as non-extractable
  * and kept in IndexedDB, which can hold a CryptoKey object: its raw bytes can never be read
  * out, not even from the inspector, so a copy of localStorage alone is useless. The access

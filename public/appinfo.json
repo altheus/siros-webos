@@ -14,10 +14,16 @@
   "splashColor": "#0B0C10",
   "appDescription": "A TV client for your Silo media server",
   "requiredACG": [
-    "settings"
+    "settings",
+    "settings.query",
+    "systemconfig.query",
+    "application.launcher"
   ],
   "resolution": "1920x1080",
   "disableBackHistoryAPI": true,
+  "accessibility": {
+    "supportsAudioGuidance": true
+  },
   "requiredPermissions": [
     "settings"
   ]

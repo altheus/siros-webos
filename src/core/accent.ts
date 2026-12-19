@@ -146,6 +146,18 @@ export function setProfileAccentChoice(serverUrl: string, profileId: string, cho
   window.dispatchEvent(new Event(ACCENT_CHANGED_EVENT));
 }
 
+/** Forgets the accent picks of these profiles (#181: signing out of their account). */
+export function forgetProfileAccents(serverUrl: string, profileIds: string[]) {
+  const store = readProfileStore();
+  let changed = false;
+  for (const id of profileIds) {
+    const key = profileStoreKey(serverUrl, id);
+    if (key in store) { delete store[key]; changed = true; }
+  }
+  if (!changed) return;
+  try { localStorage.setItem(PROFILE_KEY, JSON.stringify(store)); } catch { /* Storage blocked: nothing more to do. */ }
+}
+
 /** The accent to show: the profile's choice on this TV, else the server's. */
 export function resolveAccent(choice: AccentChoice, serverAccent: unknown): string | null {
   if (choice === "none") return null;

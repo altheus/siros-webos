@@ -1,6 +1,7 @@
 import { getDeviceId } from "../platform/device";
 import type { Session } from "../types";
 import { ensureAccessToken, refreshSession, v2Url } from "./silo";
+import { summariesSettled } from "./playback";
 
 export type PlaybackLearnedLimit = { kbps: number; observed_at: string; expires_at: string };
 export type PlaybackSample = { kbps: number; measured_at: string };
@@ -11,7 +12,20 @@ export type PlaybackConnection = {
   playback_sample?: PlaybackSample;
   probe?: PlaybackProbeReading;
   auto_budget_kbps?: number;
+  /**
+   * With `connection_recovery_v1`, while a first-strike learned limit is active: when an automatic
+   * speed test may try to clear it (RFC 3339).
+   */
+  retest_after?: string;
 };
+
+type ConnectionListener = (session: Session, connection: PlaybackConnection) => void;
+const connectionListeners = new Set<ConnectionListener>();
+
+/** Every connection read, wherever it was made (the automatic speed test follows `retest_after`). */
+export function onConnectionRead(listener: ConnectionListener) {
+  connectionListeners.add(listener);
+}
 
 const authHeaders = (session: Session): Record<string, string> => ({
   Accept: "application/json",
@@ -32,9 +46,15 @@ async function exchange(session: Session, path: string, init: RequestInit): Prom
 }
 
 export async function getPlaybackConnection(session: Session): Promise<PlaybackConnection> {
+  // The ending plan's summary can change what the server holds for this connection (#317).
+  await summariesSettled();
   const response = await exchange(session, "/playback/connection", {});
   if (!response.ok) throw new Error(`playback/connection: ${response.status}`);
-  return response.json() as Promise<PlaybackConnection>;
+  const connection = await response.json() as PlaybackConnection;
+  for (const listener of connectionListeners) {
+    try { listener(session, connection); } catch { /* a listener never fails the read */ }
+  }
+  return connection;
 }
 
 export async function resetLearnedLimit(session: Session): Promise<void> {

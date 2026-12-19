@@ -1,6 +1,7 @@
 import { getDeviceId } from "../platform/device";
 import type { Session } from "../types";
 import { requestV2 } from "./silo";
+import { parseSubtitleBrightness, SUBTITLE_BRIGHTNESS_KEY, type SubtitleBrightness } from "../core/subtitleBrightness";
 
 export type SettingOption = { label: string; value: string | number | boolean; deprecated?: boolean };
 export type SettingSchema = {
@@ -185,4 +186,25 @@ export async function getCardOverlaySettings(session: Session): Promise<{ enable
     profileValue: fromProfile("ui.card_overlays"),
     serverDefaults: config.defaults
   };
+}
+
+/**
+ * Subtitle brightness (#262): the effective value and whether this TV holds its own copy. `known`
+ * is false when the server didn't answer for the key (a server before settings revision 32 refuses it), and
+ * then subtitles are drawn at 100 %.
+ */
+export async function getSubtitleBrightness(session: Session): Promise<{ value: SubtitleBrightness; deviceOnly: boolean; known: boolean }> {
+  // Asked on its own: a server that lacks a key refuses the whole request (422), so it can't join another read.
+  const entry = await getEffectiveSettings(session, [SUBTITLE_BRIGHTNESS_KEY]).then(items => items.get(SUBTITLE_BRIGHTNESS_KEY), () => undefined);
+  return { value: parseSubtitleBrightness(entry?.value), deviceOnly: entry?.source === "profile_device", known: entry != null };
+}
+
+/** Saves for the profile, or for this TV alone while it holds its own copy: an edit on such a TV changes that copy, as on Android TV. */
+export function putSubtitleBrightness(session: Session, value: SubtitleBrightness, deviceOnly: boolean) {
+  return putScopedSetting(session, SUBTITLE_BRIGHTNESS_KEY, deviceOnly ? "profile_device" : "profile", value);
+}
+
+/** Drops this TV's own copy, so it follows the profile again. */
+export function clearDeviceSubtitleBrightness(session: Session) {
+  return clearScopedSetting(session, SUBTITLE_BRIGHTNESS_KEY, "profile_device");
 }

@@ -4,7 +4,7 @@ import App from "./App";
 import { AppNoticeHost } from "./components/AppNotice";
 import "./styles.css";
 import { afterBootSplashStarts, releaseBootSplashWhenDone } from "./core/bootSplash";
-import { migratePlainSessions, serverRegistry } from "./core/serverRegistry";
+import { migrateSignIns, serverRegistry } from "./core/serverRegistry";
 import { loadSecrets } from "./core/secureStore";
 import { probeDisplayHdr } from "./platform/displayHdr";
 import { probeDtsAudio } from "./platform/dtsAudio";
@@ -23,7 +23,7 @@ void probeDtsAudio();
 // a session; the static splash in index.html is already on screen meanwhile.
 const secretsStartedAt = performance.now();
 void loadSecrets()
-  .then(migratePlainSessions)
+  .then(migrateSignIns)
   .catch(error => console.warn("[Hopper] secure storage", error))
   .finally(() => {
     console.info(`[Hopper] sign-in storage ready in ${Math.round(performance.now() - secretsStartedAt)} ms`);

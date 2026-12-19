@@ -3,7 +3,7 @@
  * connects it to the bundled service (the sockets) and to the player (state and commands).
  * App.tsx starts and configures it; PlayerScreen registers itself as the player.
  */
-import { cancelDeviceLogin, getDeviceLoginCapability, logoutTemporary, pollDeviceLogin, startRemotePlaybackLogin } from "../api/deviceLogin";
+import { cancelDeviceLogin, getDeviceLoginCapability, logoutSession, pollDeviceLogin, startRemotePlaybackLogin } from "../api/deviceLogin";
 import { getServerIdentity, settleTemporaryRefresh } from "../api/silo";
 import { allowPhone, forgetAllPhones, forgetPhone, isPhoneAllowed } from "../core/allowedPhones";
 import { serverRegistry } from "../core/serverRegistry";
@@ -143,9 +143,15 @@ function randomToken() {
   return Array.from(bytes, byte => byte.toString(16).padStart(2, "0")).join("");
 }
 
-/** The TV's name as the viewer set it (Settings → General → Devices → TV name), else a generic one. */
+/**
+ * The TV's name as the viewer set it (Settings → General → Devices → TV name), else a generic one.
+ * Asked of `com.webos.settingsservice`, the name LG's ACG list gives `settings.query` for (#272),
+ * then of `com.webos.service.settings`, the name this call used before, which the list doesn't have.
+ */
 async function tvName(): Promise<string> {
-  const reply = await lunaCall("luna://com.webos.service.settings/getSystemSettings", { category: "network", keys: ["deviceName"] });
+  const parameters = { category: "network", keys: ["deviceName"] };
+  let reply = await lunaCall("luna://com.webos.settingsservice/getSystemSettings", parameters);
+  if (reply?.returnValue === false) reply = await lunaCall("luna://com.webos.service.settings/getSystemSettings", parameters);
   const settings = reply?.settings as { deviceName?: unknown } | undefined;
   const name = typeof settings?.deviceName === "string" ? settings.deviceName.trim() : "";
   return (name || FALLBACK_NAME).slice(0, 120);
@@ -308,7 +314,7 @@ export function startRemoteControl(options: RemoteControlOptions): () => void {
       start: startRemotePlaybackLogin,
       poll: pollDeviceLogin,
       cancel: cancelDeviceLogin,
-      logout: logoutTemporary,
+      logout: logoutSession,
       settle: settleTemporaryRefresh
     },
     send,
