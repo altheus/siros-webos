@@ -69,7 +69,7 @@ Understand the problem before proposing anything.
 
 1. **Read the report** and all comments. Note the TV model or webOS version, the server version and the exact steps.
 2. **Find the code.** The layers in `CLAUDE.md` tell you where to look: API in `src/api`, webOS behaviour in `src/platform`, focus and remote in `src/navigation`, screens in `src/screens`, playback UI in `PlayerScreen.tsx`.
-3. **Check the Android TV reference** when the issue is about behaviour, layout or focus flow. It lives in `silo-android/androidTvApp/`, which is git-ignored and may not be present. If it's missing, say so; don't guess what Android does.
+3. **Check the official clients** when the issue is about behaviour, layout, focus flow, a feature or the player (rule 2 in `CLAUDE.md`). Android TV, in `silo-android/androidTvApp/` (git-ignored, may not be present), is the reference for focus, Back and layout. tvOS, in `.cache/silo-watch/silo-apple.git` (read with `git -C .cache/silo-watch/silo-apple.git show main:<path>`), is the reference for features and the player's buttons and information. If a checkout is missing, say so; don't guess what the client does.
 4. **Reproduce it if you can.** `npm run dev` works in a browser with arrow keys, Enter and Escape, but most screens need `SILO_DEV_SERVER` pointing at a real server. If you can't reproduce it (no server, TV-only behaviour, hardware video layer), say that plainly and reason from the code instead.
 5. **Find the root cause,** not just the line where the symptom shows up. Point to it as `file:line`.
 
@@ -116,7 +116,7 @@ The build must pass. Beyond that, check the change in a browser if a dev server 
 
 Update every doc the fix makes out of date, in the same branch. `CLAUDE.md` lists them under "Docs to keep current". At the least:
 
-- `docs/DECISIONS.md` if the maintainer decided a new difference from Android TV
+- `docs/DECISIONS.md` if the maintainer decided a new difference from the official clients
 - The issue itself: if the fix leaves part of it open (for example a TV check), comment with exactly what is left and use `Part of #<number>` in the PR so it stays open
 - `README.md` if a user-visible feature or limitation changed
 - `README.md` only if a user-visible feature or known limitation changed

@@ -58,6 +58,14 @@ export type SiloItem = {
   AudiobookDurationSeconds?: number;
   AudiobookAuthorNames?: string;
   AudiobookNarratorNames?: string;
+  /** An audiobook page's rows (#305), from the title read's `audiobook` extension. */
+  AudiobookSeriesName?: string;
+  /** A card's caption when the row sets its own (an audiobook's series position or narrators). */
+  CardCaption?: string;
+  AudiobookSeriesItems?: SiloItem[];
+  AudiobookNarrations?: SiloItem[];
+  AudiobookAlsoByAuthor?: SiloItem[];
+  AudiobookSimilar?: SiloItem[];
   Overview?: string;
   /** The viewer's language the overview is still missing; a translation can be asked for (metadata AI). */
   PendingTranslationLanguage?: string;
