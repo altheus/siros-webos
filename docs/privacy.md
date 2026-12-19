@@ -32,8 +32,9 @@ Kept in the app's storage on the TV, and nowhere else:
   each profile picks in Settings.
 
 Signing out of an account removes its sign-in, clears the preferences and accent colours kept
-for its profiles, and ends that session on the server. If the server can't be reached then, the
-sign-in still leaves the TV, but the session stays open on the server. Deleting the app, or its
+for its profiles, and ends that session on the server. If the server can't be reached then, or
+doesn't accept the sign-out, the sign-in still leaves the TV, but the session may stay open on the
+server. Deleting the app, or its
 data, removes all of it.
 
 ## What Hopper sends to your Silo server

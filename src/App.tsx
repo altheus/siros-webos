@@ -723,6 +723,15 @@ export default function App() {
 
   const login = useCallback((next: Session) => {
     launchSelectionRequired = false;
+    // Signing in as another user from Change Account: nothing the last account had open carries over.
+    const previous = accountsReturn.current;
+    if (previous && !(previous.userId === next.userId && normalizeServerUrl(previous.serverUrl) === normalizeServerUrl(next.serverUrl))) {
+      setSectionBrowse(null);
+      setBrowseDetail(null);
+      setPersonalCollection(null);
+      setCollectionReturn(null);
+      setSelectedLibraryId(null);
+    }
     accountsReturn.current = null;
     viaAccounts.current = false;
     setSignedOutOf("");
@@ -763,7 +772,10 @@ export default function App() {
    * Signing out of an account (#181): it and its tokens leave this TV at once; then, in the
    * background, its profiles' data on the TV is cleared and its session ended on the server.
    */
-  function signOutAccount(ended: Session) {
+  function signOutAccount(signedIn: Session) {
+    // The registry's tokens (a refresh may have replaced the ones this screen holds), copied so a
+    // request still running on the old session object can't change what the logout sends.
+    const ended: Session = { ...(serverRegistry.sessionFor(signedIn.serverUrl, signedIn.userId) ?? signedIn), serverUrl: signedIn.serverUrl };
     serverRegistry.removeAccount(ended.serverUrl, ended.userId);
     const open = ended.profileId ? [ended.profileId] : [];
     let cleared = false;
@@ -827,7 +839,9 @@ export default function App() {
       return;
     }
     const stays = returning && returning.userId === account.userId && normalizeServerUrl(returning.serverUrl) === normalizeServerUrl(effectiveServerUrl(server.url));
-    let next: Session = import.meta.env.DEV ? { ...account.session, serverUrl: DEV_SERVER_URL } : account.session;
+    // The registry's copy: a refresh that finished while the chooser was open saved newer tokens.
+    const saved = serverRegistry.sessionFor(server.url, account.userId) ?? account.session;
+    let next: Session = import.meta.env.DEV ? { ...saved, serverUrl: DEV_SERVER_URL } : saved;
     if (!stays) {
       // Another account: its picker asks rather than reopening the profile it had (Android),
       // and nothing the last account had open carries over.
@@ -869,7 +883,10 @@ export default function App() {
     const entry = serverRegistry.all().find(server => normalizeServerUrl(effectiveServerUrl(server.url)) === normalizeServerUrl(returning.serverUrl));
     const account = entry?.accounts.find(item => item.userId === returning.userId);
     if (!entry || !account?.session) {
-      setAuthRoute(savedAccountCount() ? "change-account" : signedOutEntry());
+      if (savedAccountCount()) setAuthRoute("change-account");
+      else if (serverRegistry.active()) setAuthRoute(signedOutEntry());
+      // No server left: don't sign in to the removed one again.
+      else { setServerUrl(""); setAuthRoute(pairingAvailable() ? "phone-setup" : "server-setup"); }
       setAccountsRefresh(count => count + 1);
       return true;
     }
