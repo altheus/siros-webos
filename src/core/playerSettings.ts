@@ -95,6 +95,15 @@ export function delayLabel(valueMs: number) {
 /** `playback.next_up_prompt_seconds` when the server sends none: the server's and Android's default. */
 export const DEFAULT_NEXT_UP_PROMPT_SECONDS = 30;
 
+/**
+ * Whether Up Next opens on its own, before or at the end (silo-apple #1219, settings revision 33).
+ * `playback.next_up_enabled` false turns it off for episodes: they play to the end and the player
+ * closes. A server without the key sends nothing, which leaves it on. A shuffle keeps its queue.
+ */
+export function nextUpOpensItself(enabledSetting: unknown, shuffled: boolean) {
+  return shuffled || enabledSetting !== false;
+}
+
 /** The Show Next Up setting as seconds before the end; 0 is "At end". */
 export function nextUpPromptSeconds(value: unknown) {
   const seconds = typeof value === "number" ? value : typeof value === "string" && value.trim() !== "" ? Number(value) : NaN;
