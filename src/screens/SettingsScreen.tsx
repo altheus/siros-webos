@@ -12,6 +12,7 @@ import { SUBTITLE_APPEARANCE_CHOICES, settingsAppearanceChoices, subtitleChoiceL
 import type { SettingDefinition, SettingOption, SettingsContract, SubtitleAppearance } from "../api/settings";
 import { brightnessChoices, dimmedRgba, isDefaultBrightness, DEFAULT_SUBTITLE_BRIGHTNESS, SUBTITLE_BRIGHTNESS_KEY, SUBTITLE_RANGE_LABELS, SUBTITLE_RANGES, type SubtitleBrightness, type SubtitleRange } from "../core/subtitleBrightness";
 import { loadPreferredResolution } from "../api/playback";
+import { audioLanguageLeadChoices, audioLanguagePickerValue, audioLanguageSpecialLabel, isOriginalLanguage } from "../api/audioLanguage";
 import { getPlaybackConnection, resetLearnedLimit, runSpeedTest } from "../api/playbackConnection";
 import type { PlaybackConnection } from "../api/playbackConnection";
 import { getDeviceId } from "../platform/device";
@@ -64,6 +65,8 @@ const keysByCategory: Record<"general" | "subtitles", KeyGroup[]> = {
     { title: "Metadata", keys: ["catalog.metadata_language"], labels: { "catalog.metadata_language": "Metadata Language" }, footer: "Fallback language Silo prefers for titles, descriptions, and artwork." }
   ]
 };
+
+const AUDIO_LANGUAGE_KEY = "playback.audio_language";
 
 const languageSetByKey: Record<string, string> = {
   "playback.audio_language": "playback_audio_languages",
@@ -163,7 +166,7 @@ function enumLabel(key: string, value: unknown, fallback: string) {
   return ENUM_LABELS[key]?.[String(value)] ?? fallback;
 }
 
-function choicesFor(definition: SettingDefinition, contract: SettingsContract, current?: unknown): Choice[] {
+function choicesFor(definition: SettingDefinition, contract: SettingsContract, current?: unknown, deviceOverride = false): Choice[] {
   const schema = definition.value_schema;
   if (schema.type === "enum") {
     return (schema.values ?? []).filter(option => !option.deprecated).map((option: SettingOption) => ({ label: enumLabel(definition.key, option.value, option.label), value: option.value }));
@@ -173,6 +176,11 @@ function choicesFor(definition: SettingDefinition, contract: SettingsContract, c
     const codes = set.map(option => option.value);
     for (const code of languageSuggestions.get(definition.key) ?? []) if (code.trim() && !codes.some(known => known.toLowerCase() === code.toLowerCase())) codes.push(code.trim());
     if (typeof current === "string" && current && !codes.some(code => code.toLowerCase() === current.toLowerCase())) codes.push(current);
+    if (definition.key === AUDIO_LANGUAGE_KEY) {
+      // Original language is a row of its own (#321), never listed as a language.
+      const lead = audioLanguageLeadChoices({ revision: contract.revision, unsetLabel: definition.unset_label, deviceOverride });
+      return [...lead, ...codes.filter(code => !isOriginalLanguage(code)).map(code => ({ label: languageLabel(code), value: code }))];
+    }
     return [{ label: unsetLanguageLabel(definition.key), value: null }, ...codes.map(code => ({ label: languageLabel(code), value: code }))];
   }
   if (schema.type === "boolean") {
@@ -202,6 +210,10 @@ function choicesFor(definition: SettingDefinition, contract: SettingsContract, c
 
 function describe(definition: SettingDefinition, value: unknown, contract: SettingsContract) {
   const schema = definition.value_schema;
+  if (definition.key === AUDIO_LANGUAGE_KEY) {
+    const special = audioLanguageSpecialLabel(value, { revision: contract.revision, unsetLabel: definition.unset_label });
+    if (special) return special;
+  }
   if (definition.key === "playback.preferred_quality") return resolutionLabel(value);
   if (definition.unit === "kbps") return bitrateLabel(typeof value === "number" ? value : null);
   if (schema.type === "boolean") return value ? "On" : "Off";
@@ -632,12 +644,13 @@ export function SettingsScreen({
     const lead: Choice[] = layered ? [{ label: "Use profile setting", value: USE_PROFILE }] : [];
     const rest: Choice[] = key === "playback.preferred_quality"
       ? RESOLUTION_OPTIONS.map(option => ({ label: option.label, value: option.value, detail: resolutionDescription(option.value) }))
-      : choicesFor(definition, contract!, values.get(key));
+      : choicesFor(definition, contract!, values.get(key), layered);
     const choices: Choice[] = [...lead, ...rest];
+    const stored = key === AUDIO_LANGUAGE_KEY ? audioLanguagePickerValue(values.get(key), { revision: contract!.revision, unsetLabel: definition.unset_label, deviceOverride: layered }) : values.get(key);
     setPicker({
       title: pickerTitle(key),
       choices,
-      current: layered && !isDeviceOverridden(key) ? USE_PROFILE : values.get(key),
+      current: layered && !isDeviceOverridden(key) ? USE_PROFILE : stored,
       returnKey: key,
       onPick: value => {
         setPicker(null);
