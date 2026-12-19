@@ -5,7 +5,7 @@ import { connectionStatus, holdConnectionDialog, NetworkError, onceReachable, re
 import type Hls from "hls.js";
 import { pinFocusedRailItem } from "../navigation/spatial";
 import { notePlan, notePlaybackEvent } from "../core/playbackSummary";
-import { allowDirectPlay, degradationCodes, elementAudioTrack, playingFileId, playingVersion, syncProgress, isDirectPlay, allowDolbyAudio, playbackServerEnd, playbackServerEndNotice, setBufferingQualityMode, selectPlaybackVersion, getMarkers, isDolbyAudio, getTrickplay, getWatchDetail, prefetchWatchDetail, playbackUrl, replanPlaybackV3, reportProgress, saveAudioPreference, saveSubtitlePreference, startPlaybackV3, stopPlayback, stopPlaybackKeepalive, type AudioTrack, type FileMarkers, subtitleUnplayable, type PlaybackChoices, type PlaybackFailure, type PlaybackPlan, type Quality, type SubtitleInventory, type Trickplay, type WatchDetail } from "../api/playback";
+import { allowDirectPlay, planSummaryDiagnostics, reportPlanSummary, type ReportedPlan, degradationCodes, elementAudioTrack, playingFileId, playingVersion, syncProgress, isDirectPlay, allowDolbyAudio, playbackServerEnd, playbackServerEndNotice, setBufferingQualityMode, selectPlaybackVersion, getMarkers, isDolbyAudio, getTrickplay, getWatchDetail, prefetchWatchDetail, playbackUrl, replanPlaybackV3, reportProgress, saveAudioPreference, saveSubtitlePreference, startPlaybackV3, stopPlayback, stopPlaybackKeepalive, type AudioTrack, type FileMarkers, subtitleUnplayable, type PlaybackChoices, type PlaybackFailure, type PlaybackPlan, type Quality, type SubtitleInventory, type Trickplay, type WatchDetail } from "../api/playback";
 import { audioChoiceLabel } from "../components/PlaybackOptions";
 import { classifyPlaybackFailure } from "./playbackFailure";
 import { isAudioOnly, nowPlayingByline } from "./playerAudio";
@@ -242,7 +242,17 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
   const bufferingSend = useRef<(replan: BufferingQualityReplan) => Promise<boolean>>(async () => false);
   /** The next plan installed answers the buffering controller's own replan. */
   const bufferingInitiated = useRef(false);
-  const bufferQuality = usePlayerBufferingQuality({ videoRef, sendReplan: replan => bufferingSend.current(replan) });
+  // Each adopted plan's identity, by adoption, for its summary when it stops playing (#317).
+  const reportedPlans = useRef(new Map<string, ReportedPlan>());
+  const bufferQuality = usePlayerBufferingQuality({
+    videoRef,
+    sendReplan: replan => bufferingSend.current(replan),
+    onPlanSummary: (summary, throughputKbps) => {
+      const reported = reportedPlans.current.get(summary.adoptionId);
+      reportedPlans.current.delete(summary.adoptionId);
+      if (reported) reportPlanSummary(session, reported, planSummaryDiagnostics(summary, throughputKbps));
+    }
+  });
   const bufferingPillRef = useRef<HTMLDivElement>(null);
   const bufferingPillKind = bufferQuality.pill.kind;
   const [detail, setDetail] = useState<WatchDetail>();
@@ -514,6 +524,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     const replacesPlaying = stateRef.current?.playbackAttemptId === next.playbackAttemptId;
     stateRef.current = next;
     startingAt.current = next.plan.timeline.timeline_offset_seconds + next.plan.timeline.player_start_seconds;
+    reportedPlans.current.set(next.planAttemptId, { playbackAttemptId: next.playbackAttemptId, sessionId: next.plan.session_id, planId: next.plan.plan_id, planAttemptId: next.planAttemptId, planAttemptKey: next.plan.plan_attempt_key });
     bufferQuality.adopt(next.plan, next.planAttemptId, qualityRef.current, bufferingInitiated.current, replacesPlaying);
     bufferingInitiated.current = false;
     localStorage.setItem(ACTIVE_PLAYBACK_KEY, JSON.stringify({ sessionId: next.plan.session_id, serverUrl: session.serverUrl, profileId: session.profileId }));

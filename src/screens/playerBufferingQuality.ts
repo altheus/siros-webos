@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { degradationCodes, type PlaybackPlan } from "../api/playback";
-import { BufferingQualityController, RENDERER_WAIT_BUFFER_MS, RENDERER_WAIT_MAX_MS, type BufferingQualityMode, type BufferingQualityNotice, type BufferingQualityPill, type BufferingQualityReplan } from "../core/bufferingQuality";
+import { BufferingQualityController, RENDERER_WAIT_BUFFER_MS, RENDERER_WAIT_MAX_MS, type BufferingPlanSummary, type BufferingQualityMode, type BufferingQualityNotice, type BufferingQualityPill, type BufferingQualityReplan } from "../core/bufferingQuality";
 
 /** How often a renderer wait is checked to see whether it has become the network's. */
 const WAIT_CHECK_MS = 500;
@@ -55,13 +55,29 @@ function bufferedAheadMs(video: HTMLVideoElement) {
  * check handles a server that stops answering), and no start deadline (Hopper restarts a start
  * that fails, see recoverStream).
  */
+/** The rate a plan's media arrived at: its bytes over the time requests were in flight. */
+function throughputKbps(meter: { bytes: number; ms: number; inFlight: number; since: number }): number | null {
+  const elapsed = meter.ms + (meter.inFlight > 0 ? performance.now() - meter.since : 0);
+  return meter.bytes > 0 && elapsed > 0 ? Math.round((meter.bytes * 8) / elapsed) : null;
+}
+
 export function usePlayerBufferingQuality(options: {
   videoRef: React.RefObject<HTMLVideoElement | null>;
   /** Sends the controller's replan. Resolves true when the new plan was installed. */
   sendReplan: (replan: BufferingQualityReplan) => Promise<boolean>;
+  /**
+   * A plan stopped playing (#317): its summary, and the rate its media arrived at in kbps, or null
+   * when nothing was measured.
+   */
+  onPlanSummary?: (summary: BufferingPlanSummary, throughputKbps: number | null) => void;
 }) {
   const sendRef = useRef(options.sendReplan);
   sendRef.current = options.sendReplan;
+  const summaryRef = useRef(options.onPlanSummary);
+  summaryRef.current = options.onPlanSummary;
+  // The ending plan's rate, kept while a new plan is adopted: adopting resets the tally before the
+  // controller reports the plan it replaces.
+  const endingThroughput = useRef<number | null | undefined>(undefined);
   const [pill, setPill] = useState<BufferingQualityPill>({ kind: "hidden" });
   const [notice, setNotice] = useState<BufferingQualityNotice | null>(null);
   const noticeTimer = useRef<number | undefined>(undefined);
@@ -80,12 +96,12 @@ export function usePlayerBufferingQuality(options: {
       noticeTimer.current = window.setTimeout(() => setNotice(null), NOTICE_MS);
     },
     onPill: setPill,
-    onPlanSummary: summary => console.info("[Hopper] buffering_quality plan_summary", summary),
-    planThroughputKbps: () => {
-      const { bytes, ms, inFlight, since } = throughput.current;
-      const elapsed = ms + (inFlight > 0 ? performance.now() - since : 0);
-      return bytes > 0 && elapsed > 0 ? Math.round((bytes * 8) / elapsed) : null;
-    }
+    onPlanSummary: summary => {
+      const kbps = endingThroughput.current !== undefined ? endingThroughput.current : throughputKbps(throughput.current);
+      console.info("[Hopper] buffering_quality plan_summary", summary, kbps);
+      summaryRef.current?.(summary, kbps);
+    },
+    planThroughputKbps: () => throughputKbps(throughput.current)
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }), []);
 
@@ -170,9 +186,11 @@ export function usePlayerBufferingQuality(options: {
 
   /** A plan became the playing one. `controllerInitiated`: it answers the controller's own replan. */
   const adopt = useCallback((plan: PlaybackPlan, adoptionId: string, quality: string, controllerInitiated: boolean, replacesPlaying: boolean) => {
+    endingThroughput.current = throughputKbps(throughput.current);
     throughput.current = { bytes: 0, ms: 0, inFlight: 0, since: 0 };
     flags.current.reload = replacesPlaying;
-    controller.onPlanAdopted(bufferingPlanOf(plan, adoptionId, quality), controllerInitiated);
+    try { controller.onPlanAdopted(bufferingPlanOf(plan, adoptionId, quality), controllerInitiated); }
+    finally { endingThroughput.current = undefined; }
   }, [controller]);
 
   /**

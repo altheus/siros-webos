@@ -5,7 +5,7 @@ permalink: /privacy/
 
 # Hopper privacy policy
 
-*Last updated: 19 December 2026*
+*Last updated: 20 December 2026*
 
 Hopper is an app for LG webOS TVs that plays media from a Silo media server. It is developed
 independently and is not affiliated with Silo or LG. This policy covers the Hopper app only.
@@ -42,7 +42,9 @@ data, removes all of it.
 Hopper works by talking to the Silo server you add. It sends that server what it needs to
 work: your sign-in, the TV's identifier, the name "LG webOS TV", the app version, which video
 and audio formats the TV can play, what you browse and play, and your playback position so you
-can resume on other devices.
+can resume on other devices. When each stream ends, Hopper also tells the server how it went: how
+long it played, how often and how long it paused to buffer, and how fast the video arrived. The
+server uses this to choose the quality of the next stream on this TV.
 
 That server is run by you or by whoever gave you access to it. What happens to data on the
 server is up to its operator. For the Silo server software, see

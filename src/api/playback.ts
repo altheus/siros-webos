@@ -9,7 +9,7 @@ import { requestV2 } from "./silo";
 import { noteDisplayOutput } from "../core/playbackSummary";
 import { getEffectiveSettings } from "./settings";
 import { freshProbeKbps, notePlaybackStarted } from "../core/bandwidthProbe";
-import { BUFFERING_QUALITY_V1_FEATURE, LEARNED_LIMIT_IGNORE, withKeptStepDownEstimate, type BufferingQualityMode, type BufferingQualityReplan, type KeptStepDownEstimate } from "../core/bufferingQuality";
+import { BUFFERING_QUALITY_V1_FEATURE, LEARNED_LIMIT_IGNORE, withKeptStepDownEstimate, type BufferingPlanSummary, type BufferingQualityMode, type BufferingQualityReplan, type KeptStepDownEstimate } from "../core/bufferingQuality";
 
 export type AudioTrack = { index?: number; codec?: string; channels?: number; layout?: string; language?: string; title?: string; embedded_title?: string; default?: boolean };
 export type SubtitleTrack = { index?: number; codec?: string; language?: string; title?: string; embedded_title?: string; forced?: boolean; hearing_impaired?: boolean; default?: boolean; external?: boolean; source?: string; file_name?: string };
@@ -682,7 +682,7 @@ export async function startPlaybackV3(session: Session, detail: WatchDetail, ver
     ...(bufferingFeatureOn() && bufferingMode === "never" ? { learned_limit: LEARNED_LIMIT_IGNORE } : {})
   };
   const body = { installation_id: installationId, protocol_version: 3, client_features: clientFeatures(), ...buffering, file_id: version.file_id, profile_id: session.profileId, playback_attempt_id: playbackAttemptId, quality_preference: quality, subtitle_fidelity_preference: "compatible", progress_persistence: progress, start_position: startPosition ?? detail.user_data?.position_seconds ?? 0, ...(audioIndex == null ? {} : { audio_track_id: `file:${version.file_id}:audio:${audioIndex}`, audio_track_index: audioIndex }), ...subtitle, metered: false, ...capabilities };
-  await stopsSettled();
+  await Promise.all([stopsSettled(), summariesSettled()]);
   const decision = await requestV2<Decision>(session, "/playback/start", { method: "POST", body: JSON.stringify(body) });
   noteServerFeatures(decision);
   return { plan: requirePlan(decision), playbackAttemptId, planAttemptId: uuid("plan") };
@@ -756,6 +756,66 @@ export function stopsSettled(waitMs = STOP_WAIT_MS): Promise<void> {
   return new Promise(resolve => {
     const timer = setTimeout(resolve, waitMs);
     void Promise.all([...pendingStops]).then(() => { clearTimeout(timer); resolve(); });
+  });
+}
+
+/*
+ * Plan summaries (#317): when a plan stops playing (replaced, stopped or failed) the player reports
+ * how it went in a `plan_summary` route event, where the server advertises
+ * `playback_plan_summary_v1` (protocol v3 §2.4, §7.4). The server keeps `throughput_kbps` as the
+ * connection's playback sample and plans later starts from what it holds, so a start, and a read
+ * of the connection, wait up to 1000 ms for summaries still in flight. Diagnostics, not control:
+ * one that fails or is refused is dropped, never retried.
+ */
+export const PLAN_SUMMARY_FEATURE = "playback_plan_summary_v1";
+const SUMMARY_WAIT_MS = 1000;
+const pendingSummaries = new Set<Promise<unknown>>();
+
+/** The identity of a plan a route event reports on, echoed from the plan as the server sent it. */
+export type ReportedPlan = { playbackAttemptId: string; sessionId: string; planId: string; planAttemptId: string; planAttemptKey: string };
+
+/** A plan summary's diagnostics, as strings (§7.5). Unknown or missing values are left out. */
+export function planSummaryDiagnostics(summary: BufferingPlanSummary, throughputKbps: number | null): Record<string, string> {
+  const whole = (value: number) => String(Math.max(0, Math.round(value)));
+  return {
+    played_ms: whole(summary.playedMs),
+    stall_count: whole(summary.stallCount),
+    stall_total_ms: whole(summary.stallTotalMs),
+    stall_longest_ms: whole(summary.stallLongestMs),
+    ...(summary.deliveredKbps != null && summary.deliveredKbps > 0 ? { delivered_kbps: whole(summary.deliveredKbps) } : {}),
+    buffering_mode: summary.mode,
+    buffering_action: summary.action,
+    ...(throughputKbps != null && throughputKbps >= 1 ? { throughput_kbps: whole(Math.min(1_000_000, throughputKbps)) } : {})
+  };
+}
+
+export function reportPlanSummary(session: Session, plan: ReportedPlan, diagnostics: Record<string, string>) {
+  if (!serverFeatures.includes(PLAN_SUMMARY_FEATURE)) return;
+  const sent = (async () => requestV2<unknown>(session, "/playback/route-events", {
+    method: "POST",
+    body: JSON.stringify({
+      protocol_version: 3,
+      installation_id: await playbackInstallationId(session),
+      event_id: randomUuid(),
+      playback_attempt_id: plan.playbackAttemptId,
+      session_id: plan.sessionId,
+      plan_id: plan.planId,
+      plan_attempt_id: plan.planAttemptId,
+      plan_attempt_key: plan.planAttemptKey,
+      event: "plan_summary",
+      diagnostics
+    })
+  }))().then(() => undefined, () => undefined);
+  pendingSummaries.add(sent);
+  void sent.then(() => pendingSummaries.delete(sent));
+}
+
+/** Waits for the summaries in flight, at most `waitMs` in all. */
+export function summariesSettled(waitMs = SUMMARY_WAIT_MS): Promise<void> {
+  if (!pendingSummaries.size) return Promise.resolve();
+  return new Promise(resolve => {
+    const timer = setTimeout(resolve, waitMs);
+    void Promise.all([...pendingSummaries]).then(() => { clearTimeout(timer); resolve(); });
   });
 }
 
