@@ -4334,6 +4334,14 @@ body {
   font-size: 1.4rem;
 }
 
+/* More → Add to Collection (#303). */
+.add-to-collection { display: grid; gap: 6px; max-height: 70vh; overflow-y: auto; outline: none; }
+.add-to-collection .browse-panel-row span { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.add-to-collection .browse-panel-row small { flex: 0 0 auto; color: rgba(255,255,255,.6); }
+.add-to-collection .browse-panel-row[aria-pressed="true"] small { color: var(--server-accent, #fff); }
+.add-to-collection .browse-panel-row:focus small,
+.add-to-collection .browse-panel-row[aria-pressed="true"]:focus small { color: rgba(0,0,0,.6); }
+.add-to-collection-note { margin: 4px 12px; color: rgba(255,255,255,.7); }
 /* An audiobook's Chapters list (#305): number (or ✓ / ▶), title, then length · start. */
 .book-chapters { width: min(760px, 86vw); max-height: 80vh; overflow-y: auto; }
 .book-chapters .browse-panel-row b { flex: 0 0 2.2rem; color: rgba(255,255,255,.6); font-weight: calc(600 + var(--font-weight-boost)); font-variant-numeric: tabular-nums; }
