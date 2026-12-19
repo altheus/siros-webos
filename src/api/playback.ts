@@ -1,4 +1,4 @@
-import { localDolbyVisionEnabled, localHdrEnabled } from "../core/playerSettings";
+import { localDolbyVisionEnabled, localForceHdrPassthrough, localHdrEnabled } from "../core/playerSettings";
 import { displayHdrDetail, displayHdrEvidence, displayHdrReady, displaySupportsHdr } from "../platform/displayHdr";
 import { advertisableDolbyVisionProfiles } from "../platform/dolbyVision";
 import { mediaAudioTracksSupported, probeAudioFileCodecs, probePlaybackCapabilities } from "../platform/capabilities";
@@ -236,6 +236,16 @@ export function audioFileDirectPlay(playable: string[]): { containers: string[];
 }
 
 /**
+ * What the request says about the screen's HDR. HDR switched off claims none. Force HDR Passthrough
+ * (#310) claims HDR10 and HLG as an exact answer whatever the TV said, as Android TV's
+ * `DisplayHdrProbe` does with `forcePassthrough`; otherwise the TV's own answer is sent.
+ */
+export function hdrDisplayClaim(hdrEnabled: boolean, forcePassthrough: boolean, tvSaysHdr: boolean, tvEvidence: "exact" | "unknown"): { hdr: boolean; evidence: "exact" | "unknown" } {
+  if (hdrEnabled && forcePassthrough) return { hdr: true, evidence: "exact" };
+  return { hdr: hdrEnabled && tvSaysHdr, evidence: tvEvidence };
+}
+
+/**
  * `audioOnly`: the file has no video. Silo plans such a file only as the original or as a progressive
  * MP4 (`planAudioOnly` in the server), never over HLS (#280). The original is offered for the
  * audio formats the TV opens as files (audioFileDirectPlay), and the progressive MP4 stays as the
@@ -253,11 +263,12 @@ function snapshot(audioOnly = false) {
   const direct = !directPlayAllowed ? unavailable
     : audioFile ? { ...delivery(audioFile.containers), video_codecs: [], audio_decode_codecs: audioFile.codecs }
     : { ...delivery(DIRECT_PLAY_CONTAINERS), video_codecs: video.filter(codec => DIRECT_PLAY_VIDEO.includes(codec)), audio_decode_codecs: audio.filter(codec => DIRECT_PLAY_AUDIO.includes(codec)), validated_claims: mediaAudioTracksSupported() ? [CLIENT_SELECTED_AUDIO_CLAIM] : [] };
-  const hdrOutput = localHdrEnabled() && displaySupportsHdr();
+  const display = hdrDisplayClaim(localHdrEnabled(), localForceHdrPassthrough(), displaySupportsHdr(), displayHdrEvidence());
+  const hdrOutput = display.hdr;
   const dolbyProfiles = advertisableDolbyVisionProfiles(localDolbyVisionEnabled());
   const hdr_details = { hdr10: hdrOutput, hdr10_plus: false, hlg: hdrOutput, dolby_vision_profiles: dolbyProfiles.map(entry => entry.profile), ...(dolbyProfiles.length ? { dolby_vision_profile_levels: dolbyProfiles } : {}) };
   const client_capabilities = { video_evidence: "declared", audio_evidence: "declared", codecs_video: video, codecs_video_hardware: [], codecs_audio: audioFile ? [...new Set([...audio, ...audioFile.codecs])] : audio, containers: ["hls", "mpegts", "fmp4", ...DIRECT_PLAY_CONTAINERS, ...(audioFile ? audioFile.containers : [])], max_resolution: "2160p", hdr: hdrOutput, video_decode: [] };
-  const client_playback_context = { protocol_version: 3, form_factor: "tv", app_version: clientIdentity.version, device: { platform: "webos", manufacturer: "LG", platform_details: { user_agent: navigator.userAgent.slice(0, 128) } }, output: { display: { hdr_evidence: displayHdrEvidence(), hdr_types: hdr_details }, hdr_details }, deliveries: { original_http: direct, progressive, hls: delivery(["hls", "mpegts", "fmp4", "mp4"]) } };
+  const client_playback_context = { protocol_version: 3, form_factor: "tv", app_version: clientIdentity.version, device: { platform: "webos", manufacturer: "LG", platform_details: { user_agent: navigator.userAgent.slice(0, 128) } }, output: { display: { hdr_evidence: display.evidence, hdr_types: hdr_details }, hdr_details }, deliveries: { original_http: direct, progressive, hls: delivery(["hls", "mpegts", "fmp4", "mp4"]) } };
   return { client_capabilities, client_playback_context };
 }
 
@@ -275,6 +286,7 @@ function logDisplayOutput(capabilities: ReturnType<typeof snapshot>, session: Se
     // Not "dolbyVisionProfiles": a key with "profile" in it is redacted by the client log.
     dolbyVision: hdr_details.dolby_vision_profiles,
     hdrPassthrough: localHdrEnabled(),
+    forceHdr: localForceHdrPassthrough(),
     tvAnswer: displayHdrDetail()
   });
   if (session.temporary) return;
@@ -284,7 +296,8 @@ function logDisplayOutput(capabilities: ReturnType<typeof snapshot>, session: Se
     hlg: hdr_details.hlg,
     dolbyVisionProfiles: hdr_details.dolby_vision_profiles,
     hdrPassthrough: localHdrEnabled(),
-    dolbyVision: localDolbyVisionEnabled()
+    dolbyVision: localDolbyVisionEnabled(),
+    forceHdr: localForceHdrPassthrough()
   });
 }
 

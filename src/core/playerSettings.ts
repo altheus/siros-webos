@@ -54,6 +54,14 @@ export function localHdrEnabled() {
   return typeof value === "boolean" ? value : true;
 }
 
+/**
+ * Force HDR Passthrough (#310): tell Silo this screen shows HDR10 and HLG even when the TV didn't
+ * say so, as Android TV does. Device-local; HDR switched off still wins.
+ */
+export function localForceHdrPassthrough() {
+  return readLocal("player.force_hdr_passthrough") === true;
+}
+
 export function setLocalHdrEnabled(value: boolean) {
   writeLocal("player.hdr_enabled", value);
 }
