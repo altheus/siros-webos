@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { crossesNextUpPoint, DEFAULT_NEXT_UP_PROMPT_SECONDS, nextUpPromptSeconds } from "./playerSettings";
+import { crossesNextUpPoint, DEFAULT_NEXT_UP_PROMPT_SECONDS, nextUpPromptSeconds, nextUpOpensItself } from "./playerSettings";
 
 describe("when Up Next opens (#233)", () => {
   it("opens on crossing the chosen point before the end of the file", () => {
@@ -23,5 +23,17 @@ describe("when Up Next opens (#233)", () => {
     expect(nextUpPromptSeconds(undefined)).toBe(DEFAULT_NEXT_UP_PROMPT_SECONDS);
     expect(nextUpPromptSeconds(-5)).toBe(DEFAULT_NEXT_UP_PROMPT_SECONDS);
     expect(nextUpPromptSeconds("")).toBe(DEFAULT_NEXT_UP_PROMPT_SECONDS);
+  });
+});
+
+describe("nextUpOpensItself (Next Up Off)", () => {
+  it("is on unless the server says false", () => {
+    expect(nextUpOpensItself(true, false)).toBe(true);
+    expect(nextUpOpensItself(undefined, false)).toBe(true);
+    expect(nextUpOpensItself(false, false)).toBe(false);
+  });
+
+  it("keeps a shuffle moving with Next Up off", () => {
+    expect(nextUpOpensItself(false, true)).toBe(true);
   });
 });

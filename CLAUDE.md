@@ -101,7 +101,7 @@ Keep each concern in its own layer:
   - `deviceLogin.ts` handles QR/device sign-in. The token fields come back only on the first approved poll.
   - `playback.ts` and `playbackConnection.ts` handle protocol-v3 playback planning and replanning, plus the cached watch detail.
   - `events.ts` is the realtime socket (`user_state`/`catalog` events).
-  - `settings.ts` resolves effective server and profile settings.
+  - `settings.ts` resolves effective server and profile settings. A read of effective values that names a key the server doesn't know is refused whole (422), so a key newer servers added is read on its own, after the contract shows it (`NEWER_KEYS` in `SettingsScreen.tsx`; the player reads `playback.next_up_enabled` separately).
   - `subtitles.ts` and `diagnostics.ts` cover their own areas.
 - **Leaving the app during playback:** the Home key (or another app in front) hides the page, and `PlayerScreen.tsx` then closes the player as Android TV does: it saves the position, stops the playback session and returns to the title's page. A hidden app may be closed by the TV without notice; `pagehide` stops the playback session too.
 - **Stopping a session** sends the final position in the stop itself (`stopPlayback(..., final)`, as Android TV does), and `startPlaybackV3` waits up to 3 s for stops already sent (`stopsSettled`), so there is one playback session at a time, including between episodes. While Up Next is on screen the player reads the next episode's `/watch` ahead (`prefetchWatchDetail`, #255); Silo has no way to plan playback without starting a session, so nothing more is prepared.
