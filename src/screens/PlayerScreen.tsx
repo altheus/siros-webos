@@ -745,14 +745,15 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     upNextPendingEnd.current = null;
     const threshold = localPassOutThreshold();
     const gated = threshold > 0 && advanceCount.current >= threshold;
-    const counting = autoPlayNext && !gated;
+    // With Next Up off, the card opened from the Next Up button counts nothing down: Play Now only.
+    const counting = nextUpEnabled && autoPlayNext && !gated;
     const initial = !counting ? null : videoEnded ? NEXT_UP_COUNTDOWN_SECONDS : Math.ceil(Math.max(0, ui.current.duration - ui.current.position));
     upNextStartedAtEnd.current = videoEnded;
     upNextWall.current = NEXT_UP_COUNTDOWN_SECONDS;
     setUpNextCard({ videoEnded });
     setUpNextCountdown(initial == null ? null : { seconds: initial, total: Math.max(initial, 1) });
     setHud(false);
-  }, [autoPlayNext]);
+  }, [autoPlayNext, nextUpEnabled]);
 
   const onApproachingEnd = useCallback((videoEnded: boolean) => {
     reachedEnd.current = true;
@@ -899,8 +900,14 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     return () => window.clearInterval(timer);
   }, [upNextCard != null, upNext, session, shuffle != null]);
 
+  // Off can arrive after the card opened (its read is separate): the countdown stops, and the card
+  // stays for the viewer to choose, as it does with Auto-play off.
   useEffect(() => {
-    if (!upNextCard || !upNextCountdown || !upNext) return;
+    if (!nextUpEnabled) setUpNextCountdown(null);
+  }, [nextUpEnabled]);
+
+  useEffect(() => {
+    if (!upNextCard || !upNextCountdown || !upNext || !nextUpEnabled) return;
     const timer = window.setInterval(() => {
       const remaining = upNextStartedAtEnd.current
         ? Math.max(0, --upNextWall.current)
@@ -913,7 +920,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
       }
     }, 1000);
     return () => window.clearInterval(timer);
-  }, [upNextCard?.videoEnded, upNextCountdown == null, upNext, advanceToNext]);
+  }, [upNextCard?.videoEnded, upNextCountdown == null, upNext, advanceToNext, nextUpEnabled]);
 
   useEffect(() => {
     try {

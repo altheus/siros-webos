@@ -416,6 +416,7 @@ export function SettingsScreen({
   const [brightnessRange, setBrightnessRange] = useState<SubtitleRange>("sdr");
   const [posterSize, setPosterSize] = useState("standard");
   const [sources, setSources] = useState<Map<string, string>>(new Map());
+  const writeGeneration = useRef(new Map<string, number>());
   const [connection, setConnection] = useState<PlaybackConnection | null>(null);
   const [connectionVisible, setConnectionVisible] = useState(false);
   const [probeUrl, setProbeUrl] = useState("");
@@ -589,7 +590,7 @@ export function SettingsScreen({
 
   const definitions = useMemo(() => new Map((contract?.definitions ?? []).map(definition => [definition.key, definition])), [contract]);
 
-  async function save(definition: SettingDefinition, value: unknown) {
+  async function save(definition: SettingDefinition, value: unknown): Promise<boolean> {
     const previous = values.get(definition.key);
     setValues(current => new Map(current).set(definition.key, value));
     setError("");
@@ -598,15 +599,17 @@ export function SettingsScreen({
       if (value == null) delete local[definition.key];
       else local[definition.key] = value;
       writeLocalSettings(local);
-      return;
+      return true;
     }
     try {
       if (value == null) await clearSetting(session, definition);
       else await putSetting(session, definition, value);
       mirrorForPlayer([[definition.key, value ?? DEVICE_DEFAULTS[definition.key]]]);
+      return true;
     } catch (reason) {
       setValues(current => new Map(current).set(definition.key, previous));
       setError(reason instanceof Error ? reason.message : "Could not save this setting.");
+      return false;
     }
   }
 
@@ -663,9 +666,18 @@ export function SettingsScreen({
     return key === "playback.preferred_quality" ? "Resolution" : key === "playback.max_bitrate_kbps" ? "Maximum Bitrate" : key === "playback.audio_language" ? "Audio Language" : key === "playback.buffering_quality_mode" ? "Lower quality when buffering" : key === "playback.next_up_prompt_seconds" ? "Show Next Up" : key === "playback.intro_skip_mode" ? "Skip Intros" : key.startsWith("player.video_skip_") || key.startsWith("player.audiobook_skip_") ? `${key.includes("audiobook") ? "Audiobooks" : "Video"} ${key.includes("back") ? "Skip Back" : "Skip Forward"}` : definitions.get(key)?.label ?? key;
   }
 
+  /** Bumped by every write, so a read that started before it can't overwrite what the viewer chose. */
+  function bumpWrite(key: string): number {
+    const next = (writeGeneration.current.get(key) ?? 0) + 1;
+    writeGeneration.current.set(key, next);
+    return next;
+  }
+
   async function refreshPlaybackValue(key: string) {
+    const started = writeGeneration.current.get(key) ?? 0;
     try {
       const effective = await getEffectiveSettings(session, [key]);
+      if ((writeGeneration.current.get(key) ?? 0) !== started) return;
       const entry = effective.get(key);
       setValues(current => new Map(current).set(key, entry?.value ?? DEVICE_DEFAULTS[key] ?? null));
       mirrorForPlayer([[key, entry?.value ?? DEVICE_DEFAULTS[key]]]);
@@ -673,14 +685,17 @@ export function SettingsScreen({
     } catch { /* keep the optimistic value */ }
   }
 
-  async function savePlaybackSetting(definition: SettingDefinition, value: unknown) {
-    await savePlaybackSettingValue(definition, value);
+  /** Resolves true once the value is saved; a refused write has already put up its error. */
+  async function savePlaybackSetting(definition: SettingDefinition, value: unknown): Promise<boolean> {
+    const saved = await savePlaybackSettingValue(definition, value);
     // Version Auto follows the profile's Resolution (#199): pick up the new effective value.
     if (definition.key === "playback.preferred_quality") void loadPreferredResolution(session);
+    return saved;
   }
 
-  async function savePlaybackSettingValue(definition: SettingDefinition, value: unknown) {
+  async function savePlaybackSettingValue(definition: SettingDefinition, value: unknown): Promise<boolean> {
     const key = definition.key;
+    bumpWrite(key);
     if (layered(key)) {
       const previous = values.get(key);
       const previousSource = sources.get(key);
@@ -693,8 +708,9 @@ export function SettingsScreen({
         setValues(current => new Map(current).set(key, previous));
         setSources(current => new Map(current).set(key, previousSource ?? ""));
         setError(reason instanceof Error ? reason.message : "Could not save this setting.");
+        return false;
       }
-      return;
+      return true;
     }
     if (!definitions.has(key)) {
       const local = readLocalSettings();
@@ -702,17 +718,20 @@ export function SettingsScreen({
       else local[key] = value;
       writeLocalSettings(local);
       setValues(current => new Map(current).set(key, value));
-      return;
+      return true;
     }
-    await save(definition, value);
+    return save(definition, value);
   }
 
-  async function useProfileSetting(key: string) {
+  async function useProfileSetting(key: string): Promise<boolean> {
+    bumpWrite(key);
     try {
       await clearScopedSetting(session, key, "profile_device");
       await refreshPlaybackValue(key);
+      return true;
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Could not reset this setting.");
+      return false;
     }
   }
 
@@ -739,9 +758,12 @@ export function SettingsScreen({
       onPick: value => {
         setPicker(null);
         refocus(key);
-        if (value === USE_PROFILE) { void useProfileSetting(enabled.key).then(() => useProfileSetting(key)); return; }
+        // Each second write waits for the first, so a refused first write leaves both as they were.
+        if (value === USE_PROFILE) { void useProfileSetting(enabled.key).then(cleared => { if (cleared) void useProfileSetting(key); }); return; }
         if (value === NEXT_UP_OFF) { void savePlaybackSetting(enabled, false); return; }
-        void savePlaybackSetting(enabled, true).then(() => savePlaybackSetting(seconds, value));
+        void savePlaybackSetting(enabled, true).then(async turnedOn => {
+          if (turnedOn && !(await savePlaybackSetting(seconds, value))) setError("Next Up is on, but the new time wasn't saved. Try again.");
+        });
       }
     });
   }
@@ -780,7 +802,11 @@ export function SettingsScreen({
     const scoped = contract ? contract.definitions.filter(definition => definition.allowed_scopes?.includes("profile_device") && (allKeys.includes(definition.key) || NEWER_KEYS.includes(definition.key))) : [];
     try {
       for (const definition of scoped) {
-        if (isDeviceOverridden(definition.key)) await clearScopedSetting(session, definition.key, "profile_device");
+        bumpWrite(definition.key);
+        // A newer key is read on its own, and that read may have failed: confirm its source
+        // before deciding there is nothing to clear, or the reset would report success over it.
+        const source = sources.has(definition.key) ? sources.get(definition.key) : (await getEffectiveSettings(session, [definition.key])).get(definition.key)?.source;
+        if (source === "profile_device" || source === "device") await clearScopedSetting(session, definition.key, "profile_device");
       }
       const local = readLocalSettings();
       for (const key of ["player.force_hdr_passthrough", "player.true_black_bars", "player.resume_rewind_seconds", "player.passout_threshold"]) delete local[key];
