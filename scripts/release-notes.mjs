@@ -39,7 +39,9 @@ const isAncestor = (tag, of = "HEAD") => {
   try { run("git", ["merge-base", "--is-ancestor", tag, of]); return true; } catch { return false; }
 };
 // A failed query stops the script: guessing would start the notes at the wrong release.
-const published = JSON.parse(run("gh", ["api", "--paginate", "--slurp", `repos/${repo}/releases?per_page=100`]))
+// The list is needed to find the previous release and to number a candidate.
+const needsReleaseList = !args.previous || args.prerelease === "true";
+const published = !needsReleaseList ? [] : JSON.parse(run("gh", ["api", "--paginate", "--slurp", `repos/${repo}/releases?per_page=100`]))
   .flat()
   .filter(release => !release.draft && release.tag_name.startsWith("v") && isAncestor(release.tag_name))
   .sort((a, b) => Date.parse(b.published_at) - Date.parse(a.published_at));

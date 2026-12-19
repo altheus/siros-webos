@@ -52,7 +52,7 @@ jobs:
         run: |
           gh release view "$TAG" --json body --jq .body > candidate.md
           # Drop the candidate banner and the blank line after its closing marker; stop if it is never closed.
-          awk '/<!-- candidate -->/ { skip = 1; next } skip && /<!-- \/candidate -->/ { skip = 0; drop = 1; next } skip { next } drop && /^$/ { drop = 0; next } { drop = 0; print } END { if (skip) { print "The candidate banner has no closing marker." > "/dev/stderr"; exit 1 } }' candidate.md > release-notes.md
+          awk '/^<!-- candidate -->$/ { skip = 1; next } skip && /^<!-- \/candidate -->$/ { skip = 0; drop = 1; next } skip { next } drop && /^$/ { drop = 0; next } { drop = 0; print } END { if (skip) { print "The candidate banner has no closing marker." > "/dev/stderr"; exit 1 } }' candidate.md > release-notes.md
           cat release-notes.md
           gh release edit "$TAG" --title "Hopper ${TAG#v}" --notes-file release-notes.md --prerelease=false --latest
           echo "Released: $(gh release view "$TAG" --json url --jq .url)" >> "$GITHUB_STEP_SUMMARY"
