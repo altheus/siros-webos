@@ -183,7 +183,9 @@ const PAGE_HELPERS = String.raw`(function () {
   function video() { return document.querySelector(".player-shell video") || document.querySelector("video"); }
   function delivery(v) {
     var src = v.currentSrc || v.src || "";
-    var kind = /^blob:/.test(src) ? "hls" : /^(https?|file):/.test(src) ? "direct" : "unknown";
+    // hls.js plays from a blob: URL. Where it can't run, the app hands Silo's HLS playlist
+    // (.../master.m3u8, the same test as the player's isHls) to the video element itself.
+    var kind = /^blob:/.test(src) || /\.m3u8$/i.test(src.split("?")[0]) ? "hls" : /^(https?|file):/.test(src) ? "direct" : "unknown";
     return { kind: kind, audioOnly: v.readyState >= 1 && !v.videoWidth };
   }
   // Play to first frame. "rvfc" is requestVideoFrameCallback (may not fire where the TV draws
@@ -224,22 +226,25 @@ const PAGE_HELPERS = String.raw`(function () {
       requestAnimationFrame(tick);
     })();
   }); };
-  // A seek: from the key press to playback moving again at least 3 s away from where playing
-  // would have taken it.
+  // A seek: from the key press to playback moving again after the stream jumped. The jump is
+  // latched when it is seen (the video seeking, or its clock running more than a second ahead
+  // of the time between two frames), so buffering after a short skip can't hide it.
   sb.watchSeek = function (timeoutMs) { return new Promise(function (resolve) {
     var start = performance.now(); var v0 = video(); var from = v0 ? v0.currentTime : 0; var src0 = v0 ? v0.currentSrc : ""; var r = {}; var base = null;
+    var moved = false; var lastTime = from; var lastAt = start;
     function at() { return sb.keydownAt == null ? null : Math.round(performance.now() - sb.keydownAt); }
     (function tick() {
-      var v = video();
+      var v = video(); var now = performance.now();
       if (v && sb.keydownAt != null) {
         // A new stream (a replan) may count its clock from another origin, so it counts as moved.
-        var moved = v !== v0 || v.currentSrc !== src0 || Math.abs(v.currentTime - from - (performance.now() - start) / 1000) > 3;
-        if (r.started == null && (v.seeking || moved)) r.started = at();
+        if (v !== v0 || v.currentSrc !== src0 || v.seeking || v.currentTime - lastTime - (now - lastAt) / 1000 > 1) moved = true;
+        if (r.started == null && moved) r.started = at();
         if (r.started != null && moved && !v.seeking && !v.paused && v.readyState >= 3) {
           if (base == null) base = v.currentTime;
           else if (v.currentTime > base + 0.04) { r.resumed = at(); r.jump = Math.round(v.currentTime - from); r.delivery = delivery(v); resolve(JSON.stringify(r)); return; }
         }
       }
+      if (v) { lastTime = v.currentTime; lastAt = now; }
       if (performance.now() - start > timeoutMs) { r.timedOut = true; resolve(JSON.stringify(r)); return; }
       requestAnimationFrame(tick);
     })();
@@ -312,20 +317,27 @@ async function press(name) {
 
 /** Hold a key: a first keydown, repeats every options.repeat ms, then keyup. Paced by the clock, not by replies. */
 async function hold(name, ms) {
-  const sent = [keyEvent("keyDown", name)];
+  // Each send's failure is caught as it is made (an unhandled one would end the process before
+  // the report), and the first is thrown once key-up has been tried.
+  const failures = [];
+  const send = (...argv) => keyEvent(...argv).catch(error => { failures.push(error); });
+  const sent = [send("keyDown", name)];
   const started = Date.now();
   for (let n = 1; n * options.repeat < ms; n++) {
     const wait = started + n * options.repeat - Date.now();
     if (wait > 0) await sleep(wait);
-    sent.push(keyEvent("keyDown", name, true));
+    sent.push(send("keyDown", name, true));
   }
   await sleep(Math.max(0, started + ms - Date.now()));
-  sent.push(keyEvent("keyUp", name));
+  sent.push(send("keyUp", name));
   await Promise.all(sent);
+  if (failures.length) throw failures[0];
 }
 
+/** A watcher started before a key press: marked handled now, so a press that fails first can't leave it rejecting unhandled. */
+const watch = promise => { promise.catch(() => {}); return promise; };
 const json = async (expression, timeoutMs) => JSON.parse(await tv.evaluate(expression, { await: true, timeoutMs }));
-const until = (name, timeoutMs = 15000) => json(`window.__speedBudget.until(${JSON.stringify(name)}, ${timeoutMs})`, timeoutMs + 1000);
+const until = (name, timeoutMs = 15000) => watch(json(`window.__speedBudget.until(${JSON.stringify(name)}, ${timeoutMs})`, timeoutMs + 1000));
 const is = name => tv.evaluate(`window.__speedBudget.is.${name}()`);
 const arm = () => tv.evaluate("window.__speedBudget.arm()");
 const cardPosition = async () => { const text = await tv.evaluate("window.__speedBudget.cardPosition()"); return text ? JSON.parse(text) : null; };
@@ -370,7 +382,9 @@ async function focusCard(spec) {
   for (let i = 0; i < row; i++) { await press("down"); await sleep(450); }
   for (let i = 0; i < col; i++) { await press("right"); await sleep(450); }
   await sleep(500);
-  if (!(await is("home"))) throw new Error(`Card ${spec} isn't a card on Home.`);
+  // Focus stops at the end of a short row or the last row, so check it reached the card asked for.
+  const position = (await is("home")) ? await cardPosition() : null;
+  if (!position || position.row !== row || position.slot !== col) throw new Error(`Card ${spec} isn't a card on Home${position ? ` (focus stopped on ${position.row}:${position.slot})` : ""}.`);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -378,6 +392,8 @@ async function focusCard(spec) {
 
 const results = { launch: [], details: [], back: [], play: [], frames: { down: [], right: [] } };
 const notes = [];
+/** A failed measurement: noted, and the run exits with 1 once the other steps have run and the report is written. */
+const failed = note => { notes.push(note); exitCode = 1; };
 
 function runAres(argv) {
   return new Promise(resolve => execFile("ares-launch", argv, { timeout: 60000 }, (error, out, err) => resolve({ error, output: (out || "") + (err || "") })));
@@ -451,7 +467,7 @@ async function detailsOnce(run) {
   await press("back");
   const home = await back;
   if (home.ok) results.back.push({ run, ms: Math.round(home.ms) });
-  else notes.push(`Back from the title's page didn't return focus to a Home card (run ${run}).`);
+  else failed(`Back from the title's page didn't return focus to a Home card (run ${run}).`);
   await sleep(1000);
 }
 
@@ -464,32 +480,46 @@ async function playOnce(spec, run) {
   const page = await tv.evaluate("window.__speedBudget.pageKind()");
   await sleep(3000); // the page reads its playback details; Play waits for them
   await arm();
-  const watching = json("window.__speedBudget.watchPlay(45000)", 46000);
-  await press("ok");
-  const play = await watching;
-  const firstFrame = play.rvfc ?? play.advancing;
-  const row = { card: spec, run, page, delivery: play.delivery?.kind ?? "unknown", audioOnly: Boolean(play.delivery?.audioOnly), firstFrame, firstFrameSource: play.rvfc != null ? "rvfc" : play.advancing != null ? "clock" : null, playing: play.playing ?? null, advancing: play.advancing ?? null, error: play.error ?? null, timedOut: Boolean(play.timedOut), seeks: [] };
-  log(`play ${spec}:`, JSON.stringify(play));
-  if (play.timedOut || play.error != null) notes.push(`Card ${spec}: playback ${play.error != null ? `failed (media error ${play.error})` : "didn't start within 45 s"}.`);
-  else {
-    for (let i = 0; i < options.seeks; i++) {
-      await sleep(3000);
-      // Never skip towards the end: that would mark the title watched or open Up Next.
-      const left = await tv.evaluate("(function () { var v = document.querySelector('.player-shell video') || document.querySelector('video'); return v && isFinite(v.duration) ? v.duration - v.currentTime : null; })()");
-      if (left == null || left < 180) { notes.push(`Card ${spec}: seeks skipped, ${left == null ? "the stream's length is unknown" : "under 3 minutes are left"}.`); break; }
-      await arm();
-      const seeking = json("window.__speedBudget.watchSeek(20000)", 21000);
-      await press("forward");
-      const seek = await seeking;
-      log(`seek ${i + 1}:`, JSON.stringify(seek));
-      if (seek.timedOut) { notes.push(`Card ${spec}: a seek didn't resume within 20 s.`); break; }
-      row.seeks.push({ ms: seek.resumed, jump: seek.jump, delivery: seek.delivery?.kind ?? "unknown" });
+  const watching = watch(json("window.__speedBudget.watchPlay(45000)", 46000));
+  let row = null;
+  let failure = null;
+  try {
+    await press("ok");
+    const play = await watching;
+    const firstFrame = play.rvfc ?? play.advancing;
+    row = { card: spec, run, page, delivery: play.delivery?.kind ?? "unknown", audioOnly: Boolean(play.delivery?.audioOnly), firstFrame, firstFrameSource: play.rvfc != null ? "rvfc" : play.advancing != null ? "clock" : null, playing: play.playing ?? null, advancing: play.advancing ?? null, error: play.error ?? null, timedOut: Boolean(play.timedOut), seeks: [] };
+    log(`play ${spec}:`, JSON.stringify(play));
+    if (play.timedOut || play.error != null) failed(`Card ${spec}: playback ${play.error != null ? `failed (media error ${play.error})` : "didn't start within 45 s"}.`);
+    else {
+      for (let i = 0; i < options.seeks; i++) {
+        // Checked before each wait as well as each skip: nothing plays to the end, and a skip
+        // towards the end would mark the title watched or open Up Next.
+        const left = await tv.evaluate("(function () { var v = document.querySelector('.player-shell video') || document.querySelector('video'); return v && isFinite(v.duration) ? v.duration - v.currentTime : null; })()");
+        if (left == null || left < 180) { notes.push(`Card ${spec}: seeks skipped, ${left == null ? "the stream's length is unknown" : "under 3 minutes are left"}.`); break; }
+        await sleep(3000);
+        await arm();
+        const seeking = watch(json("window.__speedBudget.watchSeek(20000)", 21000));
+        await press("forward");
+        const seek = await seeking;
+        log(`seek ${i + 1}:`, JSON.stringify(seek));
+        if (seek.timedOut) { failed(`Card ${spec}: a seek didn't resume within 20 s.`); break; }
+        row.seeks.push({ ms: seek.resumed, jump: seek.jump, delivery: seek.delivery?.kind ?? "unknown" });
+      }
     }
+  } catch (error) {
+    failure = error;
   }
-  results.play.push(row);
-  // Stop: Back until the player has closed (Back can first dismiss a prompt), then Home.
-  for (let i = 0; i < 4 && (await is("player")); i++) { await press("back"); await sleep(1500); }
-  if (await is("player")) throw new Error("The player didn't close after Back. Stop playback on the TV.");
+  if (row) results.play.push(row);
+  // Stop, whatever happened above: Back until the player has closed (Back can first dismiss a
+  // prompt). A failure here doesn't replace one from playback.
+  try {
+    for (let i = 0; i < 4 && (await is("player")); i++) { await press("back"); await sleep(1500); }
+    if (await is("player")) throw new Error("The player didn't close after Back.");
+  } catch (error) {
+    const stop = `Stopping playback failed (${error.message}): stop it on the TV.`;
+    failure = failure ? new Error(`${failure.message} ${stop}`) : new Error(stop);
+  }
+  if (failure) throw failure;
   await sleep(1000);
 }
 
@@ -511,7 +541,7 @@ async function framesOnce(run) {
       await sleep(1200);
     }
     const from = await cardPosition();
-    const recording = json(`window.__speedBudget.recordFrames(${options.hold + 400}, ${interval})`, options.hold + 5000);
+    const recording = watch(json(`window.__speedBudget.recordFrames(${options.hold + 400}, ${interval})`, options.hold + 5000));
     await hold(key, options.hold);
     const frames = await recording;
     const to = await cardPosition();

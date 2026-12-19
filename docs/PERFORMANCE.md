@@ -40,7 +40,7 @@ TV_HOST=<the TV's address> WEBOS_DEVICE=<name from ares-setup-device> \
 - It takes a few minutes with the defaults (3 runs of each). `--only launch,details,play,frames` picks steps, `--runs` sets the count, `--help` lists the rest.
 - In a desktop Chrome started with `--remote-debugging-port=<port>` on the dev server, `--cdp http://127.0.0.1:<port>` runs the same steps, with page reloads for launches. That is for trying the script, not for budgets: a desktop is no stand-in for the TV (see the top of this page).
 - It prints a table and a JSON report with the build, the date and every run. The report has no server address, title, token or URL. Attach it to the release (`docs/MAINTAINING.md`) so the next release can `--compare` with it.
-- It exits with 1 if a step failed and 2 if a median missed its budget.
+- It exits with 1 if a step failed (a playback error or timeout, a seek that never resumed, or Back not returning to a Home card count too; the other steps still run and the report is still written) and 2 if a median missed its budget.
 
 What each measure is:
 
@@ -50,7 +50,7 @@ What each measure is:
 | Opening a title | OK on a Home card | The frame after focus lands on the title's page (Details or Series) |
 | Back to Home | Back on that page | The frame after focus is back on a Home card |
 | Play to first frame | OK on Play (on Details) or on the episode (on Series) | The first video frame presented after the `playing` event (`requestVideoFrameCallback`), or, where that never fires, the clock moving while playing, read every frame. The output says which (`rvfc` or `clock`) |
-| Seek | A Fast Forward key press (a skip forward) | Playback moving again at least 3 s away from where it would have been |
+| Seek | A Fast Forward key press (a skip forward) | Playback moving again after the stream jumped (the video seeking, or its clock moving more than a second further than the time that passed) |
 | Held Down, held Right | The first key down, then a repeat every 80 ms for 3 s | Frames dropped per second, against the frame interval measured just before, up to 500 ms after the last focus move. Down runs from Home's first card; Right along the first row with ten cards or more (`--row`) |
 
 It measures only with the page's own events and timers. The Network domain, tracing and the profiler are left off, because they slow the TV down (see "Playback start").
