@@ -3,6 +3,7 @@ import { backdropUrl } from "../api/silo";
 import { focusFirstContentCard, focusNavigationTarget } from "../navigation/spatial";
 import { focusFromPointer } from "../navigation/pointer";
 import { subscribeWatchState } from "../core/watchState";
+import { noteLaunchStep } from "../core/bootSplash";
 import { HomeHero, warmBackdrop, type HomeHeroHandle } from "./HomeHero";
 import { MediaRail } from "./MediaRail";
 import type { HomeRail, Session, SiloItem } from "../types";
@@ -37,6 +38,8 @@ let pendingExploreReturn: string | null = null;
  * (For You, Recommended) put focus on their tab while they load.
  */
 let pendingOpenReturn: string | null = null;
+/** Whether Home's first rows have been added to the launch timeline. */
+let homeRowsNoted = false;
 
 /**
  * Only rows near the focused one render their cards; the rest keep their heading and
@@ -127,6 +130,13 @@ export function FeaturedRailsScreen({
     const kept = rail.items.filter(item => item.UserData?.Played !== true);
     return kept.length === rail.items.length ? rail : { ...rail, items: kept };
   }), [rails, watchVersion]);
+
+  // The first frame with Home's rows after a launch, for the launch timeline (scripts/speed-budget.mjs).
+  useEffect(() => {
+    if (homeRowsNoted || !restoreKey?.startsWith("home|") || !displayRails.length) return;
+    homeRowsNoted = true;
+    requestAnimationFrame(() => noteLaunchStep("home-rows"));
+  }, [displayRails, restoreKey]);
 
   const itemsById = useMemo(
     () => new Map(displayRails.flatMap(rail => rail.items.map(item => [item.Id, item] as const))),

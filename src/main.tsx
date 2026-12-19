@@ -13,6 +13,8 @@ import { loadFlexGapFallback } from "./platform/flexGap";
 // webOS TVs run an old Chromium (87 on webOS 22) on a weak GPU. This class
 // switches on the lighter paint rules in styles.css.
 if (/Web0S|webOS/i.test(navigator.userAgent)) document.documentElement.classList.add("webos");
+// The build, for scripts/speed-budget.mjs to stamp its results with.
+(window as Window & { __hopperBuild?: { version: string; commit: string } }).__hopperBuild = { version: __APP_VERSION__, commit: __APP_COMMIT__ };
 // webOS 6 (Chrome 79) has no flex gap; it gets a stand-in stylesheet (platform/flexGap).
 loadFlexGapFallback();
 // Asked now so the answer is in before the first playback request (platform/displayHdr).

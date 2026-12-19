@@ -85,10 +85,11 @@ To review any pull request on demand through the read-only path: **Actions → P
 3. **Automatic:** the workflow runs the tests, builds and packages the IPK (app plus pairing service), writes `SHA256SUMS`, and creates a **draft** pre-release `v<version>` titled "Hopper <version> RC <n>", with both attached and the notes filled in. The run's summary links to the draft. It stops if that version already has a release or tag.
 4. **You:** open the draft, trim **Highlights** to the two or three that matter most (or write them if no PR had one), trim or reword any note, and **Publish**. Publishing creates the tag on the commit that was built.
 5. **You:** test the candidate on TVs: `ares-install --device <tv> com.hopperapp.hopper_<version>_all.ipk`. Fix what testing finds in PRs (only fixes, no new features), then cut the next candidate from step 2. Highlights you wrote on a candidate are not carried to the next one; copy them across.
-6. **You:** when a candidate passes, Actions → **Promote release candidate** → **Run workflow** with its tag (for example `v1.2.600`). It becomes "Hopper 1.2.600", loses the pre-release flag and is marked Latest.
-7. **You:** update the README Availability table (GitHub Releases row: status and version) in a PR.
+6. **You:** run the budget check on the TV with the candidate installed, before promoting it (`docs/PERFORMANCE.md`, "Speed budgets"): `TV_HOST=<tv address> WEBOS_DEVICE=<tv> node scripts/speed-budget.mjs --play <direct title> --play <HLS title> --out speed-budget-<version>.json --compare <last release's JSON>`. A measure that misses its budget, or got much slower than the last release, gets an issue before the release goes out. Attach the JSON to the candidate's release (`gh release upload v<version> speed-budget-<version>.json`) so the next release can compare with it.
+7. **You:** when a candidate passes, Actions → **Promote release candidate** → **Run workflow** with its tag (for example `v1.2.600`). It becomes "Hopper 1.2.600", loses the pre-release flag and is marked Latest.
+8. **You:** update the README Availability table (GitHub Releases row: status and version) in a PR.
 
-A small fix release can skip candidates: run **Release** with the box unticked and publish the draft. A draft can be deleted and the workflow run again.
+A small fix release can skip candidates: run **Release** with the box unticked, run the budget check on its build, and publish the draft. A draft can be deleted and the workflow run again.
 
 ## What each workflow does
 
