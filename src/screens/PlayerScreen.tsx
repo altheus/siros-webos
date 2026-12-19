@@ -37,7 +37,7 @@ import { markerRanges, rangeKey, upNextStart } from "../core/markerTimeline";
 import { forgetLeftRanges, SKIP_PROMPT_SECONDS, skipOfferAt } from "../core/skipPill";
 import { episodeLabel } from "../core/episodeLabel";
 import { createSubtitleSyncStore, delaySecondsLabel, FORBIDDEN_MESSAGE, timingActionsFor, timingValue, type SubtitleSyncStore, type SyncUiState } from "../core/subtitleSync";
-import { crossesNextUpPoint, DEFAULT_NEXT_UP_PROMPT_SECONDS, delayLabel, localAudioSyncMs, nextUpPromptSeconds, localPassOutThreshold, localResumeRewindSeconds, localSubtitleSyncMs, markerAction, resumePositionWithRewind, setLocalAudioSyncMs, setLocalSubtitleSyncMs } from "../core/playerSettings";
+import { crossesNextUpPoint, DEFAULT_NEXT_UP_PROMPT_SECONDS, delayLabel, localAudioSyncMs, nextUpOpensItself, nextUpPromptSeconds, localPassOutThreshold, localResumeRewindSeconds, localSubtitleSyncMs, markerAction, resumePositionWithRewind, setLocalAudioSyncMs, setLocalSubtitleSyncMs } from "../core/playerSettings";
 
 type PlaybackState = { plan: PlaybackPlan; playbackAttemptId: string; planAttemptId: string; attemptedKeys: string[] };
 const ACTIVE_PLAYBACK_KEY = "silo-webos-active-playback-v1";
@@ -380,6 +380,10 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
   const [autoSkipCredits, setAutoSkipCredits] = useState(false);
   const [autoPlayNext, setAutoPlayNext] = useState(true);
   const [nextUpSeconds, setNextUpSeconds] = useState(DEFAULT_NEXT_UP_PROMPT_SECONDS);
+  // `playback.next_up_enabled` (server settings revision 33; silo-apple #1219): Off plays an episode to
+  // the end with no Up Next, then closes. A server without the key leaves it on. Shuffle keeps its queue.
+  const [nextUpSetting, setNextUpSetting] = useState<unknown>(true);
+  const nextUpEnabled = nextUpOpensItself(nextUpSetting, shuffle != null);
   const [upNext, setUpNext] = useState<SiloItem | null>(null);
   /**
    * Episodes auto-played in a row, for the still-watching prompt. The viewer's play/pause, skips
@@ -772,13 +776,13 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
       playBookPart.current(current.index + 1);
       return;
     }
-    if (shuffle || (resolveNextEpisode && item.Type === "Episode")) {
+    if (shuffle || (nextUpEnabled && resolveNextEpisode && item.Type === "Episode")) {
       onApproachingEnd(true);
       return;
     }
     const stopped = closePlayback(false);
     onEnded?.({ stopped });
-  }, [resolveNextEpisode, item.Type, onApproachingEnd, closePlayback, onEnded]);
+  }, [resolveNextEpisode, item.Type, onApproachingEnd, closePlayback, onEnded, nextUpEnabled]);
 
   const keepWatching = useCallback(() => {
     upNextHandled.current = true;
@@ -879,7 +883,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     if (scrubPreview != null || position - before >= 5) return;
     // Up Next opens at the profile's Show Next Up point before the end of the file (#233), as on
     // Android TV, Apple TV and the web. Credits markers drive Skip Credits only.
-    if (crossesNextUpPoint(before, position, duration, nextUpSeconds)) { onApproachingEnd(false); return; }
+    if (nextUpEnabled && crossesNextUpPoint(before, position, duration, nextUpSeconds)) { onApproachingEnd(false); return; }
     // Playing into the closing credits still counts as finishing the episode, so leaving then
     // returns the series page to the next one (Android TV's reachedCreditsOrEnd).
     const creditsStart = upNextStart(markerRanges(markers));
@@ -953,6 +957,10 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     setAutoSkipCredits(false);
     setAutoPlayNext(true);
     setNextUpSeconds(DEFAULT_NEXT_UP_PROMPT_SECONDS);
+    setNextUpSetting(true);
+    // Next Up Off is read on its own: a server older than the key refuses any read that names it (422),
+    // which would lose every player setting. Refused or unanswered leaves Next Up on, as tvOS does.
+    getEffectiveSettings(session, ["playback.next_up_enabled"]).then(settings => { if (alive) setNextUpSetting(settings.get("playback.next_up_enabled")?.value); }).catch(() => undefined);
     // Settings never block the stream: they apply whenever they land, while /playback/start
     // goes out as soon as /watch resolves (usually instantly, cached from Details).
     getEffectiveSettings(session, ["playback.buffering_quality_mode", "playback.intro_skip_mode", "playback.auto_skip_credits", "playback.auto_play_next", "playback.next_up_prompt_seconds", "playback.subtitle_appearance", "catalog.hide_unwatched_episode_overviews", "catalog.hide_unwatched_episode_images", "player.video_skip_back_seconds", "player.video_skip_forward_seconds"]).catch(() => new Map()).then((settings) => {
@@ -2612,7 +2620,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
             <button data-tv-focusable="true" data-hud-row="aspect" className="option-row" onClick={() => presentHudPicker("Aspect", [{ label: "Letterbox", value: "Fit" }, { label: "Zoom (crop)", value: "Zoom" }, { label: "Stretch", value: "Stretch" }], aspectMode, "aspect", value => setAspectMode(value as typeof aspectMode))}><span>Aspect</span><small>{aspectLabel(aspectMode)}</small></button>
           </div>
           <div><div className="player-hud-eyebrow">Playback</div>
-            {item.Type === "Episode" ? <button data-tv-focusable="true" data-hud-row="auto-play" className="option-row" onClick={toggleAutoPlayNext}><span>Auto-play next episode</span><small>{autoPlayNext ? "On" : "Off"}</small></button> : null}
+            {item.Type === "Episode" && nextUpEnabled ? <button data-tv-focusable="true" data-hud-row="auto-play" className="option-row" onClick={toggleAutoPlayNext}><span>Auto-play next episode</span><small>{autoPlayNext ? "On" : "Off"}</small></button> : null}
             <button data-tv-focusable="true" data-hud-row="sleep-timer" className="option-row" onClick={() => presentHudPicker("Sleep timer", [...(sleepDeadline != null ? [{ label: "Cancel timer", value: "cancel" }] : []), { label: "Off", value: "off" }, ...[15, 30, 45, 60, 90].map(minutes => ({ label: minutes >= 60 ? `${Math.floor(minutes / 60)}h${minutes % 60 ? ` ${minutes % 60}m` : ""}` : `${minutes}m`, value: String(minutes) }))], sleepDeadline != null ? "cancel" : "off", "sleep-timer", value => {
               if (value === "cancel" || value === "off") setSleepDeadline(null);
               else { const minutes = Number(value); if ([15, 30, 45, 60, 90].includes(minutes)) setSleepDeadline(Date.now() + minutes * 60_000); }
