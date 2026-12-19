@@ -10,7 +10,7 @@ import { noteDisplayOutput } from "../core/playbackSummary";
 import { getEffectiveSettings } from "./settings";
 import { freshProbeKbps, notePlaybackStarted } from "../core/bandwidthProbe";
 import { BUFFERING_QUALITY_V1_FEATURE, LEARNED_LIMIT_IGNORE, withKeptStepDownEstimate, type BufferingQualityMode, type BufferingQualityReplan, type KeptStepDownEstimate } from "../core/bufferingQuality";
-import { dtsAudioReady, dtsDirectPlay } from "../platform/dtsAudio";
+import { dtsDirectPlay } from "../platform/dtsAudio";
 
 export type AudioTrack = { index?: number; codec?: string; channels?: number; layout?: string; language?: string; title?: string; embedded_title?: string; default?: boolean };
 export type SubtitleTrack = { index?: number; codec?: string; language?: string; title?: string; embedded_title?: string; forced?: boolean; hearing_impaired?: boolean; default?: boolean; external?: boolean; source?: string; file_name?: string };
@@ -207,7 +207,7 @@ function snapshot(audioOnly = false) {
   const hdrOutput = localHdrEnabled() && displaySupportsHdr();
   const dolbyProfiles = advertisableDolbyVisionProfiles(localDolbyVisionEnabled());
   const hdr_details = { hdr10: hdrOutput, hdr10_plus: false, hlg: hdrOutput, dolby_vision_profiles: dolbyProfiles.map(entry => entry.profile), ...(dolbyProfiles.length ? { dolby_vision_profile_levels: dolbyProfiles } : {}) };
-  const client_capabilities = { video_evidence: "declared", audio_evidence: "declared", codecs_video: video, codecs_video_hardware: [], codecs_audio: audio, containers: ["hls", "mpegts", "fmp4", ...DIRECT_PLAY_CONTAINERS], max_resolution: "2160p", hdr: hdrOutput, video_decode: [] };
+  const client_capabilities = { video_evidence: "declared", audio_evidence: "declared", codecs_video: video, codecs_video_hardware: [], codecs_audio: deviceAudio, containers: ["hls", "mpegts", "fmp4", ...DIRECT_PLAY_CONTAINERS], max_resolution: "2160p", hdr: hdrOutput, video_decode: [] };
   const client_playback_context = { protocol_version: 3, form_factor: "tv", app_version: clientIdentity.version, device: { platform: "webos", manufacturer: "LG", platform_details: { user_agent: navigator.userAgent.slice(0, 128) } }, output: { display: { hdr_evidence: displayHdrEvidence(), hdr_types: hdr_details }, hdr_details }, deliveries: { original_http: direct, progressive, hls: delivery(["hls", "mpegts", "fmp4", "mp4"]) } };
   return { client_capabilities, client_playback_context };
 }
@@ -596,8 +596,7 @@ export async function startPlaybackV3(session: Session, detail: WatchDetail, ver
   // First: it also tells this function what the server supports, which the fields below depend on.
   const installationId = await playbackInstallationId(session);
   // Silo treats the screen as SDR until the TV has said otherwise (#267).
-  // And without DTS until the TV has answered whether it plays it (#273); both are asked at launch.
-  await Promise.all([displayHdrReady(), dtsAudioReady()]);
+  await displayHdrReady();
   const capabilities = snapshot(isAudioOnlyFile(version));
   logDisplayOutput(capabilities, session);
   const buffering = {
