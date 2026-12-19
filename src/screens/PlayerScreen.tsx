@@ -5,7 +5,7 @@ import { connectionStatus, holdConnectionDialog, NetworkError, onceReachable, re
 import type Hls from "hls.js";
 import { pinFocusedRailItem } from "../navigation/spatial";
 import { notePlan, notePlaybackEvent } from "../core/playbackSummary";
-import { allowDirectPlay, degradationCodes, elementAudioTrack, playingFileId, playingVersion, syncProgress, isDirectPlay, allowDolbyAudio, pickedAudioIndex, playbackServerEnd, playbackServerEndNotice, setBufferingQualityMode, selectPlaybackVersion, getMarkers, isDolbyAudio, getTrickplay, getWatchDetail, prefetchWatchDetail, playbackUrl, replanPlaybackV3, reportProgress, saveAudioPreference, saveSubtitlePreference, startPlaybackV3, stopPlayback, stopPlaybackKeepalive, type AudioTrack, type FileMarkers, subtitleUnplayable, type PlaybackChoices, type PlaybackFailure, type PlaybackPlan, type Quality, type SubtitleInventory, type Trickplay, type WatchDetail } from "../api/playback";
+import { allowDirectPlay, degradationCodes, elementAudioTrack, playingFileId, playingVersion, syncProgress, isDirectPlay, allowDolbyAudio, playbackServerEnd, playbackServerEndNotice, setBufferingQualityMode, selectPlaybackVersion, getMarkers, isDolbyAudio, getTrickplay, getWatchDetail, prefetchWatchDetail, playbackUrl, replanPlaybackV3, reportProgress, saveAudioPreference, saveSubtitlePreference, startPlaybackV3, stopPlayback, stopPlaybackKeepalive, type AudioTrack, type FileMarkers, subtitleUnplayable, type PlaybackChoices, type PlaybackFailure, type PlaybackPlan, type Quality, type SubtitleInventory, type Trickplay, type WatchDetail } from "../api/playback";
 import { audioChoiceLabel } from "../components/PlaybackOptions";
 import { classifyPlaybackFailure } from "./playbackFailure";
 import { isAudioOnly, nowPlayingByline } from "./playerAudio";
@@ -37,7 +37,7 @@ import { markerRanges, rangeKey, upNextStart } from "../core/markerTimeline";
 import { forgetLeftRanges, SKIP_PROMPT_SECONDS, skipOfferAt } from "../core/skipPill";
 import { episodeLabel } from "../core/episodeLabel";
 import { createSubtitleSyncStore, delaySecondsLabel, FORBIDDEN_MESSAGE, timingActionsFor, timingValue, type SubtitleSyncStore, type SyncUiState } from "../core/subtitleSync";
-import { crossesNextUpPoint, DEFAULT_NEXT_UP_PROMPT_SECONDS, delayLabel, localAudioSyncMs, nextUpPromptSeconds, localDolbyVisionEnabled, localHdrEnabled, localPassOutThreshold, localResumeRewindSeconds, localSubtitleSyncMs, markerAction, resumePositionWithRewind, setLocalAudioSyncMs, setLocalDolbyVisionEnabled, setLocalHdrEnabled, setLocalSubtitleSyncMs } from "../core/playerSettings";
+import { crossesNextUpPoint, DEFAULT_NEXT_UP_PROMPT_SECONDS, delayLabel, localAudioSyncMs, nextUpPromptSeconds, localPassOutThreshold, localResumeRewindSeconds, localSubtitleSyncMs, markerAction, resumePositionWithRewind, setLocalAudioSyncMs, setLocalSubtitleSyncMs } from "../core/playerSettings";
 
 type PlaybackState = { plan: PlaybackPlan; playbackAttemptId: string; planAttemptId: string; attemptedKeys: string[] };
 const ACTIVE_PLAYBACK_KEY = "silo-webos-active-playback-v1";
@@ -142,10 +142,6 @@ function clientDiagnostic(event: string, details: Record<string, unknown>) {
   }
 }
 
-function versionLabel(file: PlayerFileVersion) {
-  return [file.edition_raw, file.resolution, file.codec_video?.toUpperCase(), file.codec_audio?.toUpperCase()].filter(Boolean).join(" · ") || `File ${file.file_id}`;
-}
-
 function formatClock(seconds: number) {
   if (!Number.isFinite(seconds) || seconds <= 0) return "0:00";
   const total = Math.floor(seconds);
@@ -162,7 +158,6 @@ function runtimeLabel(seconds: number) {
 }
 
 type HudTab = "Info" | "Stats" | "Video" | "Audio" | "Subtitles" | "Chapters";
-type PlayerFileVersion = WatchDetail["versions"][number];
 type PillKind = "intro" | "credits" | "recap";
 /** A skip offer for one marker range (`start`..`end`); each occurrence has its own `key` (#166). */
 type Pill = { kind: PillKind; key: string; label: string; secondsRemaining: number | null; undo?: boolean; start: number; end: number };
@@ -425,9 +420,6 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
   const [appearanceDeviceOnly, setAppearanceDeviceOnly] = useState(false);
   const [audioDelayMs, setAudioDelayMs] = useState(localAudioSyncMs);
   const [subtitleDelayMs, setSubtitleDelayMs] = useState(localSubtitleSyncMs);
-  const [hdrOn, setHdrOn] = useState(localHdrEnabled);
-  const [dolbyOn, setDolbyOn] = useState(localDolbyVisionEnabled);
-  const [dolbyApplying, setDolbyApplying] = useState(false);
   const subtitleDelayRef = useRef(subtitleDelayMs);
   subtitleDelayRef.current = subtitleDelayMs;
   const [subtitleSearch, setSubtitleSearch] = useState<{ language: string; fileId: number } | null>(null);
@@ -1542,68 +1534,6 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
       .finally(() => setBusy(false));
   };
 
-  async function selectFileVersion(nextVersion: PlayerFileVersion) {
-    if (!detail || !version || nextVersion.file_id === playingFile?.file_id || busy) return;
-    const positionNow = sourcePosition();
-    const previousVersion = version;
-    // A picked track carries over when the new file has it; otherwise the server chooses (#229).
-    const audioIndex = pickedAudioIndex(audioPicked.current, nextVersion, selectedAudioTrack ? selectedAudioTrack.index ?? audioTracks.indexOf(selectedAudioTrack) : undefined);
-    const matchingSubtitleIndex = activeSubtitle
-      ? nextVersion.subtitle_tracks?.findIndex(track => track.language === activeSubtitle.language && track.forced === activeSubtitle.forced)
-      : undefined;
-    const subtitleIndex = activeSubtitle ? (matchingSubtitleIndex != null && matchingSubtitleIndex >= 0 ? matchingSubtitleIndex : undefined) : -1;
-    setBusy(true);
-    setError("");
-    bufferQuality.controller.onViewerQualityChange();
-    closePlayback(false);
-    try {
-      const started = await startPlaybackV3(session, detail, nextVersion, qualityRef.current, audioIndex, subtitleIndex != null && subtitleIndex >= 0 ? subtitleIndex : subtitleIndex === -1 ? -1 : undefined, positionNow);
-      setVersion(nextVersion);
-      installPlan({ ...started, attemptedKeys: [] });
-      // A pick the new file doesn't have is dropped, so later restarts don't send the server's choice as the viewer's.
-      audioPicked.current = audioIndex != null;
-      requestAnimationFrame(() => document.querySelector<HTMLElement>('[data-hud-row="version"]')?.focus());
-    } catch (reason) {
-      setVersion(previousVersion);
-      setError(reason instanceof Error ? reason.message : "Silo could not switch media version.");
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function toggleDolbyVision() {
-    if (dolbyApplying || busy) return;
-    const next = !dolbyOn;
-    setDolbyOn(next);
-    setLocalDolbyVisionEnabled(next);
-    const active = stateRef.current;
-    if (!active || !detail || !version) return;
-    const isDolbyVision = active.plan.claims?.video?.dolby_vision === true || Boolean(active.plan.source?.dolby_vision_profile);
-    if (!isDolbyVision) return;
-    const wasPaused = videoRef.current?.paused ?? false;
-    const positionNow = sourcePosition();
-    const audio = active.plan.selected_tracks.audio;
-    const subtitle = active.plan.selected_tracks.subtitle;
-    setDolbyApplying(true);
-    setBusy(true);
-    setError("");
-    closePlayback(false);
-    try {
-      // The plan's track indexes are the playing file's, so the restart names that file (#277).
-      const file = playingVersion(detail.versions, active.plan, version) ?? version;
-      const started = await startPlaybackV3(session, detail, file, qualityRef.current, audioPicked.current ? audio?.index : undefined, subtitle ? subtitle.index : -1, positionNow, undefined, book.current ? "client" : "server");
-      if (file !== version) setVersion(file);
-      installPlan({ ...started, attemptedKeys: [] });
-      if (wasPaused) requestAnimationFrame(() => videoRef.current?.pause());
-      requestAnimationFrame(() => document.querySelector<HTMLElement>('[data-hud-row="dolby-vision"]')?.focus());
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "Silo could not restart playback for Dolby Vision.");
-    } finally {
-      setBusy(false);
-      setDolbyApplying(false);
-    }
-  }
-
   function togglePlayPause() {
     const video = videoRef.current;
     if (!video) return;
@@ -1612,7 +1542,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     else video.pause();
   }
 
-  // When Silo switches files under an open menu (#290): a track or version picker lists the old
+  // When Silo switches files under an open menu (#290): the audio track picker lists the old
   // file's choices, so it closes rather than send a pick for the wrong file. A view the new file
   // doesn't have gives way: Chapters to the Playback menu, the Audio menu to the controls.
   const pickerFile = useRef(playingFile?.file_id);
@@ -1621,7 +1551,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
   useEffect(() => {
     const changed = pickerFile.current !== playingFile?.file_id;
     pickerFile.current = playingFile?.file_id;
-    if (changed && hudPicker && ["audio-track", "version"].includes(hudPicker.returnKey)) {
+    if (changed && hudPicker && hudPicker.returnKey === "audio-track") {
       setHudPicker(null);
       requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-hud-row="${hudPicker.returnKey}"]`)?.focus());
     }
@@ -2678,11 +2608,8 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
             {chapters.length ? <button data-tv-focusable="true" data-hud-row="detail-chapters" className="option-row" onClick={() => openPlaybackView("Chapters")}><span>Chapters</span><small>{currentChapterTitle ?? ""}</small></button> : null}
             <button data-tv-focusable="true" data-hud-row="detail-info" className="option-row" onClick={() => openPlaybackView("Info")}><span>Info</span></button>
             <div className="player-hud-eyebrow">Picture</div>
-            {detail && detail.versions.length > 1 && !book.current ? <button data-tv-focusable="true" data-hud-row="version" className="option-row" onClick={() => presentHudPicker("Version", detail.versions.map(file => ({ label: versionLabel(file), value: String(file.file_id) })), String(playingFile?.file_id ?? ""), "version", value => { const selected = detail.versions.find(file => String(file.file_id) === value); if (selected) void selectFileVersion(selected); })}><span>Version</span><small>{playingFile ? versionLabel(playingFile) : "Auto"}</small></button> : null}
             {qualities.length ? <button data-tv-focusable="true" data-hud-row="quality" className="option-row" onClick={() => presentHudPicker("Quality", [{ label: "Auto", value: "auto" }, ...qualities.map(quality => ({ label: quality.preserves_source ? `Original${quality.height ? ` · ${quality.height}p` : playingFile?.resolution ? ` · ${playingFile.resolution}` : ""}` : quality.label, value: quality.label }))], qualityRef.current, "quality", value => selectQuality({ label: value }))}><span>Quality</span><small>{qualityRef.current === "auto" ? "Auto" : qualityRef.current}</small></button> : null}
             <button data-tv-focusable="true" data-hud-row="aspect" className="option-row" onClick={() => presentHudPicker("Aspect", [{ label: "Letterbox", value: "Fit" }, { label: "Zoom (crop)", value: "Zoom" }, { label: "Stretch", value: "Stretch" }], aspectMode, "aspect", value => setAspectMode(value as typeof aspectMode))}><span>Aspect</span><small>{aspectLabel(aspectMode)}</small></button>
-            <button data-tv-focusable="true" data-hud-row="hdr" className="option-row" onClick={() => { const next = !hdrOn; setHdrOn(next); setLocalHdrEnabled(next); }}><span>HDR passthrough</span><small>{hdrOn ? "On" : "Off"}</small></button>
-            <button data-tv-focusable="true" data-hud-row="dolby-vision" className="option-row" onClick={() => void toggleDolbyVision()}><span>Dolby Vision</span><small>{dolbyApplying ? `${dolbyOn ? "On" : "Off"} · Applying...` : dolbyOn ? "On" : "Off"}</small></button>
           </div>
           <div><div className="player-hud-eyebrow">Playback</div>
             {item.Type === "Episode" ? <button data-tv-focusable="true" data-hud-row="auto-play" className="option-row" onClick={toggleAutoPlayNext}><span>Auto-play next episode</span><small>{autoPlayNext ? "On" : "Off"}</small></button> : null}

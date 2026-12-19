@@ -68,13 +68,13 @@ Hopper is an independent, community-built client. It is not affiliated with or e
 - Silo decides direct play, remux or transcode for each file, based on what the TV can play.
 - HLS playback with resume, seek previews (trickplay), chapter markers, and skip intro and credits.
 - Up Next with an auto-play countdown, "Still watching?" prompts and shuffle.
-- Audio, subtitle, version and quality switching while you watch.
+- Audio, subtitle and quality switching while you watch. The version is picked on the title's page, in Playback Options, before you press Play.
 - Titles with several editions open on the cut Silo recommends (the one you last watched, else the standard cut), so every Silo app opens the same one; Playback Options switches between them.
 - With several files of a title, Auto opens the best one up to your profile's Resolution setting (Settings → Playback).
 - MP4 and MKV files the TV can open (H.264 or HEVC, HDR10 and HDR10+ included, with AAC, Dolby Digital or Dolby Digital Plus audio) play directly, so the server only sends the file. Other audio such as DTS or TrueHD, or an image subtitle, plays over HLS. Choosing another audio track in a file that plays directly switches at once, with no new stream, when the TV can decode that track.
 - On a slow connection, quality lowers when playback keeps buffering (or asks first, per the "Lower quality when buffering" setting), with an option to restore it.
 - Subtitle appearance, sync and online search (when the server has a subtitle provider), plus AI subtitle translation where the server supports it. Subtitle brightness can be set separately for SDR, HDR and Dolby Vision on recent Silo servers.
-- Sleep timer, audio delay, and HDR / Dolby Vision options.
+- Sleep timer and audio delay in the player. HDR and Dolby Vision are switched on or off in Settings → Playback.
 - Dolby Digital and Dolby Digital Plus audio is sent to the TV untouched, so the TV can pass it to a soundbar or receiver. If the stream fails, playback starts again where it stopped, and the server converts the audio if it fails a second time.
 
 **Built for the TV**
