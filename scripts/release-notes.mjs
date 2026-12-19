@@ -38,13 +38,11 @@ const api = path => JSON.parse(run("gh", ["api", path]));
 const isAncestor = (tag, of = "HEAD") => {
   try { run("git", ["merge-base", "--is-ancestor", tag, of]); return true; } catch { return false; }
 };
-let published = [];
-try {
-  published = JSON.parse(run("gh", ["api", "--paginate", "--slurp", `repos/${repo}/releases?per_page=100`]))
-    .flat()
-    .filter(release => !release.draft && release.tag_name.startsWith("v") && isAncestor(release.tag_name))
-    .sort((a, b) => Date.parse(b.published_at) - Date.parse(a.published_at));
-} catch { published = []; }
+// A failed query stops the script: guessing would start the notes at the wrong release.
+const published = JSON.parse(run("gh", ["api", "--paginate", "--slurp", `repos/${repo}/releases?per_page=100`]))
+  .flat()
+  .filter(release => !release.draft && release.tag_name.startsWith("v") && isAncestor(release.tag_name))
+  .sort((a, b) => Date.parse(b.published_at) - Date.parse(a.published_at));
 
 // The previous release: the newest published release that is not a pre-release, unless given.
 // Release candidates are pre-releases, so every candidate, and the release itself, lists
