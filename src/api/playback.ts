@@ -64,9 +64,10 @@ export type PlaybackPlan = {
   };
   available_qualities: Quality[];
   claims?: { video?: { dolby_vision?: boolean; hdr10?: boolean; hdr10_plus?: boolean; hlg?: boolean }; audio?: { codec?: string } };
-  source?: { video_codec?: string; dolby_vision_profile?: number; bitrate_kbps?: number; dynamic_range?: string };
+  /** `frame_rate` is the file's, in frames per second (23.976… for film); only read for Stats and diagnostics (#252). */
+  source?: { video_codec?: string; dolby_vision_profile?: number; bitrate_kbps?: number; dynamic_range?: string; frame_rate?: number };
   /** What the server delivers. `audio_codec` differs from the source when the server converts the audio. */
-  effective_recipe?: { bitrate_kbps?: number; height?: number; audio_codec?: string; dynamic_range?: string };
+  effective_recipe?: { bitrate_kbps?: number; height?: number; audio_codec?: string; dynamic_range?: string; frame_rate?: number };
   /** Why Silo chose this route, for example `validated_original_playback` or `hls_packaging_required`. */
   decision_reason?: string;
   /** `{ code, message }` objects per the contract; older fixtures carry bare codes. */
