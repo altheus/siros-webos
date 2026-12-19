@@ -1,3 +1,5 @@
+import { frameRateLabel } from "./frameRate";
+
 /**
  * A short account of this launch's playback, for Report a Problem's QR code (#269).
  *
@@ -10,8 +12,8 @@ export type SummaryPlan = {
   delivery?: string;
   stream?: { container?: string };
   decision_reason?: string;
-  source?: { container?: string; video_codec?: string; audio_codec?: string; height?: number; dynamic_range?: string; dolby_vision_profile?: number; dv_bl_compat_id?: number; bitrate_kbps?: number };
-  effective_recipe?: { video_codec?: string; audio_codec?: string; height?: number; dynamic_range?: string };
+  source?: { container?: string; video_codec?: string; audio_codec?: string; height?: number; dynamic_range?: string; dolby_vision_profile?: number; dv_bl_compat_id?: number; bitrate_kbps?: number; frame_rate?: number };
+  effective_recipe?: { video_codec?: string; audio_codec?: string; height?: number; dynamic_range?: string; frame_rate?: number };
 };
 
 const MAX_PLANS = 4;
@@ -20,6 +22,7 @@ const MAX_EVENTS = 4;
 let tvHdr: string | null = null;
 let display: string | null = null;
 let audioProbe: string | null = null;
+let cadence: string | null = null;
 let plans: string[] = [];
 let events: string[] = [];
 
@@ -73,18 +76,24 @@ export function noteDisplayOutput(output: { hdrEvidence: string; hdr10: boolean;
   display = `${output.hdrEvidence}, hdr10 ${output.hdr10}, hlg ${output.hlg}, dv ${profiles}; passthrough ${output.hdrPassthrough ? "on" : "off"}, dv setting ${output.dolbyVision ? "on" : "off"}${output.forceHdr ? ", force hdr on" : ""}${output.dts == null ? "" : `; dts ${output.dts ? "sent" : "left out"}`}`;
 }
 
+/** "23.976fps", short for the summary (#252). */
+function fpsText(fps: number | undefined) {
+  const label = frameRateLabel(fps);
+  return label ? label.replace(" ", "") : "";
+}
+
 function sourceText(source: SummaryPlan["source"]) {
   if (!source) return "?";
   const range = source.dolby_vision_profile
     ? `DV${source.dolby_vision_profile}${source.dv_bl_compat_id != null ? `.${source.dv_bl_compat_id}` : ""}`
     : source.dynamic_range || "sdr";
-  return [source.container, source.video_codec, source.height ? `${source.height}p` : "", range, source.audio_codec ?? "", source.bitrate_kbps ? `${Math.round(source.bitrate_kbps / 100) / 10}M` : ""]
+  return [source.container, source.video_codec, source.height ? `${source.height}p` : "", range, fpsText(source.frame_rate), source.audio_codec ?? "", source.bitrate_kbps ? `${Math.round(source.bitrate_kbps / 100) / 10}M` : ""]
     .filter(Boolean).join(" ");
 }
 
 function deliveredText(recipe: SummaryPlan["effective_recipe"]) {
   if (!recipe) return "";
-  return [recipe.video_codec, recipe.height ? `${recipe.height}p` : "", recipe.dynamic_range, recipe.audio_codec].filter(Boolean).join(" ");
+  return [recipe.video_codec, recipe.height ? `${recipe.height}p` : "", recipe.dynamic_range, fpsText(recipe.frame_rate), recipe.audio_codec].filter(Boolean).join(" ");
 }
 
 /** A plan the player installed. `warnings` are the codes of its degradation warnings. */
@@ -98,11 +107,11 @@ export function notePlan(raw: SummaryPlan, rawWarnings: string[]) {
     source: source && {
       container: summaryCode(source.container), video_codec: summaryCode(source.video_codec), audio_codec: summaryCode(source.audio_codec), height: summaryNumber(source.height),
       dynamic_range: summaryCode(source.dynamic_range), dolby_vision_profile: summaryNumber(source.dolby_vision_profile),
-      dv_bl_compat_id: summaryNumber(source.dv_bl_compat_id), bitrate_kbps: summaryNumber(source.bitrate_kbps)
+      dv_bl_compat_id: summaryNumber(source.dv_bl_compat_id), bitrate_kbps: summaryNumber(source.bitrate_kbps), frame_rate: summaryNumber(source.frame_rate)
     },
     effective_recipe: recipe && {
       video_codec: summaryCode(recipe.video_codec), audio_codec: summaryCode(recipe.audio_codec),
-      height: summaryNumber(recipe.height), dynamic_range: summaryCode(recipe.dynamic_range)
+      height: summaryNumber(recipe.height), dynamic_range: summaryCode(recipe.dynamic_range), frame_rate: summaryNumber(recipe.frame_rate)
     }
   };
   const warnings = rawWarnings.map(summaryCode).filter((value): value is string => Boolean(value));
@@ -122,6 +131,14 @@ export function notePlaybackEvent(text: string) {
   events = push(events, `${clock()} ${summaryText(text, 120)}`, MAX_EVENTS);
 }
 
+/**
+ * How fast the TV decoded the last plan, beside the rate Silo gave for it (#252). Only the latest
+ * is kept, on a line of its own, so it never pushes a failure out of the events.
+ */
+export function noteCadence(text: string) {
+  cadence = summaryText(text, 120);
+}
+
 /** The summary as lines, oldest first within each part. Empty before anything was recorded. */
 export function playbackSummaryLines(): string[] {
   const lines: string[] = [];
@@ -129,6 +146,7 @@ export function playbackSummaryLines(): string[] {
   if (display) lines.push(`Sent: ${display}`);
   if (audioProbe) lines.push(`DTS: ${audioProbe}`);
   for (const plan of plans) lines.push(`Plan ${plan}`);
+  if (cadence) lines.push(`Frames: ${cadence}`);
   for (const event of events) lines.push(`Event ${event}`);
   return lines;
 }
@@ -138,6 +156,7 @@ export function resetPlaybackSummary() {
   tvHdr = null;
   display = null;
   audioProbe = null;
+  cadence = null;
   plans = [];
   events = [];
 }

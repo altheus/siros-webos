@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { noteAudioProbe, summaryCode, summaryText, noteDisplayOutput, notePlan, notePlaybackEvent, noteTvHdr, playbackSummaryLines, resetPlaybackSummary } from "./playbackSummary";
+import { noteAudioProbe, noteCadence, summaryCode, summaryText, noteDisplayOutput, notePlan, notePlaybackEvent, noteTvHdr, playbackSummaryLines, resetPlaybackSummary } from "./playbackSummary";
 
 describe("playbackSummary (#269)", () => {
   beforeEach(resetPlaybackSummary);
@@ -57,5 +57,17 @@ describe("playbackSummary (#269)", () => {
     expect(summaryText("Hopper 1.0.574", 200)).toBe("Hopper 1.0.574");
     notePlan({ delivery: "original_http", decision_reason: "Watching Interstellar now!" }, ["hdr_tone_mapped", "<b>x</b>"]);
     expect(playbackSummaryLines().slice(-1)[0]).toMatch(/why watchinginterstellarnow; warn hdr_tone_mapped,bxb$/);
+  });
+
+  it("names the title's frame rate and keeps the latest decode rate after the plans (#252)", () => {
+    notePlan({ delivery: "server_remux_hls", source: { container: "mkv", video_codec: "hevc", height: 2160, dynamic_range: "hdr10", frame_rate: 23.976023976 },
+      effective_recipe: { video_codec: "hevc", height: 2160, dynamic_range: "hdr10", frame_rate: 23.976023976, audio_codec: "eac3" } }, []);
+    notePlaybackEvent("stream failed");
+    noteCadence("hls: decoded 23.98 fps, title 23.976 fps, dropped 0");
+    noteCadence("direct: decoded 25.00 fps, title 25 fps, dropped 2");
+    const lines = playbackSummaryLines();
+    expect(lines[0]).toMatch(/src mkv hevc 2160p hdr10 23\.976fps; out hevc 2160p hdr10 23\.976fps eac3$/);
+    expect(lines[1]).toBe("Frames: direct: decoded 25.00 fps, title 25 fps, dropped 2");
+    expect(lines[2]).toMatch(/stream failed$/);
   });
 });

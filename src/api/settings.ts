@@ -20,6 +20,8 @@ export type SettingDefinition = {
   allowed_scopes?: Array<string | Record<string, unknown>>;
   value_schema: SettingSchema;
   unit?: string;
+  /** What the picker calls an unset value (from the manifest), such as "Original language". */
+  unset_label?: string;
 };
 export type SettingsContract = {
   revision: number;

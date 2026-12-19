@@ -64,9 +64,10 @@ export type PlaybackPlan = {
   };
   available_qualities: Quality[];
   claims?: { video?: { dolby_vision?: boolean; hdr10?: boolean; hdr10_plus?: boolean; hlg?: boolean }; audio?: { codec?: string } };
-  source?: { video_codec?: string; dolby_vision_profile?: number; bitrate_kbps?: number; dynamic_range?: string };
+  /** `frame_rate` is the file's, in frames per second (23.976… for film); only read for Stats and diagnostics (#252). */
+  source?: { video_codec?: string; dolby_vision_profile?: number; bitrate_kbps?: number; dynamic_range?: string; frame_rate?: number };
   /** What the server delivers. `audio_codec` differs from the source when the server converts the audio. */
-  effective_recipe?: { bitrate_kbps?: number; height?: number; audio_codec?: string; dynamic_range?: string };
+  effective_recipe?: { bitrate_kbps?: number; height?: number; audio_codec?: string; dynamic_range?: string; frame_rate?: number };
   /** Why Silo chose this route, for example `validated_original_playback` or `hls_packaging_required`. */
   decision_reason?: string;
   /** `{ code, message }` objects per the contract; older fixtures carry bare codes. */
@@ -365,6 +366,84 @@ export async function loadPreferredResolution(session: Session) {
     const settings = await getEffectiveSettings(session, ["playback.preferred_quality"]);
     setPreferredResolution(settings.get("playback.preferred_quality")?.value);
   } catch { /* keep the last value */ }
+}
+
+/**
+ * The profile's Maximum Bitrate (`playback.max_bitrate_kbps`), in kbps, or null for no limit. Silo
+ * doesn't read it from the profile when it plans: a client sends it as `bandwidth_cap_kbps`, as
+ * Android TV does with its saved quality pair (#330).
+ */
+let savedCapKbps: number | null = null;
+
+/** `playback.max_bitrate_kbps` as a cap: a positive number of kbps, else no limit. */
+export function savedBitrateCapKbps(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) && value > 0 ? Math.round(value) : null;
+}
+
+export function setSavedBitrateCap(value: unknown) { savedCapKbps = savedBitrateCapKbps(value); }
+
+/** The cap a start sends when nothing else applies: the profile's Maximum Bitrate. */
+export function savedBitrateCap() { return savedCapKbps; }
+
+/**
+ * Read the profile's Maximum Bitrate again, e.g. after Settings changes it. Its own read: a server
+ * that doesn't know a key refuses the whole read.
+ */
+export async function loadSavedBitrateCap(session: Session) {
+  try {
+    const settings = await getEffectiveSettings(session, ["playback.max_bitrate_kbps"]);
+    setSavedBitrateCap(settings.get("playback.max_bitrate_kbps")?.value);
+  } catch { /* keep the last value */ }
+}
+
+/** Silo's bounds for `bandwidth_cap_kbps`; a value outside them refuses the whole request. */
+const CAP_MIN_KBPS = 100;
+const CAP_MAX_KBPS = 1_000_000;
+
+/** The `bandwidth_cap_kbps` field of a start or replan: left out for no limit. */
+export function bandwidthCapField(capKbps: number | null | undefined): { bandwidth_cap_kbps?: number } {
+  if (capKbps == null || !Number.isFinite(capKbps) || capKbps <= 0) return {};
+  return { bandwidth_cap_kbps: Math.min(CAP_MAX_KBPS, Math.max(CAP_MIN_KBPS, Math.round(capKbps))) };
+}
+
+const sameQuality = (a: string | undefined, b: string | undefined) => a != null && b != null && a.trim().toLowerCase() === b.trim().toLowerCase();
+
+/**
+ * The cap a quality picked in the player sends (#330, Android TV's inPlayerQualityPair; tvOS does
+ * the same). Auto takes the profile's Maximum Bitrate (null is no limit), so going back to Auto
+ * never lifts it. A rung of the plan's menu sends its own bitrate: Silo holds every rung to the
+ * request's cap, so a pick that kept the saved cap would play below the rate its row lists while
+ * the menu marks that row. A rung that keeps the source, or lists no bitrate, sends no cap.
+ * Undefined for a pick the menu doesn't list, which keeps the session's cap.
+ */
+export function pickedQualityCap(label: string, available: readonly Quality[], saved: number | null = savedCapKbps): number | null | undefined {
+  if (sameQuality(label, "auto")) return saved;
+  const rung = available.find(quality => sameQuality(quality.label, label));
+  if (!rung) return undefined;
+  return !rung.preserves_source && rung.bitrate_kbps != null && rung.bitrate_kbps > 0 ? rung.bitrate_kbps : null;
+}
+
+/** A rung the viewer picked in the player: the file it played on, and the cap it played at. */
+export type PickedQuality = { fileId: number | string; quality: string; capKbps: number | null };
+
+/**
+ * What a quality pick that Silo planned leaves to carry (Android TV's pickedQuality): the rung, the
+ * file the new plan plays and the session's cap. Null for Auto or with no file.
+ */
+export function pickedQualityOf(quality: string, fileId: number | string | undefined, capKbps: number | null): PickedQuality | null {
+  if (sameQuality(quality, "auto") || fileId == null) return null;
+  return { fileId, quality, capKbps };
+}
+
+/**
+ * The cap a start of `fileId` at `quality` sends (Android TV's startBandwidthCapKbps): the pick's,
+ * when the viewer picked that rung on that file, so a reload of the same pick (a restart after a
+ * lost connection or a failed stream) plays at the same rate; else `saved`, the profile's Maximum
+ * Bitrate. The next episode, another quality or Auto take the saved cap.
+ */
+export function startCapKbps(quality: string, fileId: number | string, picked: PickedQuality | null | undefined, saved: number | null = savedCapKbps): number | null {
+  const carried = picked != null && String(picked.fileId) === String(fileId) && !sameQuality(quality, "auto") && sameQuality(picked.quality, quality);
+  return carried ? picked.capKbps : saved;
 }
 
 /**
@@ -695,8 +774,13 @@ export function pickedAudioIndex(picked: boolean, version: Pick<FileVersion, "au
  * `subtitleIndex` -1 is the app's "subtitles off". The server accepts only 0 and up and refuses the
  * whole start for -1 (422 "subtitle_track_index is invalid"). Leaving the index out is how a start
  * asks for off, so -1 is never sent. Android's client does the same.
+ *
+ * `capKbps` is the `bandwidth_cap_kbps` to send (#330): left out, the profile's Maximum Bitrate for a
+ * video, and none for a file with no video. The result carries it, and every replan of the session
+ * sends it again, because Silo replaces the session's cap with each replan's own.
  */
-export async function startPlaybackV3(session: Session, detail: WatchDetail, version: FileVersion, quality = "auto", audioIndex?: number, subtitleIndex?: number, startPosition?: number, bandwidthEstimateKbps?: number | null, progress: "server" | "client" = "server") {
+export async function startPlaybackV3(session: Session, detail: WatchDetail, version: FileVersion, quality = "auto", audioIndex?: number, subtitleIndex?: number, startPosition?: number, bandwidthEstimateKbps?: number | null, progress: "server" | "client" = "server", capKbps?: number | null) {
+  const cap = capKbps !== undefined ? capKbps : isAudioOnlyFile(version) ? null : savedCapKbps;
   if (!session.profileId) throw new Error("A Silo profile is required for playback.");
   const playbackAttemptId = uuid("webos");
   const subtitle = subtitleIndex != null && subtitleIndex >= 0
@@ -719,19 +803,25 @@ export async function startPlaybackV3(session: Session, detail: WatchDetail, ver
     ...(bandwidthEstimateKbps != null && bandwidthEstimateKbps > 0 ? { bandwidth_estimate_kbps: Math.round(bandwidthEstimateKbps), ...(bufferingFeatureOn() ? { bandwidth_estimate_source: "probe" } : {}) } : {}),
     ...(bufferingFeatureOn() && bufferingMode === "never" ? { learned_limit: LEARNED_LIMIT_IGNORE } : {})
   };
-  const body = { installation_id: installationId, protocol_version: 3, client_features: clientFeatures(), ...buffering, file_id: version.file_id, profile_id: session.profileId, playback_attempt_id: playbackAttemptId, quality_preference: quality, subtitle_fidelity_preference: "compatible", progress_persistence: progress, start_position: startPosition ?? detail.user_data?.position_seconds ?? 0, ...(audioIndex == null ? {} : { audio_track_id: `file:${version.file_id}:audio:${audioIndex}`, audio_track_index: audioIndex }), ...subtitle, metered: false, ...capabilities };
+  const body = { installation_id: installationId, protocol_version: 3, client_features: clientFeatures(), ...buffering, file_id: version.file_id, profile_id: session.profileId, playback_attempt_id: playbackAttemptId, quality_preference: quality, subtitle_fidelity_preference: "compatible", progress_persistence: progress, start_position: startPosition ?? detail.user_data?.position_seconds ?? 0, ...(audioIndex == null ? {} : { audio_track_id: `file:${version.file_id}:audio:${audioIndex}`, audio_track_index: audioIndex }), ...subtitle, metered: false, ...bandwidthCapField(cap), ...capabilities };
   await Promise.all([stopsSettled(), summariesSettled()]);
   const decision = await requestV2<Decision>(session, "/playback/start", { method: "POST", body: JSON.stringify(body) });
   noteServerFeatures(decision);
-  return { plan: requirePlan(decision), playbackAttemptId, planAttemptId: uuid("plan") };
+  return { plan: requirePlan(decision), playbackAttemptId, planAttemptId: uuid("plan"), capKbps: cap };
 }
 
 /**
  * `bufferingQuality` is the buffering-quality controller's replan (a lowering or a restore), or
  * null for one the player sends for its own reasons. Either way the kept-estimate rule applies, so
  * a track change or seek after a lowering stays at the lowered quality.
+ *
+ * Every replan sends the session's cap (`state.capKbps`) again: Silo replaces the session's cap with
+ * the replan's, so leaving it out would lift the viewer's Maximum Bitrate. `capKbps` replaces it, for
+ * a quality the viewer picked in the player (`pickedQualityCap`, #330); the result carries the cap
+ * now in force.
  */
-export async function replanPlaybackV3(session: Session, state: { plan: PlaybackPlan; playbackAttemptId: string; planAttemptId: string; attemptedKeys: string[] }, operation: "track_change" | "quality_change" | "seek_reanchor" | "failure_recovery", position: number, quality: string, selected: { audio?: TrackIdentity; subtitle?: TrackIdentity }, bufferingQuality: BufferingQualityReplan | null = null, failure?: PlaybackFailure) {
+export async function replanPlaybackV3(session: Session, state: { plan: PlaybackPlan; playbackAttemptId: string; planAttemptId: string; attemptedKeys: string[]; capKbps?: number | null }, operation: "track_change" | "quality_change" | "seek_reanchor" | "failure_recovery", position: number, quality: string, selected: { audio?: TrackIdentity; subtitle?: TrackIdentity }, bufferingQuality: BufferingQualityReplan | null = null, failure?: PlaybackFailure, capKbps?: number | null) {
+  const cap = capKbps !== undefined ? capKbps : state.capKbps ?? null;
   // A failure recovery names every plan this attempt already tried, so Silo routes around all of them.
   const attemptedKeys = operation === "failure_recovery" ? [...new Set([...state.attemptedKeys, state.plan.plan_attempt_key])] : [state.plan.plan_attempt_key];
   const fields = withKeptStepDownEstimate({
@@ -752,10 +842,10 @@ export async function replanPlaybackV3(session: Session, state: { plan: Playback
   // The same snapshot is sent and recorded, so the report shows what this replan told Silo.
   const capabilities = snapshot(isAudioOnlyPlan(state.plan));
   logDisplayOutput(capabilities, session);
-  const body = { installation_id: await playbackInstallationId(session), protocol_version: 3, client_features: clientFeatures(), ...buffering, operation, playback_attempt_id: state.playbackAttemptId, replan_request_id: uuid("replan"), failed_plan_id: state.plan.plan_id, plan_attempt_id: state.planAttemptId, plan_attempt_key: state.plan.plan_attempt_key, attempted_plan_keys: attemptedKeys, attempt_count: attemptedKeys.length, quality_preference: quality, position_seconds: position, metered: false, selected_tracks: selected, local_mutations: [], ...(failure ? { failure } : {}), ...capabilities };
+  const body = { installation_id: await playbackInstallationId(session), protocol_version: 3, client_features: clientFeatures(), ...buffering, operation, playback_attempt_id: state.playbackAttemptId, replan_request_id: uuid("replan"), failed_plan_id: state.plan.plan_id, plan_attempt_id: state.planAttemptId, plan_attempt_key: state.plan.plan_attempt_key, attempted_plan_keys: attemptedKeys, attempt_count: attemptedKeys.length, quality_preference: quality, position_seconds: position, metered: false, selected_tracks: selected, local_mutations: [], ...(failure ? { failure } : {}), ...bandwidthCapField(cap), ...capabilities };
   const decision = await requestV2<Decision>(session, `/playback/${encodeURIComponent(state.plan.session_id)}/replan`, { method: "POST", body: JSON.stringify(body) });
   noteServerFeatures(decision);
-  return { plan: requirePlan(decision), playbackAttemptId: state.playbackAttemptId, planAttemptId: uuid("plan"), attemptedKeys: operation === "failure_recovery" ? attemptedKeys : [] };
+  return { plan: requirePlan(decision), playbackAttemptId: state.playbackAttemptId, planAttemptId: uuid("plan"), attemptedKeys: operation === "failure_recovery" ? attemptedKeys : [], capKbps: cap };
 }
 
 const progressSequences = new Map<string, number>();
