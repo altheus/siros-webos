@@ -5,11 +5,12 @@ import { connectionStatus, holdConnectionDialog, NetworkError, onceReachable, re
 import type Hls from "hls.js";
 import { pinFocusedRailItem } from "../navigation/spatial";
 import { notePlan, notePlaybackEvent } from "../core/playbackSummary";
-import { allowDirectPlay, planSummaryDiagnostics, reportPlanSummary, type ReportedPlan, degradationCodes, elementAudioTrack, playingFileId, playingVersion, syncProgress, isDirectPlay, allowDolbyAudio, playbackServerEnd, playbackServerEndNotice, setBufferingQualityMode, selectPlaybackVersion, getMarkers, isDolbyAudio, getTrickplay, getWatchDetail, prefetchWatchDetail, playbackUrl, replanPlaybackV3, reportProgress, saveAudioPreference, saveSubtitlePreference, startPlaybackV3, stopPlayback, stopPlaybackKeepalive, type AudioTrack, type FileMarkers, subtitleUnplayable, type PlaybackChoices, type PlaybackFailure, type PlaybackPlan, type Quality, type SubtitleInventory, type Trickplay, type WatchDetail } from "../api/playback";
+import { allowDirectPlay, recoveryFeatureOn, planSummaryDiagnostics, reportPlanSummary, type ReportedPlan, degradationCodes, elementAudioTrack, playingFileId, playingVersion, syncProgress, isDirectPlay, allowDolbyAudio, playbackServerEnd, playbackServerEndNotice, setBufferingQualityMode, selectPlaybackVersion, getMarkers, isDolbyAudio, getTrickplay, getWatchDetail, prefetchWatchDetail, playbackUrl, replanPlaybackV3, reportProgress, saveAudioPreference, saveSubtitlePreference, startPlaybackV3, stopPlayback, stopPlaybackKeepalive, type AudioTrack, type FileMarkers, subtitleUnplayable, type PlaybackChoices, type PlaybackFailure, type PlaybackPlan, type Quality, type SubtitleInventory, type Trickplay, type WatchDetail } from "../api/playback";
 import { audioChoiceLabel } from "../components/PlaybackOptions";
 import { classifyPlaybackFailure } from "./playbackFailure";
 import { isAudioOnly, nowPlayingByline } from "./playerAudio";
 import { bookLength, bookParts, partAt, type BookPart } from "../core/audiobookParts";
+import { checkConnectionAfterPlayback, notePlaybackHeadroom } from "../core/bandwidthProbe";
 import { thumbhashToDataURL } from "../core/artwork";
 import type { HomeRail, Session, SiloItem } from "../types";
 import { getEffectiveSettings, getSubtitleBrightness, putScopedSetting, putSubtitleBrightness } from "../api/settings";
@@ -252,12 +253,17 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
   const bufferQuality = usePlayerBufferingQuality({
     videoRef,
     sendReplan: replan => bufferingSend.current(replan),
-    onPlanSummary: (summary, throughputKbps) => {
+    onPlanSummary: (summary, throughputKbps, recovery) => {
       const reported = reportedPlans.current.get(summary.adoptionId);
       reportedPlans.current.delete(summary.adoptionId);
-      if (reported) reportPlanSummary(session, reported, planSummaryDiagnostics(summary, throughputKbps));
+      if (!reported) return;
+      const withRecovery = recoveryFeatureOn() ? recovery : undefined;
+      reportPlanSummary(session, reported, planSummaryDiagnostics(summary, throughputKbps, withRecovery));
+      if (withRecovery?.headroomKbps != null) notePlaybackHeadroom(session, withRecovery.headroomKbps, withRecovery.cleanPlayedMs);
     }
   });
+  // Leaving the player reads the connection, so a limit learned while playing schedules its retest (#317).
+  useEffect(() => () => checkConnectionAfterPlayback(session), [session]);
   const bufferingPillRef = useRef<HTMLDivElement>(null);
   const bufferingPillKind = bufferQuality.pill.kind;
   const [detail, setDetail] = useState<WatchDetail>();

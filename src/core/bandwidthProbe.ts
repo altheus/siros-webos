@@ -1,5 +1,5 @@
-import { bandwidthProbeSettings } from "../api/playback";
-import { runSpeedTest } from "../api/playbackConnection";
+import { bandwidthProbeSettings, recoveryFeatureOn } from "../api/playback";
+import { getPlaybackConnection, onConnectionRead, runSpeedTest, type PlaybackConnection } from "../api/playbackConnection";
 import type { Session } from "../types";
 
 /**
@@ -19,7 +19,7 @@ const PLAYBACK_START_QUIET_MS = 60_000;
 const DEFAULT_LIFETIME_MS = 7 * 24 * 60 * 60 * 1000;
 const STORAGE_KEY = "hopper-bandwidth-probe-v1";
 
-type Reading = { kbps: number; at: number; lifetimeMs: number };
+type Reading = { kbps: number; at: number; lifetimeMs: number; targetKbps?: number | null };
 
 let lastPlaybackStart = Number.NEGATIVE_INFINITY;
 let timer: number | undefined;
@@ -40,10 +40,105 @@ export function freshProbeKbps(session: Session): number | null {
   return reading.kbps;
 }
 
+/** The server ignores recovery evidence from a shorter clean play. */
+const MIN_CLEAN_PLAYED_MS = 120_000;
+
+/**
+ * A reading the link has outgrown, by the server's rule for its own probe (#317): taken before the
+ * clean play began, below the probe target, and beaten by `headroomKbps` by 25%. Recovery never
+ * lowers a reading.
+ */
+export function outgrownReading(reading: { kbps: number; at: number; targetKbps?: number | null }, headroomKbps: number, cleanPlayedMs: number, now: number): boolean {
+  if (cleanPlayedMs < MIN_CLEAN_PLAYED_MS) return false;
+  if (reading.at > now - cleanPlayedMs) return false;
+  if (reading.targetKbps != null && reading.kbps >= reading.targetKbps) return false;
+  return headroomKbps >= Math.ceil(reading.kbps * 1.25);
+}
+
+/**
+ * A plan summary sent recovery evidence: the kept reading takes the same replacement the server
+ * makes to its probe, so the next start doesn't send a stale estimate.
+ */
+export function notePlaybackHeadroom(session: Session, headroomKbps: number, cleanPlayedMs: number) {
+  const reading = readAll()[session.serverUrl];
+  const now = Date.now();
+  if (!reading || now - reading.at > reading.lifetimeMs || !outgrownReading(reading, headroomKbps, cleanPlayedMs, now)) return;
+  store(session.serverUrl, { ...reading, kbps: headroomKbps, at: now });
+  console.info("[Hopper] speed reading raised by playback headroom", { from: reading.kbps, to: headroomKbps });
+}
+
 /** A playback start: the test holds off while media is still loading. */
 export function notePlaybackStarted() { lastPlaybackStart = performance.now(); }
 
 const playing = () => document.querySelector(".player-shell") != null;
+
+/** Runs the automatic test now and keeps its reading. Resolves false when the server turned it off. */
+async function runAutomaticTest(session: Session): Promise<boolean> {
+  const settings = await bandwidthProbeSettings(session);
+  if (!settings.automatic) return false;
+  const result = await runSpeedTest(session, false);
+  const lifetimeMs = settings.maxAgeSeconds != null && settings.maxAgeSeconds > 0 ? settings.maxAgeSeconds * 1000 : DEFAULT_LIFETIME_MS;
+  store(session.serverUrl, { kbps: result.kbps, at: Date.now(), lifetimeMs, targetKbps: settings.targetKbps });
+  console.info("[Hopper] automatic speed test", { kbps: result.kbps, saved: result.saved });
+  return true;
+}
+
+/** While media plays, or just after a start, the test waits: the time it should wait, else 0. */
+function quietFor(): number {
+  if (playing()) return PLAYBACK_START_QUIET_MS;
+  const since = performance.now() - lastPlaybackStart;
+  return since < PLAYBACK_START_QUIET_MS ? PLAYBACK_START_QUIET_MS - since : 0;
+}
+
+/**
+ * `retest_after` (#317, `connection_recovery_v1`): while a learned limit is on its first strike, the
+ * server names when an automatic test may try to clear it. Automatic tests hold until then, and one
+ * quick test runs once it has passed, as tvOS's BandwidthProbeScheduler does. Each deadline gets one
+ * test; the server pushes a failed try past the limit's expiry, so it never asks twice.
+ */
+const retestAfter = new Map<string, number>();
+const retested = new Set<string>();
+let retestTimer: number | undefined;
+
+/** Reads `retest_after` from a connection read (getPlaybackConnection reports every one here). */
+export function noteConnectionRead(session: Session, connection: PlaybackConnection) {
+  if (!recoveryFeatureOn()) return;
+  const at = connection.retest_after ? Date.parse(connection.retest_after) : Number.NaN;
+  window.clearTimeout(retestTimer);
+  if (!Number.isFinite(at)) { retestAfter.delete(session.serverUrl); return; }
+  retestAfter.set(session.serverUrl, at);
+  const key = `${session.serverUrl}|${connection.retest_after}`;
+  if (retested.has(key)) return;
+  const retest = async () => {
+    const wait = quietFor();
+    if (running || wait > 0) { retestTimer = window.setTimeout(() => void retest(), wait || PROBE_START_DELAY_MS); return; }
+    retested.add(key);
+    running = true;
+    try {
+      if (await runAutomaticTest(session)) {
+        // One read afterwards adopts what the server now holds (a cleared limit, or none).
+        running = false;
+        await getPlaybackConnection(session).catch(() => undefined);
+      }
+    } catch (error) {
+      console.warn("[Hopper] recovery speed test failed", error);
+    } finally {
+      running = false;
+    }
+  };
+  retestTimer = window.setTimeout(() => void retest(), Math.max(0, at - Date.now()));
+}
+
+onConnectionRead(noteConnectionRead);
+
+/**
+ * Playback ended: read the connection, so a limit learned during it schedules its retest. The read
+ * waits for the ending plan's summary (getPlaybackConnection), which may already clear the limit.
+ */
+export function checkConnectionAfterPlayback(session: Session) {
+  if (!recoveryFeatureOn()) return;
+  window.setTimeout(() => void getPlaybackConnection(session).catch(() => undefined), 0);
+}
 
 /** Schedules the automatic test for this sign-in, when the reading is missing or too old. */
 export function scheduleBandwidthProbe(session: Session) {
@@ -51,18 +146,20 @@ export function scheduleBandwidthProbe(session: Session) {
   if (freshProbeKbps(session) != null) return;
   const attempt = async () => {
     if (running || freshProbeKbps(session) != null) return;
-    if (playing() || performance.now() - lastPlaybackStart < PLAYBACK_START_QUIET_MS) {
-      timer = window.setTimeout(() => void attempt(), PLAYBACK_START_QUIET_MS);
+    const wait = quietFor();
+    if (wait > 0) {
+      timer = window.setTimeout(() => void attempt(), wait);
+      return;
+    }
+    // A first-strike limit: the server's retest_after says when a test may run (see above).
+    const hold = retestAfter.get(session.serverUrl);
+    if (hold != null && hold > Date.now()) {
+      timer = window.setTimeout(() => void attempt(), hold - Date.now());
       return;
     }
     running = true;
     try {
-      const settings = await bandwidthProbeSettings(session);
-      if (!settings.automatic) return;
-      const result = await runSpeedTest(session, false);
-      const lifetimeMs = settings.maxAgeSeconds != null && settings.maxAgeSeconds > 0 ? settings.maxAgeSeconds * 1000 : DEFAULT_LIFETIME_MS;
-      store(session.serverUrl, { kbps: result.kbps, at: Date.now(), lifetimeMs });
-      console.info("[Hopper] automatic speed test", { kbps: result.kbps, saved: result.saved });
+      await runAutomaticTest(session);
     } catch (error) {
       console.warn("[Hopper] automatic speed test failed", error);
     } finally {

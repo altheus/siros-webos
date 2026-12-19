@@ -9,6 +9,7 @@ import { requestV2 } from "./silo";
 import { noteDisplayOutput } from "../core/playbackSummary";
 import { getEffectiveSettings } from "./settings";
 import { freshProbeKbps, notePlaybackStarted } from "../core/bandwidthProbe";
+import { RECOVERY_FEATURE, type RecoveryEvidence } from "../core/connectionRecovery";
 import { BUFFERING_QUALITY_V1_FEATURE, LEARNED_LIMIT_IGNORE, withKeptStepDownEstimate, type BufferingPlanSummary, type BufferingQualityMode, type BufferingQualityReplan, type KeptStepDownEstimate } from "../core/bufferingQuality";
 
 export type AudioTrack = { index?: number; codec?: string; channels?: number; layout?: string; language?: string; title?: string; embedded_title?: string; default?: boolean };
@@ -612,10 +613,17 @@ function bufferingFeatureOn() { return serverFeatures.includes(BUFFERING_QUALITY
  */
 const PAUSED_TIMEOUT_V1_FEATURE = "paused_timeout_v1";
 
+/**
+ * Connection recovery (#317): plan summaries carry `clean_played_ms` and `headroom_kbps`, and the
+ * connection read carries `retest_after`. Listed, and sent, only where the server advertises it.
+ */
+export function recoveryFeatureOn() { return serverFeatures.includes(RECOVERY_FEATURE); }
+
 function clientFeatures() {
   return [
     ...features,
     ...(bufferingFeatureOn() ? [BUFFERING_QUALITY_V1_FEATURE] : []),
+    ...(recoveryFeatureOn() ? [RECOVERY_FEATURE] : []),
     ...(serverFeatures.includes(PAUSED_TIMEOUT_V1_FEATURE) ? [PAUSED_TIMEOUT_V1_FEATURE] : [])
   ];
 }
@@ -775,7 +783,7 @@ const pendingSummaries = new Set<Promise<unknown>>();
 export type ReportedPlan = { playbackAttemptId: string; sessionId: string; planId: string; planAttemptId: string; planAttemptKey: string };
 
 /** A plan summary's diagnostics, as strings (§7.5). Unknown or missing values are left out. */
-export function planSummaryDiagnostics(summary: BufferingPlanSummary, throughputKbps: number | null): Record<string, string> {
+export function planSummaryDiagnostics(summary: BufferingPlanSummary, throughputKbps: number | null, recovery?: RecoveryEvidence): Record<string, string> {
   const whole = (value: number) => String(Math.max(0, Math.round(value)));
   return {
     played_ms: whole(summary.playedMs),
@@ -785,7 +793,9 @@ export function planSummaryDiagnostics(summary: BufferingPlanSummary, throughput
     ...(summary.deliveredKbps != null && summary.deliveredKbps > 0 ? { delivered_kbps: whole(summary.deliveredKbps) } : {}),
     buffering_mode: summary.mode,
     buffering_action: summary.action,
-    ...(throughputKbps != null && throughputKbps >= 1 ? { throughput_kbps: whole(Math.min(1_000_000, throughputKbps)) } : {})
+    ...(throughputKbps != null && throughputKbps >= 1 ? { throughput_kbps: whole(Math.min(1_000_000, throughputKbps)) } : {}),
+    ...(recovery ? { clean_played_ms: whole(recovery.cleanPlayedMs) } : {}),
+    ...(recovery?.headroomKbps != null ? { headroom_kbps: whole(recovery.headroomKbps) } : {})
   };
 }
 
