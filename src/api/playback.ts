@@ -297,6 +297,9 @@ function snapshot(audioOnly = false) {
  */
 function logDisplayOutput(capabilities: ReturnType<typeof snapshot>, session: Session) {
   const { display, hdr_details } = capabilities.client_playback_context.output;
+  // The DTS line says whether the TV qualifies; this says whether this request offered it, since
+  // a replay after a failed direct play leaves it out (#273).
+  const dts = dtsDirectPlay() ? capabilities.client_capabilities.codecs_audio.includes("dts") : undefined;
   console.info("[Hopper] playback display", {
     hdrEvidence: display.hdr_evidence,
     hdr10: hdr_details.hdr10,
@@ -305,7 +308,8 @@ function logDisplayOutput(capabilities: ReturnType<typeof snapshot>, session: Se
     dolbyVision: hdr_details.dolby_vision_profiles,
     hdrPassthrough: localHdrEnabled(),
     forceHdr: localForceHdrPassthrough(),
-    tvAnswer: displayHdrDetail()
+    tvAnswer: displayHdrDetail(),
+    dts
   });
   if (session.temporary) return;
   noteDisplayOutput({
@@ -315,7 +319,8 @@ function logDisplayOutput(capabilities: ReturnType<typeof snapshot>, session: Se
     dolbyVisionProfiles: hdr_details.dolby_vision_profiles,
     hdrPassthrough: localHdrEnabled(),
     dolbyVision: localDolbyVisionEnabled(),
-    forceHdr: localForceHdrPassthrough()
+    forceHdr: localForceHdrPassthrough(),
+    dts
   });
 }
 

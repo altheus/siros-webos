@@ -29,6 +29,13 @@ describe("playbackSummary (#269)", () => {
     expect(lines[2]).toMatch(/src mkv hevc 1606p sdr dts$/);
   });
 
+  it("says whether this request offered DTS, where the TV qualifies (#273)", () => {
+    noteDisplayOutput({ hdrEvidence: "exact", hdr10: true, hlg: true, dolbyVisionProfiles: [], hdrPassthrough: true, dolbyVision: false, dts: false });
+    expect(playbackSummaryLines()).toContain("Sent: exact, hdr10 true, hlg true, dv none; passthrough on, dv setting off; dts left out");
+    noteDisplayOutput({ hdrEvidence: "exact", hdr10: true, hlg: true, dolbyVisionProfiles: [], hdrPassthrough: true, dolbyVision: false, dts: true });
+    expect(playbackSummaryLines()).toContain("Sent: exact, hdr10 true, hlg true, dv none; passthrough on, dv setting off; dts sent");
+  });
+
   it("says when Force HDR Passthrough was on (#310)", () => {
     noteDisplayOutput({ hdrEvidence: "exact", hdr10: true, hlg: true, dolbyVisionProfiles: [], hdrPassthrough: true, dolbyVision: false, forceHdr: true });
     expect(playbackSummaryLines()).toContain("Sent: exact, hdr10 true, hlg true, dv none; passthrough on, dv setting off, force hdr on");
