@@ -12,6 +12,8 @@ export function AddToCollection({ session, contentId }: { session: Session; cont
   const [failed, setFailed] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState("");
+  // Rows the server can't report membership for that this view has added the title to.
+  const [added, setAdded] = useState<ReadonlySet<string>>(new Set());
   const listRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -28,41 +30,57 @@ export function AddToCollection({ session, contentId }: { session: Session; cont
   useEffect(() => {
     requestAnimationFrame(() => {
       const list = listRef.current;
-      if (!list || list.contains(document.activeElement)) return;
-      (list.querySelector<HTMLElement>("[data-tv-focusable='true']") ?? list).focus();
+      if (!list) return;
+      const active = document.activeElement;
+      // Keep focus on a row that already has it; otherwise move it off the view onto the first row.
+      if (active !== list && list.contains(active)) return;
+      const first = list.querySelector<HTMLElement>("[data-tv-focusable='true']");
+      if (first) first.focus();
+      else if (active !== list) list.focus();
     });
   }, [rows, failed]);
 
   async function toggle(row: CollectionPlacement) {
     if (busy) return;
-    // Without membership from the server, a row only adds (tvOS does the same).
+    // Without membership from the server, a row only adds (tvOS does the same): it stays unknown,
+    // so a second OK adds again rather than removing.
+    const known = row.contains !== undefined;
     const next = row.contains !== true;
     setBusy(row.id);
     setError("");
-    setRows(current => current?.map(entry => entry.id === row.id ? { ...entry, contains: next, itemCount: entry.itemCount != null ? entry.itemCount + (next ? 1 : -1) : undefined } : entry));
+    if (known) {
+      setRows(current => current?.map(entry => entry.id === row.id ? { ...entry, contains: next, itemCount: entry.itemCount != null ? entry.itemCount + (next ? 1 : -1) : undefined } : entry));
+    }
     try {
       await setCollectionMembership(session, row.id, contentId, next);
+      if (!known) setAdded(current => new Set(current).add(row.id));
     } catch {
-      setRows(current => current?.map(entry => entry.id === row.id ? row : entry));
+      if (known) setRows(current => current?.map(entry => entry.id === row.id ? row : entry));
       setError(next ? `Couldn't add this to ${row.name}.` : `Couldn't remove this from ${row.name}.`);
     } finally {
       setBusy(null);
     }
   }
 
+  const status = failed ? "Couldn't load your collections."
+    : rows === undefined ? "Loading…"
+    : rows === null ? "Collections aren't available for this profile."
+    : rows.length === 0 ? "You have no collections yet. Create one in the Silo app or on the web."
+    : "";
+
   return (
     <div ref={listRef} className="add-to-collection" tabIndex={-1}>
       <h2>Add to Collection</h2>
-      {failed ? <p className="add-to-collection-note">Couldn't load your collections.</p>
-        : rows === undefined ? <p className="add-to-collection-note">Loading…</p>
-        : rows === null ? <p className="add-to-collection-note">Collections aren't available for this profile.</p>
-        : rows.length === 0 ? <p className="add-to-collection-note">You have no collections yet. Create one in the Silo app or on the web.</p>
-        : rows.map(row => (
-          <button key={row.id} type="button" data-tv-focusable="true" className="browse-panel-row" aria-pressed={row.contains === true} aria-busy={busy === row.id} onClick={() => void toggle(row)}>
+      <p className="add-to-collection-note" role="status" hidden={!status}>{status}</p>
+      {rows ? rows.map(row => {
+        const ticked = row.contains === true || added.has(row.id);
+        return (
+          <button key={row.id} type="button" data-tv-focusable="true" className="browse-panel-row" aria-pressed={ticked} aria-busy={busy === row.id} onClick={() => void toggle(row)}>
             <span>{row.name}</span>
-            <small>{row.contains ? "✓" : row.itemCount != null ? `${row.itemCount} ${row.itemCount === 1 ? "title" : "titles"}` : ""}</small>
+            <small>{ticked ? "✓" : row.itemCount != null ? `${row.itemCount} ${row.itemCount === 1 ? "title" : "titles"}` : ""}</small>
           </button>
-        ))}
+        );
+      }) : null}
       {error ? <p className="add-to-collection-note" role="alert">{error}</p> : null}
     </div>
   );

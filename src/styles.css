@@ -4315,6 +4315,8 @@ body {
 .add-to-collection .browse-panel-row span { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .add-to-collection .browse-panel-row small { flex: 0 0 auto; color: rgba(255,255,255,.6); }
 .add-to-collection .browse-panel-row[aria-pressed="true"] small { color: var(--server-accent, #fff); }
+.add-to-collection .browse-panel-row:focus small,
+.add-to-collection .browse-panel-row[aria-pressed="true"]:focus small { color: rgba(0,0,0,.6); }
 .add-to-collection-note { margin: 4px 12px; color: rgba(255,255,255,.7); }
 
 .series-screen {
