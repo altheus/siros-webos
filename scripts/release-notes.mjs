@@ -1,10 +1,14 @@
 #!/usr/bin/env node
 // Writes the draft release notes for a Hopper release (Markdown, to stdout).
 //
-//   node scripts/release-notes.mjs --version 0.3.331 [--previous v0.3.300] [--ipk name.ipk]
+//   node scripts/release-notes.mjs --version 0.3.331 [--previous v0.3.300] [--ipk name.ipk] [--prerelease]
 //
-// The notes list the pull requests merged into main since the previous release tag (or since
-// the start of history for the first release). Each pull request's "## Release note" section
+// The notes list the pull requests merged into main since the previous full release: the newest
+// published release that is not a pre-release (or the start of history for the first release).
+// Release candidates are pre-releases, so a candidate's notes, and the release it becomes, cover
+// everything since the last full release. With --prerelease the notes start with a candidate
+// banner, numbered after the candidates already published, and a link to what changed since
+// the last one, between <!-- candidate --> markers that the Promote workflow removes. Each pull request's "## Release note" section
 // (.github/pull_request_template.md) gives its line and section:
 //   New: ... / Changed: ...   -> New and improved
 //   Fixed: ...                -> Fixed
@@ -30,11 +34,33 @@ const run = (cmd, cmdArgs) => execFileSync(cmd, cmdArgs, { encoding: "utf8", std
 const repo = process.env.GITHUB_REPOSITORY || run("gh", ["repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner"]);
 const api = path => JSON.parse(run("gh", ["api", path]));
 
-// The previous release: the newest v* tag reachable from HEAD, unless given.
+// Published releases whose tag is on HEAD's history, newest first. Drafts have no tag yet.
+const isAncestor = (tag, of = "HEAD") => {
+  try { run("git", ["merge-base", "--is-ancestor", tag, of]); return true; } catch { return false; }
+};
+let published = [];
+try {
+  published = JSON.parse(run("gh", ["api", "--paginate", "--slurp", `repos/${repo}/releases?per_page=100`]))
+    .flat()
+    .filter(release => !release.draft && release.tag_name.startsWith("v") && isAncestor(release.tag_name))
+    .sort((a, b) => Date.parse(b.published_at) - Date.parse(a.published_at));
+} catch { published = []; }
+
+// The previous release: the newest published release that is not a pre-release, unless given.
+// Release candidates are pre-releases, so every candidate, and the release itself, lists
+// everything since the last full release.
 let previous = args.previous;
 if (!previous) {
-  try { previous = run("git", ["describe", "--tags", "--abbrev=0", "--match", "v*", "HEAD"]); } catch { previous = ""; }
+  previous = published.find(release => !release.prerelease)?.tag_name ?? "";
+  if (!previous && !published.length) {
+    try { previous = run("git", ["describe", "--tags", "--abbrev=0", "--match", "v*", "HEAD"]); } catch { previous = ""; }
+  }
 }
+// The candidates since then, oldest first: a new candidate is numbered after them.
+const candidates = published
+  .filter(release => release.prerelease && (!previous || isAncestor(previous, release.tag_name)))
+  .reverse();
+const candidate = args.prerelease === "true";
 const range = previous ? `${previous}..HEAD` : "HEAD";
 
 // Pull requests merged on main's first-parent line: merge commits, or squash commits ending "(#n)".
@@ -101,6 +127,17 @@ for (const number of numbers.sort((a, b) => a - b)) {
 
 const ipk = args.ipk || `com.hopperapp.hopper_${version}_all.ipk`;
 const out = [];
+if (candidate) {
+  // The Promote workflow removes everything between these markers when the candidate becomes the release.
+  out.push(
+    "<!-- candidate -->",
+    `> **Release candidate ${candidates.length + 1}.** A test build of the next release. Please report problems in the app (Settings → Diagnostics → Report a Problem) or in an issue.`,
+    ""
+  );
+  const last = candidates[candidates.length - 1];
+  if (last) out.push(`**Changed since ${last.name || last.tag_name}:** https://github.com/${repo}/compare/${last.tag_name}...v${version}`, "");
+  out.push("<!-- /candidate -->", "");
+}
 out.push("## Highlights", "");
 if (sections.highlights.length) {
   out.push("<!-- Before publishing: keep the two or three that matter most, drop the PR numbers if you like, and delete this comment. -->", "", ...sections.highlights, "");
