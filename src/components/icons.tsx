@@ -82,3 +82,12 @@ export function SettingsGlyph({ name, className = "settings-glyph" }: { name: st
     </svg>
   );
 }
+
+export function ChaptersIcon() {
+  return (
+    <svg className="tv-button-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+      <path d="M8 6h12M8 12h12M8 18h12" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+      <circle cx="4" cy="6" r="1.4" fill="currentColor" /><circle cx="4" cy="12" r="1.4" fill="currentColor" /><circle cx="4" cy="18" r="1.4" fill="currentColor" />
+    </svg>
+  );
+}

@@ -33,6 +33,7 @@ type Props = {
 };
 
 function subtitle(item: SiloItem) {
+  if (item.CardCaption) return item.CardCaption;
   // A row of collections (#170): how many titles the collection holds.
   if (item.CollectionCard) return `${item.CollectionCard.itemCount} ${item.CollectionCard.itemCount === 1 ? "title" : "titles"}`;
   // A movie box set (#171): what it is and how many films it holds.
