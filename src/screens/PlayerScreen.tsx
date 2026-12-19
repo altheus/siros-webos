@@ -6,7 +6,7 @@ import type Hls from "hls.js";
 import { pinFocusedRailItem } from "../navigation/spatial";
 import { noteCadence, notePlan, notePlaybackEvent } from "../core/playbackSummary";
 import { frameRateLabel, nextCadence, NO_CADENCE, type Cadence } from "../core/frameRate";
-import { allowDirectPlay, isAudioOnlyFile, pickedQualityCap, pickedQualityOf, startCapKbps, type PickedQuality, recoveryFeatureOn, planSummaryDiagnostics, reportPlanSummary, type ReportedPlan, degradationCodes, elementAudioTrack, playingFileId, playingVersion, syncProgress, isDirectPlay, allowDolbyAudio, playbackServerEnd, playbackServerEndNotice, setBufferingQualityMode, selectPlaybackVersion, getMarkers, isDolbyAudio, getTrickplay, getWatchDetail, prefetchWatchDetail, playbackUrl, replanPlaybackV3, reportProgress, saveAudioPreference, saveSubtitlePreference, startPlaybackV3, stopPlayback, stopPlaybackKeepalive, type AudioTrack, type FileMarkers, subtitleUnplayable, type PlaybackChoices, type PlaybackFailure, type PlaybackPlan, type Quality, type SubtitleInventory, type Trickplay, type WatchDetail } from "../api/playback";
+import { allowDirectPlay, isAudioOnlyFile, pickedQualityCap, pickedQualityOf, startCapKbps, type PickedQuality, recoveryFeatureOn, planSummaryDiagnostics, reportPlanSummary, type ReportedPlan, degradationCodes, elementAudioTrack, playingFileId, playingVersion, syncProgress, isDirectPlay, allowDolbyAudio, playbackServerEnd, playbackServerEndNotice, setBufferingQualityMode, selectPlaybackVersion, getMarkers, isDolbyAudio, getTrickplay, getWatchDetail, prefetchWatchDetail, playbackUrl, replanPlaybackV3, reportProgress, saveAudioPreference, saveSubtitlePreference, startPlaybackV3, startQuality, stopPlayback, stopPlaybackKeepalive, type AudioTrack, type FileMarkers, subtitleUnplayable, type PlaybackChoices, type PlaybackFailure, type PlaybackPlan, type Quality, type SubtitleInventory, type Trickplay, type WatchDetail } from "../api/playback";
 import { audioChoiceLabel } from "../components/PlaybackOptions";
 import { classifyPlaybackFailure } from "./playbackFailure";
 import { currentAudioTrack, isAudioOnly, nowPlayingByline } from "./playerAudio";
@@ -244,6 +244,8 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
   /** The source position a plan was asked to start at, until its stream first plays. */
   const startingAt = useRef<number | null>(null);
   const qualityRef = useRef("auto");
+  /** The quality came from the profile's Resolution, not a pick or a lowering, so a restart reads it again (#344). */
+  const qualityFromSettings = useRef(true);
   /** The rung picked in the Quality menu and the cap it plays at, so a restart of that file keeps it (#330). */
   const pickedQuality = useRef<PickedQuality | null>(null);
   // Buffering quality: lowers Auto (or offers to) when playback keeps buffering. See
@@ -727,6 +729,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
       const next = await replanPlaybackV3(session, active, "quality_change", sourcePosition(), replan.qualityPreference, active.plan.selected_tracks, replan);
       if (stateRef.current !== active) return false;
       qualityRef.current = replan.qualityPreference;
+      qualityFromSettings.current = false;
       bufferingInitiated.current = true;
       installPlan(next);
       return true;
@@ -1057,8 +1060,11 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
       setVersion(startVersion);
       bufferQuality.controller.reset();
       pickedQuality.current = null;
-      const started = await startPlaybackV3(session, watch, startVersion, "auto", choices?.audioIndex, choices?.subtitleOff ? -1 : choices?.subtitleIndex, at ? at.local : playbackStart, undefined, book.current ? "client" : "server");
+      // The profile's Resolution for a video, "auto" for music and audiobooks (#344).
+      const started = await startPlaybackV3(session, watch, startVersion, undefined, choices?.audioIndex, choices?.subtitleOff ? -1 : choices?.subtitleIndex, at ? at.local : playbackStart, undefined, book.current ? "client" : "server");
       if (!alive) { void stopPlayback(session, started.plan.session_id); return; }
+      qualityRef.current = started.quality;
+      qualityFromSettings.current = true;
       installPlan({ ...started, attemptedKeys: [] }, PLAY_THROUGH_RESUME_SECONDS);
     }).catch((reason) => {
       if (!alive) return;
@@ -1416,6 +1422,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     try {
       const next = await replanPlaybackV3(session, active, operation, sourcePosition(), quality, { audio, subtitle }, null, undefined, capKbps);
       qualityRef.current = quality;
+      if (pick) qualityFromSettings.current = false;
       // A rung picked in the menu, on the file it now plays: a restart of that file keeps its cap.
       if (pick) pickedQuality.current = pickedQualityOf(quality, playingFileId(next.plan, version?.file_id), next.capKbps);
       if (pick) bufferQuality.controller.onViewerQualityChange();
@@ -1795,11 +1802,15 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
       const subtitleIndex = subtitle ? subtitle.index : -1;
       // The plan's track indexes are the playing file's, so the restart names that file (#277).
       const file = playingVersion(detail.versions, active.plan, version) ?? version;
+      // A quality picked in the player (or a lowering) stays; one from the profile's Resolution is read
+      // again, for the file the restart names (#344).
+      const quality = qualityFromSettings.current ? startQuality(file) : qualityRef.current;
       // A rung picked on this file keeps the cap it played at; anything else takes Maximum Bitrate (#330).
-      const cap = isAudioOnlyFile(file) ? null : startCapKbps(qualityRef.current, file.file_id, pickedQuality.current);
-      const started = await startPlaybackV3(session, detail, file, qualityRef.current, audioPicked.current ? audio?.index : undefined, subtitleIndex, at, undefined, book.current ? "client" : "server", cap);
+      const cap = isAudioOnlyFile(file) ? null : startCapKbps(quality, file.file_id, pickedQuality.current);
+      const started = await startPlaybackV3(session, detail, file, quality, audioPicked.current ? audio?.index : undefined, subtitleIndex, at, undefined, book.current ? "client" : "server", cap);
       if (unmounted.current || restartId.current !== id) { void stopPlayback(session, started.plan.session_id).catch(() => undefined); return; }
       if (file !== version) setVersion(file);
+      qualityRef.current = started.quality;
       installPlan({ ...started, attemptedKeys: [] });
       setOutage(false);
     } catch (reason) {

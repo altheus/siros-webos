@@ -12,7 +12,7 @@ vi.mock("./silo", () => ({
 vi.mock("../platform/displayHdr", async importOriginal => ({ ...(await importOriginal<object>()), displayHdrReady: async () => undefined }));
 vi.mock("../platform/dtsAudio", async importOriginal => ({ ...(await importOriginal<object>()), dtsAudioReady: async () => undefined }));
 
-const { bandwidthCapField, pickedQualityCap, pickedQualityOf, replanPlaybackV3, savedBitrateCapKbps, setSavedBitrateCap, startCapKbps, startPlaybackV3 } = await import("./playback");
+const { bandwidthCapField, pickedQualityCap, pickedQualityOf, preferredQualityPreference, replanPlaybackV3, savedBitrateCapKbps, setPreferredResolution, setSavedBitrateCap, startCapKbps, startPlaybackV3, startQuality } = await import("./playback");
 type PlaybackPlan = import("./playback").PlaybackPlan;
 type Quality = import("./playback").Quality;
 
@@ -134,5 +134,66 @@ describe("starts and replans send the cap", () => {
     // No limit is left out, which Silo reads as none.
     await replanPlaybackV3(session, { ...state, capKbps: null }, "quality_change", 10, "auto", {});
     expect(sent("/playback/s/replan")).not.toHaveProperty("bandwidth_cap_kbps");
+  });
+});
+
+describe("the profile's Resolution is the start quality (#344)", () => {
+  const detail = { content_id: "c", title: "t", versions: [] };
+  const video = { file_id: 7, codec_video: "hevc" };
+  const music = { file_id: 9, codec_audio: "flac", audio_tracks: [{ index: 0, codec: "flac" }] };
+  beforeEach(() => { requests.length = 0; });
+  afterEach(() => { setPreferredResolution(null); setSavedBitrateCap(null); });
+
+  const sent = (path: string) => requests.filter(request => request.path === path).pop()?.body;
+
+  it("maps the setting as Android TV's normalizeResolution does", () => {
+    expect(preferredQualityPreference("1080p")).toBe("1080p");
+    expect(preferredQualityPreference(" 720P ")).toBe("720p");
+    expect(preferredQualityPreference("480p")).toBe("480p");
+    expect(preferredQualityPreference("2160p")).toBe("2160p");
+    expect(preferredQualityPreference("4k")).toBe("2160p");
+    // The bitrate half of an old compound value is dropped, not guessed at.
+    expect(preferredQualityPreference("1080p-high")).toBe("1080p");
+    expect(preferredQualityPreference("4k-low")).toBe("2160p");
+    for (const value of ["auto", "original", "source", "max", "", "8k", null, undefined, 1080]) {
+      expect(preferredQualityPreference(value)).toBe("auto");
+    }
+  });
+
+  it("starts a video at the profile's Resolution, with Maximum Bitrate beside it", async () => {
+    setPreferredResolution("1080p");
+    setSavedBitrateCap(8_000);
+    expect(startQuality(video)).toBe("1080p");
+    const started = await startPlaybackV3(session, detail, video);
+    expect(sent("/playback/start")?.quality_preference).toBe("1080p");
+    expect(sent("/playback/start")?.bandwidth_cap_kbps).toBe(8_000);
+    expect(started.quality).toBe("1080p");
+  });
+
+  it("starts at auto with Resolution on Auto or Original", async () => {
+    setPreferredResolution("original");
+    await startPlaybackV3(session, detail, video);
+    expect(sent("/playback/start")?.quality_preference).toBe("auto");
+    setPreferredResolution("auto");
+    await startPlaybackV3(session, detail, video);
+    expect(sent("/playback/start")?.quality_preference).toBe("auto");
+  });
+
+  it("starts music and audiobooks at auto whatever the setting", async () => {
+    setPreferredResolution("720p");
+    expect(startQuality(music)).toBe("auto");
+    await startPlaybackV3(session, detail, music);
+    expect(sent("/playback/start")?.quality_preference).toBe("auto");
+  });
+
+  it("sends a quality the player names as it is, with the pick's cap", async () => {
+    setPreferredResolution("1080p");
+    setSavedBitrateCap(2_000);
+    const picked = pickedQualityOf("2160p-low", 7, 10_000);
+    await startPlaybackV3(session, detail, video, "2160p-low", undefined, undefined, 0, undefined, "server", startCapKbps("2160p-low", 7, picked));
+    expect(sent("/playback/start")?.quality_preference).toBe("2160p-low");
+    expect(sent("/playback/start")?.bandwidth_cap_kbps).toBe(10_000);
+    await startPlaybackV3(session, detail, video, "auto");
+    expect(sent("/playback/start")?.quality_preference).toBe("auto");
   });
 });

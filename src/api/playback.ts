@@ -357,8 +357,39 @@ export function preferredResolutionHeight(value: unknown): number | null {
   return height > 0 ? height : null;
 }
 
-/** The profile's effective `playback.preferred_quality`, which caps Version Auto (#199). */
-export function setPreferredResolution(value: unknown) { preferredHeight = preferredResolutionHeight(value); }
+/** The profile's Resolution setting as a start's `quality_preference` (#344). */
+let preferredQuality = "auto";
+
+/**
+ * `playback.preferred_quality` as the `quality_preference` a video start sends (#344, Android TV's
+ * QualityPresets.normalizeResolution): 480p, 720p, 1080p or 2160p ("4k" is 2160p, and the
+ * bitrate half of an old compound value such as "1080p-high" is dropped); Auto, Original, its
+ * aliases and anything else are "auto".
+ */
+export function preferredQualityPreference(value: unknown): string {
+  const trimmed = typeof value === "string" ? value.trim().toLowerCase() : "";
+  const head = trimmed.split("-")[0];
+  if (head === "4k") return "2160p";
+  return head === "480p" || head === "720p" || head === "1080p" || head === "2160p" ? head : "auto";
+}
+
+/**
+ * The profile's effective `playback.preferred_quality`. It caps Version Auto (#199) and is the
+ * quality a video starts at (#344).
+ */
+export function setPreferredResolution(value: unknown) {
+  preferredHeight = preferredResolutionHeight(value);
+  preferredQuality = preferredQualityPreference(value);
+}
+
+/**
+ * The `quality_preference` a start of `version` sends when the viewer hasn't picked one in the
+ * player: the profile's Resolution for a video, as Android TV and tvOS send their saved resolution,
+ * so Silo converts a 4K file to 1080p for a 1080p profile. A file with no video starts at "auto".
+ */
+export function startQuality(version: Pick<FileVersion, "codec_video" | "audio_tracks">): string {
+  return isAudioOnlyFile(version) ? "auto" : preferredQuality;
+}
 
 /** Read the profile's Resolution setting again, e.g. after Settings changes it. */
 export async function loadPreferredResolution(session: Session) {
@@ -775,11 +806,14 @@ export function pickedAudioIndex(picked: boolean, version: Pick<FileVersion, "au
  * whole start for -1 (422 "subtitle_track_index is invalid"). Leaving the index out is how a start
  * asks for off, so -1 is never sent. Android's client does the same.
  *
+ * `quality` is the `quality_preference`: left out, `startQuality(version)`, the profile's Resolution
+ * for a video (#344). The result carries the one sent.
+ *
  * `capKbps` is the `bandwidth_cap_kbps` to send (#330): left out, the profile's Maximum Bitrate for a
  * video, and none for a file with no video. The result carries it, and every replan of the session
  * sends it again, because Silo replaces the session's cap with each replan's own.
  */
-export async function startPlaybackV3(session: Session, detail: WatchDetail, version: FileVersion, quality = "auto", audioIndex?: number, subtitleIndex?: number, startPosition?: number, bandwidthEstimateKbps?: number | null, progress: "server" | "client" = "server", capKbps?: number | null) {
+export async function startPlaybackV3(session: Session, detail: WatchDetail, version: FileVersion, quality: string = startQuality(version), audioIndex?: number, subtitleIndex?: number, startPosition?: number, bandwidthEstimateKbps?: number | null, progress: "server" | "client" = "server", capKbps?: number | null) {
   const cap = capKbps !== undefined ? capKbps : isAudioOnlyFile(version) ? null : savedCapKbps;
   if (!session.profileId) throw new Error("A Silo profile is required for playback.");
   const playbackAttemptId = uuid("webos");
@@ -807,7 +841,7 @@ export async function startPlaybackV3(session: Session, detail: WatchDetail, ver
   await Promise.all([stopsSettled(), summariesSettled()]);
   const decision = await requestV2<Decision>(session, "/playback/start", { method: "POST", body: JSON.stringify(body) });
   noteServerFeatures(decision);
-  return { plan: requirePlan(decision), playbackAttemptId, planAttemptId: uuid("plan"), capKbps: cap };
+  return { plan: requirePlan(decision), playbackAttemptId, planAttemptId: uuid("plan"), capKbps: cap, quality };
 }
 
 /**
