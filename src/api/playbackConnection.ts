@@ -1,6 +1,7 @@
 import { getDeviceId } from "../platform/device";
 import type { Session } from "../types";
 import { ensureAccessToken, refreshSession, v2Url } from "./silo";
+import { summariesSettled } from "./playback";
 
 export type PlaybackLearnedLimit = { kbps: number; observed_at: string; expires_at: string };
 export type PlaybackSample = { kbps: number; measured_at: string };
@@ -32,6 +33,8 @@ async function exchange(session: Session, path: string, init: RequestInit): Prom
 }
 
 export async function getPlaybackConnection(session: Session): Promise<PlaybackConnection> {
+  // The ending plan's summary can change what the server holds for this connection (#317).
+  await summariesSettled();
   const response = await exchange(session, "/playback/connection", {});
   if (!response.ok) throw new Error(`playback/connection: ${response.status}`);
   return response.json() as Promise<PlaybackConnection>;
