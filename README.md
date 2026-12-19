@@ -100,7 +100,7 @@ Hopper is an independent, community-built client. It is not affiliated with or e
 - **Connection errors:** the connection-lost and signed-out screens have been tested in a desktop browser only, not yet on a TV.
 - **Audio delay** can only delay audio by 0 to 1000 ms. It can't move audio earlier.
 - **Playback speed** isn't available. The TV ignores speed changes on streamed video, so Hopper doesn't offer it.
-- **Watch Party** isn't available. It's experimental and switched off in the official Android TV app too.
+- **Watch Party** isn't available yet. It's being built.
 
 ## Contributing
 
