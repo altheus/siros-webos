@@ -23,6 +23,7 @@ import { HomeSectionsEditor } from "../components/HomeSectionsEditor";
 import { clientIdentity } from "../platform/device";
 import { describeTv, getTvInfo } from "../platform/tvInfo";
 import { reportProblemUrl } from "../core/reportProblem";
+import { versionLabel } from "../core/appVersion";
 import { SettingsGlyph } from "../components/icons";
 import { isChildProfile } from "../api/diagnostics";
 import { clearClientLogs, exportClientLogs, getClientLogCount, getClientLogEntries, isDebugLoggingEnabled, setDebugLoggingEnabled } from "../core/clientLogs";
@@ -1436,7 +1437,7 @@ export function SettingsScreen({
         {renderPhoneRemote()}
         <section className="settings-group">
           <h3>About</h3>
-          <div className="option-row settings-static"><span>App Version</span><strong>{clientIdentity.version}{clientIdentity.commit ? ` (${clientIdentity.commit})` : ""}</strong></div>
+          <div className="option-row settings-static"><span>App Version</span><strong>{versionLabel(clientIdentity)}</strong></div>
           <button data-tv-focusable="true" data-setting-key="privacy-policy" className="option-row settings-row" onClick={() => setShowPrivacyPolicy(true)}><span>Privacy Policy</span></button>
         </section>
       </>
@@ -1555,7 +1556,7 @@ export function SettingsScreen({
             <h2>Report a Problem</h2>
             <p>Scan this code with your phone to open Hopper's bug report form. Say what happened and the steps that lead to it, then send it from your phone. The TV sends nothing.</p>
             {report?.qr ? <img className={`settings-privacy-qr${report.large ? " is-large" : ""}`} src={report.qr} alt="QR code for Hopper's bug report form" /> : report ? <p>Couldn't make the code. Open github.com/wjbeckett/hopper-webos/issues on your phone instead.</p> : <LoadingState />}
-            {report ? <p>Filled in for you: Hopper {clientIdentity.version}{clientIdentity.commit ? ` (${clientIdentity.commit})` : ""}{report.tv ? `, ${report.tv}` : ""}{report.details ? ", and how playback went since Hopper started (no titles or server details). GitHub receives it when the form opens on your phone, where you can still edit or remove it before sending" : ""}.</p> : null}
+            {report ? <p>Filled in for you: Hopper {versionLabel(clientIdentity)}{report.tv ? `, ${report.tv}` : ""}{report.details ? ", and how playback went since Hopper started (no titles or server details). GitHub receives it when the form opens on your phone, where you can still edit or remove it before sending" : ""}.</p> : null}
             {report && (report.details || !reportPlayback) ? <TvButton onClick={() => setReportPlayback(value => !value)}>{reportPlayback ? "Leave Out Playback Details" : "Include Playback Details"}</TvButton> : null}
             <TvButton autoFocus onClick={() => { setShowReport(false); refocus("report-problem"); }}>Done</TvButton>
           </div>

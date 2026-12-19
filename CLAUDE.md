@@ -49,15 +49,15 @@ gh api 'repos/wjbeckett/hopper-webos/issues?state=open&milestone=<number>&per_pa
 npm install
 SILO_DEV_SERVER=https://silo.example.com npm run dev   # Vite on 0.0.0.0; proxies /__silo -> SILO_DEV_SERVER (ws too, self-signed OK)
 npm run build                                          # tsc -b + vite build -> dist/
-npm test                                               # unit tests (Vitest, jsdom): src/**/*.test.ts
+npm test                                               # unit tests (Vitest, jsdom): src/**/*.test.ts, scripts/**/*.test.mjs
 WEBOS_DEVICE=livingroom npm run webos:deploy           # build, package IPK (app + services/pairing), install, launch
 WEBOS_DEVICE=livingroom npm run webos:inspect          # LG Web Inspector
 npm run webos:check                                    # verify node/ares tooling and devices
-node scripts/release-notes.mjs --version 1.0.999       # preview the next release's notes (needs gh)
+node scripts/release-notes.mjs --version 1.3.0         # preview the next release's notes (needs gh; --prerelease for a candidate)
 node scripts/silo-watch.mjs                            # what Silo changed upstream since scripts/silo-watch.json (the /silo-watch skill)
 ```
-- There is no linter. `npm run build`, which type-checks, and `npm test` are the checks to run before committing; CI runs both. Tests sit next to the code as `*.test.ts` and cover logic only (API parsing, token refresh, navigation scoring, the Dolby splitter, resume and episode rules). Add one when you change that kind of logic. They do not replace a check on the TV. It fails on unused locals, imports and parameters (`noUnusedLocals`, `noUnusedParameters`); prefix a parameter you must keep with `_`.
-- Every build gets its own version, `<major>.<minor>.<commit count>` (for example 1.0.390), from `vite.config.ts`. It is stamped into the packaged `appinfo.json`, shown under Settings → Accounts with the commit hash, and sent in playback requests. `package.json` holds only `<major>.<minor>`; bump it there to start a new release line. Don't hand-edit version numbers anywhere else.
+- There is no linter. `npm run build`, which type-checks, and `npm test` are the checks to run before committing; CI runs both. Tests sit next to the code as `*.test.ts` (`*.test.mjs` for the scripts in `scripts/`) and cover logic only (API parsing, token refresh, navigation scoring, the Dolby splitter, resume and episode rules, release numbering). Add one when you change that kind of logic. They do not replace a check on the TV. It fails on unused locals, imports and parameters (`noUnusedLocals`, `noUnusedParameters`); prefix a parameter you must keep with `_`.
+- The version is semantic, `MAJOR.MINOR.PATCH`, held in full in `package.json` (#339, from 1.3.0): a feature release bumps the minor version, a fix to a shipped release the patch. Every build of `main` carries the version being worked towards; `vite.config.ts` stamps it into the packaged `appinfo.json` and sends it as `app_version` in playback requests. Builds are told apart by the build number, the commit count (`__APP_BUILD__`), which is not part of the version: Settings → Accounts, Report a Problem and exported logs show "1.3.0 (build 712, abc1234)" (`versionLabel` in `src/core/appVersion.ts`). Release candidates are tagged `v1.3.0-rc.N` and the release `v1.3.0`. After a release, bump `package.json` in a PR before the next one (the Release workflow refuses a version that is already released). Don't hand-edit version numbers anywhere else.
 - `WEBOS_APP_ID` overrides the app ID for launch and inspect.
 - In the browser, arrow keys move focus, Enter selects, and Escape or Backspace act as Back.
 - During `vite dev`, `POST /__client-log` echoes client logs to the terminal.
