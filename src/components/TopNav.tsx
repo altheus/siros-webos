@@ -222,7 +222,6 @@ export function TopNav({
                   const [library] = menu.libraries;
                   return (
                     <div className="nav-callout" role="menu" aria-label={library.name}>
-                      <div className="nav-callout-header">{library.name}</div>
                       {sections(library)}
                     </div>
                   );
@@ -230,7 +229,6 @@ export function TopNav({
                 // Several: pick a library first (#249). Focus or Right shows its sections; OK opens it.
                 return (
                   <div className="nav-callout nav-library-callout" role="menu" aria-label={menu.header}>
-                    <div className="nav-callout-header">{menu.header}</div>
                     <div data-nav-callout-group>
                       {menu.libraries.map((library) => (
                         <div className="nav-library-entry" key={library.id}>
@@ -252,7 +250,6 @@ export function TopNav({
                           </button>
                           {openLibrary === library.id ? (
                             <div className="nav-callout nav-library-subcallout" role="menu" aria-label={`${library.name} options`}>
-                              <div className="nav-callout-header">{library.name}</div>
                               {sections(library)}
                             </div>
                           ) : null}
@@ -264,7 +261,6 @@ export function TopNav({
               })() : null}
               {openMenu === item.id && item.id === "forYou" ? (
                 <div className="nav-callout" role="menu" aria-label="For You">
-                  <div className="nav-callout-header">For You</div>
                   <div data-nav-callout-group>
                     <CalloutButton icon="sparkles" onClick={() => selectSection("forYou")}>Recommendations</CalloutButton>
                     <CalloutButton icon="heart" onClick={() => selectSection("favorites")}>Favorites</CalloutButton>

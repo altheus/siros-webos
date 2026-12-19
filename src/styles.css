@@ -691,17 +691,6 @@ textarea:hover:not(:focus) {
   height: 7px;
 }
 
-.nav-callout-header {
-  padding: 4px 8px 6px;
-  color: rgba(255,255,255,.42);
-  font-family: Inter, Arial, sans-serif;
-  font-size: 1.25rem;
-  font-weight: calc(500 + var(--font-weight-boost));
-  letter-spacing: .08em;
-  line-height: 1.25;
-  text-transform: uppercase;
-}
-
 .nav-callout [data-nav-callout-group] {
   display: grid;
   gap: 3px;
