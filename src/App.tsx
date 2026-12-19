@@ -769,6 +769,8 @@ export default function App() {
     let cleared = false;
     const clear = (profileIds: string[]) => {
       cleared = true;
+      // Signed in again as the same user before this ran: what's on the TV now is the new sign-in's.
+      if (serverRegistry.sessionFor(ended.serverUrl, ended.userId)) return;
       forgetAccountData(ended.serverUrl, ended.userId, [...open, ...profileIds]);
     };
     // The data is cleared before the logout is sent, so a logout that fails still clears it.
@@ -794,8 +796,12 @@ export default function App() {
     if (!session) return;
     const open = normalizeServerUrl(session.serverUrl) === normalizeServerUrl(effectiveServerUrl(server.url)) && session.userId === account.userId;
     if (open) { signOut(); return; }
-    if (account.session) signOutAccount({ ...account.session, serverUrl: effectiveServerUrl(server.url) });
-    else serverRegistry.removeAccount(server.url, account.userId);
+    // The registry's copy: a refresh that finished while Settings was open replaced the tokens.
+    const current = serverRegistry.sessionFor(server.url, account.userId) ?? account.session;
+    if (current) { signOutAccount({ ...current, serverUrl: effectiveServerUrl(server.url) }); return; }
+    // An account waiting to sign in again has no tokens to list its profiles with; its cached Home rows still go.
+    serverRegistry.removeAccount(server.url, account.userId);
+    forgetAccountData(effectiveServerUrl(server.url), account.userId, []);
   }
 
   /** The profile menu, the profile picker and Settings open Change Account (#181). */
