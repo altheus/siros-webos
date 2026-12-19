@@ -33,6 +33,7 @@ import { LOCAL_SETTINGS_STORAGE } from "../core/playerSettings";
 import { allowedPhones, subscribeAllowedPhones } from "../core/allowedPhones";
 import { forgetRemotePhone } from "../control/hub";
 import { remoteControlAvailable } from "../platform/remoteControl";
+import { setShowMissingEpisodes, showMissingEpisodes } from "../core/missingEpisodes";
 import { SCREENSAVER_DELAYS, screensaverLabel, screensaverMinutes, setScreensaverMinutes } from "../core/screensaver";
 import { ACCENT_PRESETS, cachedAccent, profileAccentChoice, setProfileAccentChoice } from "../core/accent";
 
@@ -82,6 +83,24 @@ function writeLocalSettings(values: Record<string, unknown>) {
   localStorage.setItem(LOCAL_SETTINGS_STORAGE, JSON.stringify(values));
 }
 
+/**
+ * Settings the player reads from this TV's storage (`core/playerSettings`). Where the server
+ * defines one, Settings saves it there, so the value it ends up with is copied to the TV too;
+ * otherwise a server-side switch never reached playback.
+ */
+const PLAYER_READS_LOCALLY = ["player.hdr_enabled", "player.dolby_vision_enabled"];
+
+function mirrorForPlayer(entries: Iterable<[string, unknown]>) {
+  const local = readLocalSettings();
+  let changed = false;
+  for (const [key, value] of entries) {
+    if (!PLAYER_READS_LOCALLY.includes(key) || typeof value !== "boolean" || local[key] === value) continue;
+    local[key] = value;
+    changed = true;
+  }
+  if (changed) writeLocalSettings(local);
+}
+
 const USE_PROFILE = "use_profile_setting";
 const RESOLUTION_OPTIONS: Array<{ label: string; value: string }> = [
   { label: "Auto", value: "auto" }, { label: "4K", value: "2160p" }, { label: "1080p", value: "1080p" },
@@ -97,6 +116,7 @@ const SEEK_CHOICES = [5, 10, 15, 30, 45, 60, 90];
 const RESUME_REWIND_OPTIONS = [0, 3, 5, 7, 10, 15, 20, 30];
 const PASS_OUT_OPTIONS = [0, 2, 3, 4, 5];
 const DEVICE_DEFAULTS: Record<string, unknown> = {
+  "player.hdr_enabled": true,
   "player.dolby_vision_enabled": true,
   "player.dv_profile7_hdr10_fallback": false,
   "player.match_frame_rate": false,
@@ -346,6 +366,7 @@ export function SettingsScreen({
   const refocusAfterLoad = useRef(false);
   const [picker, setPicker] = useState<PickerRequest | null>(null);
   const [screensaver, setScreensaver] = useState(screensaverMinutes);
+  const [missingEpisodes, setMissingEpisodes] = useState(showMissingEpisodes);
   const [accentChoice, setAccentChoice] = useState(() => profileAccentChoice(session.serverUrl, session.profileId));
   const [confirmSignOut, setConfirmSignOut] = useState(false);
   /** Settings → Accounts: the account whose Sign Out is being confirmed (#181). */
@@ -405,7 +426,7 @@ export function SettingsScreen({
   const railRef = useRef<HTMLDivElement | null>(null);
   const activeServer = serverRegistry.active();
 
-  const allKeys = useMemo(() => [...Object.values(keysByCategory).flat().flatMap(group => group.keys), "ui.card_presentation", "ui.title_art", "ui.theme_music_enabled", "ui.theme_music_loop", "playback.subtitle_appearance", "playback.preferred_quality", "playback.max_bitrate_kbps", "playback.audio_language", "playback.buffering_quality_mode", "playback.next_up_prompt_seconds", "playback.intro_skip_mode", "playback.auto_play_next", "playback.auto_skip_credits", "playback.auto_skip_recap", "player.dolby_vision_enabled", "player.dv_profile7_hdr10_fallback", "player.match_frame_rate", "player.resume_rewind_seconds", "player.passout_threshold", "player.video_skip_back_seconds", "player.video_skip_forward_seconds", "player.audiobook_skip_back_seconds", "player.audiobook_skip_forward_seconds",
+  const allKeys = useMemo(() => [...Object.values(keysByCategory).flat().flatMap(group => group.keys), "ui.card_presentation", "ui.title_art", "ui.theme_music_enabled", "ui.theme_music_loop", "playback.subtitle_appearance", "playback.preferred_quality", "playback.max_bitrate_kbps", "playback.audio_language", "playback.buffering_quality_mode", "playback.next_up_prompt_seconds", "playback.intro_skip_mode", "playback.auto_play_next", "playback.auto_skip_credits", "playback.auto_skip_recap", "player.hdr_enabled", "player.dolby_vision_enabled", "player.dv_profile7_hdr10_fallback", "player.match_frame_rate", "player.resume_rewind_seconds", "player.passout_threshold", "player.video_skip_back_seconds", "player.video_skip_forward_seconds", "player.audiobook_skip_back_seconds", "player.audiobook_skip_forward_seconds",
     // Shown under Playback by hand (not from a contract group), so they must be loaded here too,
     // or both rows start as Off and a press can only ever turn them on.
     "catalog.hide_unwatched_episode_images", "catalog.hide_unwatched_episode_overviews"], []);
@@ -463,6 +484,7 @@ export function SettingsScreen({
           if (!resolved.has(key) || resolved.get(key) == null) resolved.set(key, key in local && !loadedContract.definitions.some(definition => definition.key === key && !isClientLocal(definition)) ? local[key] : fallback);
         }
         setValues(resolved);
+        mirrorForPlayer(resolved);
         for (const [key, item] of effective) if (item.suggested_values?.length) languageSuggestions.set(key, item.suggested_values);
         const appearance = effective.get("playback.subtitle_appearance")?.value;
         const parsedAppearance = typeof appearance === "string" ? (() => { try { return JSON.parse(appearance); } catch { return null; } })() : appearance;
@@ -573,6 +595,7 @@ export function SettingsScreen({
     try {
       if (value == null) await clearSetting(session, definition);
       else await putSetting(session, definition, value);
+      mirrorForPlayer([[definition.key, value ?? DEVICE_DEFAULTS[definition.key]]]);
     } catch (reason) {
       setValues(current => new Map(current).set(definition.key, previous));
       setError(reason instanceof Error ? reason.message : "Could not save this setting.");
@@ -637,6 +660,7 @@ export function SettingsScreen({
       const effective = await getEffectiveSettings(session, [key]);
       const entry = effective.get(key);
       setValues(current => new Map(current).set(key, entry?.value ?? DEVICE_DEFAULTS[key] ?? null));
+      mirrorForPlayer([[key, entry?.value ?? DEVICE_DEFAULTS[key]]]);
       setSources(current => new Map(current).set(key, entry?.source ?? ""));
     } catch { /* keep the optimistic value */ }
   }
@@ -738,6 +762,7 @@ export function SettingsScreen({
         if (!resolved.has(key) || resolved.get(key) == null) resolved.set(key, fallback);
       }
       setValues(resolved);
+      mirrorForPlayer(resolved);
       setResetNotice("Now using your profile's settings.");
     } catch {
       setResetNotice("Couldn't confirm the change with the server. Try again later.");
@@ -814,12 +839,13 @@ export function SettingsScreen({
           {limitShown ? valueRow("playback-learned-limit", `Limited to ${rateLabel(limit!.kbps)} after buffering${shortDate(limit!.observed_at) ? ` on ${shortDate(limit!.observed_at)}` : ""}`, "Reset", () => void resetLearnedLimitRow()) : null}
           {learnedResetFailed ? <p className="settings-footer">Couldn't reset the limit. Try again.</p> : null}
           {definitions.has("playback.audio_language") ? valueRow("playback.audio_language", "Audio Language", describe(definitions.get("playback.audio_language")!, settingValue("playback.audio_language"), contract), () => activate(definitions.get("playback.audio_language")!)) : null}
+          {deviceToggle("player.hdr_enabled", "HDR")}
           {deviceToggle("player.dolby_vision_enabled", "Dolby Vision")}
           {dolbyOn ? deviceToggle("player.dv_profile7_hdr10_fallback", "Profile 7 HDR10 Fallback") : null}
           {deviceToggle("player.match_frame_rate", "Match Content Frame Rate")}
           {deviceToggle("player.force_hdr_passthrough", "Force HDR Passthrough")}
           {deviceToggle("player.true_black_bars", "True Black Bars")}
-          <p className="settings-footer">{qualityDescription(settingValue("playback.preferred_quality"), settingValue("playback.max_bitrate_kbps"))} Force HDR Passthrough allows HDR playback when this TV doesn't report support. It does not force the HDMI output into HDR; webOS may still convert the picture to SDR. Enable it only if you've confirmed your TV supports the source format. Unsupported formats may produce a black screen or incorrect colors. True Black Bars stops Silo from drawing the bars around the picture during playback. Try it if they look grey in HDR or Dolby Vision, and turn it off again if they get lighter or show a thin line.</p>
+          <p className="settings-footer">{qualityDescription(settingValue("playback.preferred_quality"), settingValue("playback.max_bitrate_kbps"))} HDR and Dolby Vision apply from the next title you start. With HDR off, Hopper stops telling Silo that this screen shows HDR. Force HDR Passthrough allows HDR playback when this TV doesn't report support. It does not force the HDMI output into HDR; webOS may still convert the picture to SDR. Enable it only if you've confirmed your TV supports the source format. Unsupported formats may produce a black screen or incorrect colors. True Black Bars stops Silo from drawing the bars around the picture during playback. Try it if they look grey in HDR or Dolby Vision, and turn it off again if they get lighter or show a thin line.</p>
         </section>
         {connectionVisible ? (
           <section className="settings-group">
@@ -840,7 +866,8 @@ export function SettingsScreen({
           {layered("playback.auto_skip_credits") && isDeviceOverridden("playback.auto_skip_credits") ? valueRow("use-profile-auto-skip-credits", "Use Profile Setting", "", () => void useProfileSetting("playback.auto_skip_credits")) : null}
           {valueRow("player.resume_rewind_seconds", "Rewind on Resume", resumeRewindLabel(settingValue("player.resume_rewind_seconds")), () => openLocalPicker("player.resume_rewind_seconds", "Rewind on Resume", RESUME_REWIND_OPTIONS.map(seconds => ({ label: resumeRewindLabel(seconds), value: seconds }))))}
           {valueRow("player.passout_threshold", "Still Watching Prompt", passOutThresholdLabel(settingValue("player.passout_threshold")), () => openLocalPicker("player.passout_threshold", "Still Watching Prompt", PASS_OUT_OPTIONS.map(count => ({ label: passOutThresholdLabel(count), value: count }))))}
-          <p className="settings-footer">Rewind on Resume skips back when you return to a partly watched title. Still Watching Prompt sets how many episodes play in a row before Silo asks whether you're still watching.</p>
+          {toggleRow("missing-episodes", "Show Missing Episodes", missingEpisodes, () => { const next = !missingEpisodes; setMissingEpisodes(next); setShowMissingEpisodes(next); })}
+          <p className="settings-footer">Rewind on Resume skips back when you return to a partly watched title. Still Watching Prompt sets how many episodes play in a row before Silo asks whether you're still watching. Show Missing Episodes adds episodes that aired but aren't in your library to a series' episode row, where the server lists them; upcoming episodes show either way. Kept on this TV.</p>
         </section>
         <section className="settings-group">
           <h3>Spoilers</h3>

@@ -252,6 +252,9 @@ type NativeItem = Record<string, unknown> & {
     narrators?: Array<{ name?: string }>;
     publisher?: string;
     total_duration_seconds?: number;
+    series?: { name?: string; entries?: NativeAudiobookRelated[] };
+    other_narrations?: Array<{ content_id: string; title?: string; year?: number; narrators?: Array<{ name?: string }> }>;
+    related?: { also_by_author?: NativeAudiobookRelated[]; similar?: NativeAudiobookRelated[] };
   };
   duration?: number;
   duration_seconds?: number;
@@ -471,6 +474,37 @@ export function inLibrary(items: SiloItem[], libraryId: string | number | null |
   return items.map(item => item.LibraryId === id ? item : { ...item, LibraryId: id });
 }
 
+/** A book in an audiobook's series and related rows (`AudiobookRelatedItem`). */
+type NativeAudiobookRelated = { content_id: string; title?: string; year?: number; poster_url?: string; poster_thumbhash?: string; played?: boolean; progress_ratio?: number; series_index?: number; duration_seconds?: number };
+
+function audiobookCard(book: NativeAudiobookRelated, caption?: string): SiloItem {
+  const percent = book.progress_ratio != null ? Math.round(Math.max(0, Math.min(1, book.progress_ratio)) * 100) : undefined;
+  return {
+    Id: book.content_id,
+    Name: book.title ?? "Audiobook",
+    Type: "AudioBook",
+    PosterUrl: book.poster_url,
+    PosterThumbhash: book.poster_thumbhash,
+    ProductionYear: book.year,
+    CardCaption: caption ?? (book.year ? `Audiobook · ${book.year}` : "Audiobook"),
+    UserData: { Played: book.played === true, PlayedPercentage: percent }
+  };
+}
+
+/** An audiobook page's rows (#305): the book's series, its other narrations, and the server's related books. */
+function audiobookRows(item: NativeItem): Partial<SiloItem> {
+  const book = item.audiobook;
+  if (!book) return {};
+  const names = (people?: Array<{ name?: string }>) => (people ?? []).map(person => person.name?.trim()).filter(Boolean).join(", ");
+  return {
+    AudiobookSeriesName: book.series?.name || undefined,
+    AudiobookSeriesItems: (book.series?.entries ?? []).filter(entry => entry.content_id).map(entry => audiobookCard(entry, entry.series_index != null ? `Book ${entry.series_index}` : undefined)),
+    AudiobookNarrations: (book.other_narrations ?? []).filter(entry => entry.content_id).map(entry => audiobookCard({ content_id: entry.content_id, title: entry.title, year: entry.year }, names(entry.narrators) ? `Narrated by ${names(entry.narrators)}` : undefined)),
+    AudiobookAlsoByAuthor: (book.related?.also_by_author ?? []).filter(entry => entry.content_id).map(entry => audiobookCard(entry)),
+    AudiobookSimilar: (book.related?.similar ?? []).filter(entry => entry.content_id).map(entry => audiobookCard(entry))
+  };
+}
+
 function toItem(item: NativeItem): SiloItem {
   const runtimeMinutes = item.sort_metrics?.runtime_minutes ?? item.runtime_minutes;
   const runtimeSeconds = item.audiobook?.total_duration_seconds
@@ -522,6 +556,7 @@ function toItem(item: NativeItem): SiloItem {
     Publisher: item.audiobook?.publisher ?? item.publisher,
     AudiobookDurationSeconds: item.audiobook?.total_duration_seconds,
     AudiobookAuthorNames: item.audiobook?.authors?.map(person => person.name).filter((name): name is string => Boolean(name?.trim())).join(", ") || item.sort_metrics?.author || item.author,
+    ...audiobookRows(item),
     AudiobookNarratorNames: item.audiobook?.narrators?.map(person => person.name).filter((name): name is string => Boolean(name?.trim())).join(", ") || item.sort_metrics?.narrator || item.narrator,
     Overview: item.overview ?? item.description,
     PendingTranslationLanguage: item.pending_translation_language || undefined,
@@ -1307,6 +1342,42 @@ export async function getCollections(session: Session): Promise<SiloCollection[]
   );
 }
 
+/** One of the profile's own manual collections, and whether it holds a title (#303). */
+export type CollectionPlacement = { id: string; name: string; itemCount?: number; contains?: boolean };
+
+/**
+ * The collections a title can be added to: the acting profile's own manual collections, as the
+ * tvOS client lists them (`AddToCollectionModel`). `contains` is set when the server can say
+ * (`contains_item` in `/collections/capabilities`); without it each row only adds. `null` when the
+ * server refuses collections to this profile.
+ */
+export async function getCollectionPlacements(session: Session, contentId: string): Promise<CollectionPlacement[] | null> {
+  const capabilities = await requestV2<{ allowed?: boolean; contains_item?: boolean }>(session, "/collections/capabilities")
+    .catch(() => ({ allowed: true, contains_item: false }));
+  if (capabilities.allowed === false) return null;
+  const query = capabilities.contains_item ? `?contains_item=${encodeURIComponent(contentId)}` : "";
+  const response = await requestV2<{
+    items?: Array<{ id: string; name?: string; title?: string; collection_type?: string; creator_profile_id?: string; item_count?: number; contains?: boolean }>;
+  }>(session, `/collections${query}`);
+  return (response.items ?? [])
+    .filter(collection => {
+      const kind = (collection.collection_type || "manual").toLowerCase();
+      const creator = collection.creator_profile_id;
+      return kind === "manual" && (!creator || creator === session.profileId);
+    })
+    .map(collection => ({
+      id: collection.id,
+      name: collection.name || collection.title || "Untitled",
+      itemCount: collection.item_count,
+      contains: capabilities.contains_item ? collection.contains === true : undefined
+    }));
+}
+
+export async function setCollectionMembership(session: Session, collectionId: string, contentId: string, member: boolean) {
+  const path = `/collections/${encodeURIComponent(collectionId)}/items/${encodeURIComponent(contentId)}`;
+  await requestV2<void>(session, path, member ? { method: "PUT", body: JSON.stringify({ position: 0 }) } : { method: "DELETE" });
+}
+
 export async function getCollectionItemsPage(
   session: Session,
   collection: SiloCollection,
@@ -1931,6 +2002,54 @@ export async function getEpisodes(session: Session, seriesId: string, seasonNumb
     `/catalog/series/${encodeURIComponent(seriesId)}/seasons/${seasonNumber}/episodes${libraryQuery(libraryId)}`
   );
   return inLibrary((data.items ?? []).map((episode) => toItem({ ...episode, type: "episode", series_id: seriesId })), libraryId);
+}
+
+/**
+ * Whether the server lists a season's episodes without files (#304): `available` in
+ * `/capabilities/unavailable-episodes`, as Android's `unavailableEpisodesAvailable`. A 404 (an
+ * older server) is false; any other failure throws, so a later read can ask again.
+ */
+export async function getUnavailableEpisodesCapability(session: Session): Promise<boolean> {
+  try {
+    const capability = await requestV2<{ state?: string; allowed?: boolean }>(session, "/capabilities/unavailable-episodes");
+    return capability.state === "available" && capability.allowed !== false;
+  } catch (reason) {
+    if (reason instanceof Error && / 404 /.test(reason.message)) return false;
+    throw reason;
+  }
+}
+
+/** Every listed, dated episode of a season the library has no file for, aired or not (`listCatalogItemUnavailableEpisodes`). */
+export async function getUnavailableEpisodes(session: Session, seasonId: string, seriesId: string, libraryId?: string): Promise<SiloItem[]> {
+  const data = await requestV2<{ items?: NativeItem[] }>(session, `/catalog/items/${encodeURIComponent(seasonId)}/unavailable-episodes${libraryQuery(libraryId)}`);
+  return (data.items ?? []).map(episode => toItem({ ...episode, type: "episode", series_id: seriesId }));
+}
+
+/** What a season offers for requesting it (`getCatalogItemRequestState`). `request` is the body to send to create one. */
+export type SeasonRequestState = {
+  state: "requestable" | "requested" | "none";
+  requestedByViewer: boolean;
+  following: boolean;
+  tmdbId?: number;
+  request?: Record<string, unknown>;
+};
+
+export async function getSeasonRequestState(session: Session, seasonId: string, libraryId?: string): Promise<SeasonRequestState> {
+  const data = await requestV2<{ state?: string; requested_by_viewer?: boolean; following?: boolean; tmdb_id?: number; request?: Record<string, unknown> }>(
+    session, `/catalog/items/${encodeURIComponent(seasonId)}/request-state${libraryQuery(libraryId)}`
+  );
+  const state = data.state === "requestable" || data.state === "requested" ? data.state : "none";
+  return { state, requestedByViewer: data.requested_by_viewer === true, following: data.following === true, tmdbId: data.tmdb_id, request: data.request };
+}
+
+/** Requests a season with the body its request state gave. */
+export async function requestSeason(session: Session, request: Record<string, unknown>) {
+  await requestV2<unknown>(session, "/requests", { method: "POST", body: JSON.stringify(request) });
+}
+
+/** Follows (or stops following) someone else's request for a series, to hear when it arrives. */
+export async function setSeriesRequestFollow(session: Session, tmdbId: number, following: boolean) {
+  await requestV2<void>(session, `/requests/follows/series/${tmdbId}`, { method: following ? "PUT" : "DELETE" });
 }
 
 function assetUrl(session: Session, value?: string) {

@@ -2,6 +2,7 @@ export type AppSection = "home" | "forYou" | "calendar" | "requests" | "library"
 export type LibraryLanding = "recommended" | "browse" | "collections" | "authors" | "series" | "alphabet" | "genres";
 
 import { HopperLockup } from "./HopperMark";
+import { Clock } from "./Clock";
 
 type PrimaryNavId = "home" | "movies" | "series" | "music" | "audiobooks" | "forYou" | "calendar" | "search";
 type LibraryMenuId = "movies" | "series" | "music" | "audiobooks";
@@ -276,6 +277,7 @@ export function TopNav({
         })}
       </nav>
       <div className="profile-menu-anchor">
+        <Clock className="tv-nav-clock" />
         <button data-tv-focusable="true" className="profile-pill" onClick={() => setProfileOpen((open) => !open)} aria-label={`${username} profile menu`}>
           <ProfileAvatar session={session} />
         </button>

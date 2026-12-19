@@ -345,7 +345,7 @@ section("Android TV", "silo-android", sort(commits("silo-android", ["androidTvAp
 // tvOS: tvOS-scoped commits and features that aren't iOS- or macOS-only.
 {
   const apple = commits("silo-apple").filter(c => c.type !== "fix" || c.scope === "tvos");
-  section("tvOS (second reference)", "silo-apple", sort(apple, { skipScopes: new Set(["ios", "macos", "ipados", "watchos"]) }), "tvOS fixes");
+  section("tvOS (features and player reference)", "silo-apple", sort(apple, { skipScopes: new Set(["ios", "macos", "ipados", "watchos"]) }), "tvOS fixes");
 }
 
 if (problems.length) write("## Incomplete report", "", ...problems.map(p => `- ${p}`), "", "The checkpoint can't be advanced from this run.");

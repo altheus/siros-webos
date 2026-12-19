@@ -1,8 +1,10 @@
-import { useEffect, useRef, useState } from "react";
+import { AddToCollection } from "../components/AddToCollection";
+import { bookParts } from "../core/audiobookParts";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { backdropUrl, getCatalogItem, getItemBoxSet, getSimilarItems, requestDescriptionTranslation, imageUrl, isFavorite, isInWatchlist, mediaLogoUrl, setFavorite, setWatched, setWatchlist } from "../api/silo";
 import { CastSection, FactsSection, TrailersSection, factsFor, useDetailExtras } from "../components/DetailSections";
 import { PlaybackOptionsDialog, PlaybackSummary, useWatchDetail } from "../components/PlaybackOptions";
-import { GearIcon, MoreIcon, PlayIcon, RestartIcon, WatchlistIcon } from "../components/icons";
+import { ChaptersIcon, GearIcon, MoreIcon, PlayIcon, RestartIcon, WatchlistIcon } from "../components/icons";
 import { MediaRail } from "../components/MediaRail";
 import { ExpandableOverview } from "../components/ExpandableOverview";
 import { useMetadataAiOnView } from "./useMetadataAiOnView";
@@ -68,6 +70,15 @@ export function DetailsScreen({ session, item, onPlay, onOpenSimilar, onOpen, on
   const [favorite, updateFavorite] = useState(false);
   const [watchlist, updateWatchlist] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
+  // More → Add to Collection (#303): a view inside the More dialog; Back returns to its row.
+  const [collectionsOpen, setCollectionsOpen] = useState(false);
+  const collectionsOpenRef = useRef(false);
+  collectionsOpenRef.current = collectionsOpen;
+  const addToCollectionRef = useRef<HTMLButtonElement>(null);
+  // An audiobook's Chapters list (#305), as tvOS's full-screen chapter picker.
+  const [chaptersOpen, setChaptersOpen] = useState(false);
+  const chaptersRef = useRef<HTMLButtonElement>(null);
+  const chaptersListRef = useRef<HTMLDivElement>(null);
   const [similar, setSimilar] = useState<SiloItem[]>([]);
   /** The movie's box set (#171), shown as a row after Trailers. */
   const [boxSet, setBoxSet] = useState<SiloBoxSet | null>(null);
@@ -83,7 +94,7 @@ export function DetailsScreen({ session, item, onPlay, onOpenSimilar, onOpen, on
     if (next.Id === item.Id) setDetail(current => current.Id === next.Id ? { ...current, UserData: next.UserData } : current);
   }), [item.Id]);
   useEffect(() => subscribePlaybackSettled(ids => { if (ids.includes(item.Id)) setSettled(count => count + 1); }), [item.Id]);
-  const watchDetail = useWatchDetail(session, item.Type === "Movie" || item.Type === "Episode" ? item : undefined, settled);
+  const watchDetail = useWatchDetail(session, item.Type === "Movie" || item.Type === "Episode" || item.Type === "AudioBook" ? item : undefined, settled);
   const hasPlaybackSummary = item.Type === "Movie" || item.Type === "Episode";
   const [choices, setChoices] = useState<PlaybackChoices>({});
   const [optionsOpen, setOptionsOpen] = useState(false);
@@ -176,11 +187,37 @@ export function DetailsScreen({ session, item, onPlay, onOpenSimilar, onOpen, on
   }, [moreOpen]);
 
   useEffect(() => {
+    if (!chaptersOpen) return;
+    requestAnimationFrame(() => {
+      const list = chaptersListRef.current;
+      (list?.querySelector<HTMLElement>("[data-chapter-current]") ?? list?.querySelector<HTMLElement>("[data-tv-focusable='true']"))?.focus();
+    });
+    const onKey = (event: KeyboardEvent) => {
+      if (!["Escape", "Backspace", "Back", "GoBack", "BrowserBack"].includes(event.key) && event.keyCode !== 461 && event.keyCode !== 10009) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      closeChapters();
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [chaptersOpen]);
+
+  function closeChapters() {
+    setChaptersOpen(false);
+    requestAnimationFrame(() => chaptersRef.current?.focus({ preventScroll: true }));
+  }
+
+  useEffect(() => {
     if (!moreOpen) return;
     const onKey = (event: KeyboardEvent) => {
       if (!["Escape", "Backspace", "Back", "GoBack", "BrowserBack"].includes(event.key) && event.keyCode !== 461 && event.keyCode !== 10009) return;
       event.preventDefault();
       event.stopImmediatePropagation();
+      if (collectionsOpenRef.current) {
+        setCollectionsOpen(false);
+        requestAnimationFrame(() => addToCollectionRef.current?.focus());
+        return;
+      }
       closeMore();
     };
     window.addEventListener("keydown", onKey, true);
@@ -189,6 +226,7 @@ export function DetailsScreen({ session, item, onPlay, onOpenSimilar, onOpen, on
 
   function closeMore() {
     setMoreOpen(false);
+    setCollectionsOpen(false);
     requestAnimationFrame(() => moreRef.current?.focus({ preventScroll: true }));
   }
 
@@ -240,6 +278,16 @@ export function DetailsScreen({ session, item, onPlay, onOpenSimilar, onOpen, on
   const audiobookFinished = audiobook && (detail.UserData?.Played === true || duration > 0 && position > 0 && position >= duration - 5);
   const audiobookStartPosition = canResume ? position : audiobookFinished ? 0 : undefined;
   const playPosition = audiobook ? audiobookStartPosition : canResume ? position : 0;
+  // A book's chapters when it is one file; for a book of several files, its parts, placed on the
+  // book's timeline, as tvOS's chapter list does ("real chapters when present, else the parts").
+  const bookChapters = useMemo(() => {
+    if (!audiobook || !watchDetail) return [];
+    const parts = bookParts(watchDetail.versions);
+    if (parts) return parts.map((part, index) => ({ start_seconds: part.start, title: part.version.chapters?.length === 1 && part.version.chapters[0].title ? part.version.chapters[0].title : `Part ${index + 1}` }));
+    return watchDetail.versions.length === 1 ? watchDetail.versions[0].chapters ?? [] : [];
+  }, [audiobook, watchDetail]);
+  const bookLength = audiobook ? duration : 0;
+  const currentChapter = bookChapters.reduce((found, chapter, index) => chapter.start_seconds <= position ? index : found, -1);
   const audiobookPlayLabel = canResume ? `Resume ${clock(position)}` : audiobookFinished ? "Play Again" : "Play";
   const logo = mediaLogoUrl(session, detail);
   const [logoFailed, setLogoFailed] = useState(false);
@@ -317,6 +365,12 @@ export function DetailsScreen({ session, item, onPlay, onOpenSimilar, onOpen, on
               <span className="tv-button-label">Start Over</span>
             </button>
           ) : null}
+          {bookChapters.length ? (
+            <button ref={chaptersRef} type="button" data-tv-focusable="true" className="tv-button secondary" aria-label="Chapters" aria-haspopup="dialog" onFocus={() => setActiveButton("chapters")} onClick={() => setChaptersOpen(true)}>
+              <ChaptersIcon />
+              <span className="tv-button-label">Chapters</span>
+            </button>
+          ) : null}
           {!audiobook ? <><button type="button" data-tv-focusable="true" className="tv-button secondary" aria-label={watchlist ? "In Watchlist" : "Watchlist"} onFocus={() => setActiveButton("watchlist")} onClick={() => void toggleWatchlist()}>
             <WatchlistIcon active={watchlist} />
             <span className="tv-button-label">{watchlist ? "In Watchlist" : "Watchlist"}</span>
@@ -349,7 +403,13 @@ export function DetailsScreen({ session, item, onPlay, onOpenSimilar, onOpen, on
           />
         ) : null}
         {detail.Type === "Movie" || detail.Type === "Series" ? <AlsoInSection session={session} itemId={detail.Id} libraryId={item.LibraryId} onOpen={onOpen} /> : null}
-        {similar.length ? <MediaRail rail={{ id: "similar", title: relatedTitle, items: similar }} session={session} onOpen={onOpenSimilar} slide /> : null}
+        {/* An audiobook's rows in tvOS's order (#305): other narrations, the book's series, more by the author, then related. */}
+        {audiobook && detail.AudiobookNarrations?.length ? <MediaRail rail={{ id: "narrations", title: "Other Narrations", items: detail.AudiobookNarrations }} session={session} onOpen={onOpen} slide /> : null}
+        {audiobook && detail.AudiobookSeriesItems && detail.AudiobookSeriesItems.length > 1 ? <MediaRail rail={{ id: "book-series", title: detail.AudiobookSeriesName || "In This Series", items: detail.AudiobookSeriesItems }} session={session} onOpen={onOpen} slide /> : null}
+        {audiobook && detail.AudiobookAlsoByAuthor?.length ? <MediaRail rail={{ id: "by-author", title: `More by ${(detail.AudiobookAuthorNames ?? detail.Author ?? "").split(",")[0] || "This Author"}`, items: detail.AudiobookAlsoByAuthor }} session={session} onOpen={onOpen} slide /> : null}
+        {audiobook && detail.AudiobookSimilar?.length
+          ? <MediaRail rail={{ id: "similar", title: "You Might Also Like", items: detail.AudiobookSimilar }} session={session} onOpen={onOpenSimilar} slide />
+          : similar.length ? <MediaRail rail={{ id: "similar", title: relatedTitle, items: similar }} session={session} onOpen={onOpenSimilar} slide /> : null}
         <FactsSection facts={factsFor(extras)} />
       </div>
       {optionsOpen ? (
@@ -361,9 +421,29 @@ export function DetailsScreen({ session, item, onPlay, onOpenSimilar, onOpen, on
           onClose={() => { setOptionsOpen(false); requestAnimationFrame(() => optionsRef.current?.focus({ preventScroll: true })); }}
         />
       ) : null}
+      {chaptersOpen ? (
+        <div className="details-more-scrim" data-modal="true" onClick={closeChapters}>
+          <div className="details-more book-chapters" role="dialog" aria-label="Chapters" ref={chaptersListRef} onClick={event => event.stopPropagation()}>
+            <h2>Chapters</h2>
+            {bookChapters.map((chapter, index) => {
+              const end = bookChapters[index + 1]?.start_seconds ?? bookLength;
+              const length = end > chapter.start_seconds ? end - chapter.start_seconds : 0;
+              return (
+                <button key={`${index}-${chapter.start_seconds}`} type="button" data-tv-focusable="true" className="browse-panel-row" data-chapter-current={index === currentChapter ? "" : undefined}
+                  onClick={() => { setChaptersOpen(false); onPlay(chapter.start_seconds, choices); }}>
+                  <b>{index < currentChapter ? "✓" : index === currentChapter ? "▶" : index + 1}</b>
+                  <span>{chapter.title || `Chapter ${index + 1}`}</span>
+                  <small>{[length ? clock(length) : "", clock(chapter.start_seconds)].filter(Boolean).join(" · ")}</small>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      ) : null}
       {moreOpen ? (
         <div className="details-more-scrim" data-modal="true" onClick={closeMore}>
           <div className="details-more" role="dialog" aria-label="More Actions" onClick={event => event.stopPropagation()}>
+            {collectionsOpen ? <AddToCollection session={session} contentId={detail.Id} /> : <>
             <h2>More Actions</h2>
             <button ref={moreFirstRef} type="button" data-tv-focusable="true" className="browse-panel-row" onClick={() => void toggleFavorite()}>
               <span>{favorite ? "Remove from Favorites" : "Add to Favorites"}</span>
@@ -371,6 +451,8 @@ export function DetailsScreen({ session, item, onPlay, onOpenSimilar, onOpen, on
             <button type="button" data-tv-focusable="true" className="browse-panel-row" onClick={() => void toggleWatched()}>
               <span>{watched ? `Mark ${detail.Type === "Episode" ? "Episode" : detail.Type === "Movie" ? "Movie" : "Item"} Unwatched` : `Mark ${detail.Type === "Episode" ? "Episode" : detail.Type === "Movie" ? "Movie" : "Item"} Watched`}</span>
             </button>
+            {detail.Type === "Movie" ? <button ref={addToCollectionRef} type="button" data-tv-focusable="true" className="browse-panel-row" onClick={() => setCollectionsOpen(true)}><span>Add to Collection</span></button> : null}
+            </>}
           </div>
         </div>
       ) : null}

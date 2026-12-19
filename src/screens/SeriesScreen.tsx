@@ -1,9 +1,10 @@
+import { AddToCollection } from "../components/AddToCollection";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { placeRailItem, resetSlidingRail } from "../navigation/spatial";
 import { focusFromPointer } from "../navigation/pointer";
 import { subscribePlaybackSettled } from "../core/watchState";
-import { backdropUrl, getCatalogItem, getEpisodes, requestDescriptionTranslation, getSeasons, getShuffleCapability, getSimilarItems, imageUrl, isFavorite, isInWatchlist, mediaLogoUrl, setFavorite, setWatched, setWatchlist } from "../api/silo";
+import { backdropUrl, getCatalogItem, getEpisodes, getRequestsFeatureStatus, getSeasonRequestState, getUnavailableEpisodes, getUnavailableEpisodesCapability, requestSeason, setSeriesRequestFollow, requestDescriptionTranslation, getSeasons, getShuffleCapability, getSimilarItems, imageUrl, isFavorite, isInWatchlist, mediaLogoUrl, setFavorite, setWatched, setWatchlist } from "../api/silo";
 import { CastSection, FactsSection, TrailersSection, factsFor, useDetailExtras } from "../components/DetailSections";
 import { PlaybackOptionsDialog, PlaybackSummary, useWatchDetail } from "../components/PlaybackOptions";
 import { GearIcon, MoreIcon, PlayIcon, RestartIcon, WatchlistIcon, TranslateIcon } from "../components/icons";
@@ -15,7 +16,9 @@ import { useMetadataAiOnView } from "./useMetadataAiOnView";
 import { ArtworkImage } from "../components/ArtworkImage";
 import { AlsoInSection } from "../components/AlsoInSection";
 import type { PlaybackChoices, WatchDetail } from "../api/playback";
-import type { DetailPerson, DetailTrailer } from "../api/silo";
+import type { DetailPerson, DetailTrailer, SeasonRequestState } from "../api/silo";
+import { localToday, seasonRail, type EpisodeGap, type RailEntry } from "../core/episodeGaps";
+import { showMissingEpisodes } from "../core/missingEpisodes";
 import type { Session, SiloItem } from "../types";
 import { applyWatchedState, publishWatchState } from "../core/watchState";
 import { RatingStars } from "../components/RatingStars";
@@ -114,6 +117,11 @@ export function SeriesScreen({ session, series, initialEpisode, onPlayEpisode, o
   const [watchlist, setWatchlistState] = useState(false);
   const [similar, setSimilar] = useState<SiloItem[]>([]);
   const [moreOpen, setMoreOpen] = useState(false);
+  // More → Add to Collection (#303): a view inside the More dialog; Back returns to its row.
+  const [collectionsOpen, setCollectionsOpen] = useState(false);
+  const collectionsOpenRef = useRef(false);
+  collectionsOpenRef.current = collectionsOpen;
+  const addToCollectionRef = useRef<HTMLButtonElement>(null);
   const [shuffleKinds, setShuffleKinds] = useState<string[]>([]);
   const [error, setError] = useState("");
   const [reload, setReload] = useState(0);
@@ -233,6 +241,11 @@ export function SeriesScreen({ session, series, initialEpisode, onPlayEpisode, o
       if (!["Escape", "Backspace", "Back", "GoBack", "BrowserBack"].includes(event.key) && event.keyCode !== 461 && event.keyCode !== 10009) return;
       event.preventDefault();
       event.stopImmediatePropagation();
+      if (collectionsOpenRef.current) {
+        setCollectionsOpen(false);
+        requestAnimationFrame(() => addToCollectionRef.current?.focus());
+        return;
+      }
       closeMore();
     };
     window.addEventListener("keydown", onKey, true);
@@ -241,6 +254,7 @@ export function SeriesScreen({ session, series, initialEpisode, onPlayEpisode, o
 
   function closeMore() {
     setMoreOpen(false);
+    setCollectionsOpen(false);
     requestAnimationFrame(() => moreRef.current?.focus({ preventScroll: true }));
   }
 
@@ -251,6 +265,79 @@ export function SeriesScreen({ session, series, initialEpisode, onPlayEpisode, o
     ?? seasons[0];
   const railSeasonNumber = activeSeason ? seasonNumber(activeSeason) : 0;
   const railEpisodes = episodesBySeason[railSeasonNumber] ?? [];
+  // Upcoming and missing episodes (#304), read per season where the server lists them.
+  const [gapsAvailable, setGapsAvailable] = useState<boolean | null>(null);
+  const [requestsOffered, setRequestsOffered] = useState(false);
+  const [showMissing] = useState(showMissingEpisodes);
+  const [unavailableBySeason, setUnavailableBySeason] = useState<Record<number, SiloItem[]>>({});
+  const [requestStates, setRequestStates] = useState<Record<number, SeasonRequestState | "busy">>({});
+  const [unfolded, setUnfolded] = useState<ReadonlySet<string>>(() => new Set());
+  useEffect(() => {
+    let alive = true;
+    setGapsAvailable(null);
+    setUnavailableBySeason({});
+    setRequestStates({});
+    getUnavailableEpisodesCapability(session).then(answer => { if (alive) setGapsAvailable(answer); }).catch(() => undefined);
+    getRequestsFeatureStatus(session).then(status => { if (alive) setRequestsOffered(status.requests_enabled && status.allowed !== false); }).catch(() => undefined);
+    return () => { alive = false; };
+  }, [session, series.Id]);
+  const railSeasonId = activeSeason?.Id;
+  useEffect(() => {
+    if (!gapsAvailable || !railSeasonId || unavailableBySeason[railSeasonNumber]) return;
+    let alive = true;
+    getUnavailableEpisodes(session, railSeasonId, series.Id, series.LibraryId)
+      .then(episodes => { if (alive) setUnavailableBySeason(current => ({ ...current, [railSeasonNumber]: episodes })); })
+      .catch(() => undefined);
+    return () => { alive = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [gapsAvailable, railSeasonId, railSeasonNumber, session, series.Id]);
+  const railEntries = useMemo(
+    () => seasonRail(railEpisodes, unavailableBySeason[railSeasonNumber] ?? [], localToday(), unfolded, showMissing),
+    [railEpisodes, unavailableBySeason, railSeasonNumber, unfolded, showMissing]
+  );
+  const seasonHasMissing = railEntries.some(entry => entry.type === "stack" || entry.type === "gap" && entry.gap.kind === "missing");
+  useEffect(() => {
+    if (!requestsOffered || !seasonHasMissing || !railSeasonId || requestStates[railSeasonNumber]) return;
+    let alive = true;
+    getSeasonRequestState(session, railSeasonId, series.LibraryId)
+      .then(state => { if (alive) setRequestStates(current => ({ ...current, [railSeasonNumber]: state })); })
+      .catch(() => undefined);
+    return () => { alive = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [requestsOffered, seasonHasMissing, railSeasonId, railSeasonNumber, session]);
+  const seasonRequest = requestStates[railSeasonNumber];
+
+  /** A missing card's action: request the season, or follow someone else's request for it. */
+  async function actOnMissing() {
+    const state = seasonRequest;
+    if (!state || state === "busy" || !railSeasonId) return;
+    const season = railSeasonNumber;
+    const reread = () => getSeasonRequestState(session, railSeasonId, series.LibraryId)
+      .then(next => setRequestStates(current => ({ ...current, [season]: next })))
+      .catch(() => setRequestStates(current => ({ ...current, [season]: state })));
+    if (state.state === "requestable" && state.request) {
+      setRequestStates(current => ({ ...current, [season]: "busy" }));
+      try { await requestSeason(session, state.request); } catch { /* the re-read shows what the server has */ }
+      await reread();
+    } else if (state.state === "requested" && !state.requestedByViewer && state.tmdbId != null) {
+      setRequestStates(current => ({ ...current, [season]: "busy" }));
+      try { await setSeriesRequestFollow(session, state.tmdbId, !state.following); } catch { /* as above */ }
+      await reread();
+    }
+  }
+
+  /** Unfolds or folds a run of missing episodes, keeping focus on the card at its start. */
+  function toggleRun(key: string, open: boolean) {
+    setUnfolded(current => {
+      const next = new Set(current);
+      if (open) next.add(key); else next.delete(key);
+      return next;
+    });
+    requestAnimationFrame(() => {
+      const card = railRef.current?.querySelector<HTMLElement>(`[data-gap-key="${CSS.escape(key)}"]`);
+      if (card) { card.focus({ preventScroll: true }); placeRailItem(card); }
+    });
+  }
   // The selected season's button is brought into its row, without animating, whenever the
   // season changes (on entry it may be far along the row).
   useEffect(() => {
@@ -515,13 +602,22 @@ export function SeriesScreen({ session, series, initialEpisode, onPlayEpisode, o
         </div></div>
         {/* Slides like Home's rows (navigation/spatial slideRailItem): the strip moves, the row never scrolls. */}
         <div className="episode-rail" ref={railRef} data-slide="true"><div className="rail-strip">
-          {loading ? <LoadingState label="Loading episodes" /> : railEpisodes.length ? railEpisodes.map(episode => (
+          {loading ? <LoadingState label="Loading episodes" /> : railEntries.length ? railEntries.map(entry => entry.type !== "episode" ? (
+            <GapCard key={entry.key} session={session} entry={entry} series={show} season={activeSeason} request={seasonRequest}
+              hideImage={entry.type === "gap" && hidesEpisodeImage(entry.gap.episode, spoilerPreferences, entry.gap.episode.PosterIsEpisodeStill)}
+              onFocus={() => setActiveButton(null)}
+              onSelect={() => {
+                if (entry.type === "stack") toggleRun(entry.key, true);
+                else if (entry.type === "fold") toggleRun(entry.key.replace(/:end$/, ""), false);
+                else if (entry.gap.kind === "missing") void actOnMissing();
+              }} />
+          ) : ((episode: SiloItem) => (
             <EpisodeCard key={episode.Id} session={session} episode={episode} current={highlightedId === episode.Id}
               onFocus={() => { setActiveButton(null); setMode(String(episode.ParentIndexNumber ?? 0)); setFocusedEpisodeId(episode.Id); setRememberedEpisodeId(episode.Id); }}
               onOpen={() => onPlayEpisode(episode, resumePosition(episode))}
               onSetWatched={(changed, next) => void markWatched(changed.Id, next)}
               hideImage={hidesEpisodeImage(episode, spoilerPreferences, episode.PosterIsEpisodeStill)} />
-          )) : <div className="screen-state">No episodes available</div>}
+          ))(entry.episode)) : <div className="screen-state">No episodes available</div>}
         </div></div>
         <div className="series-related">
           {extras ? <CastSection cast={extras.cast} restoreIndex={restoreCastIndex} onOpen={onOpenPerson} /> : null}
@@ -544,6 +640,7 @@ export function SeriesScreen({ session, series, initialEpisode, onPlayEpisode, o
       {moreOpen ? (
         <div className="details-more-scrim" data-modal="true" onClick={closeMore}>
           <div className="details-more" role="dialog" aria-label="More Actions" onClick={event => event.stopPropagation()}>
+            {collectionsOpen ? <AddToCollection session={session} contentId={series.Id} /> : <>
             <h2>More Actions</h2>
             {shuffleKinds.includes("series") ? (
               <MoreRow innerRef={moreFirstRef} onClick={() => void shuffle("series", series.Id)}>Shuffle Series</MoreRow>
@@ -567,6 +664,8 @@ export function SeriesScreen({ session, series, initialEpisode, onPlayEpisode, o
                 {`Mark ${seasonLabel(activeSeason)} ${seasonWatched ? "Unwatched" : "Watched"}`}
               </MoreRow>
             ) : null}
+            <button ref={addToCollectionRef} type="button" data-tv-focusable="true" className="browse-panel-row" onClick={() => setCollectionsOpen(true)}><span>Add to Collection</span></button>
+            </>}
           </div>
         </div>
       ) : null}
@@ -579,6 +678,65 @@ function MoreRow({ children, onClick, innerRef }: { children: string; onClick: (
     <button ref={innerRef} type="button" data-tv-focusable="true" className="browse-panel-row" onClick={onClick}>
       <span>{children}</span>
     </button>
+  );
+}
+
+/** What a missing card says it will do, from the season's request state (tvOS's detailMissing* states). */
+function missingAction(request: SeasonRequestState | "busy" | undefined) {
+  if (request === "busy") return "Working…";
+  if (!request) return "";
+  if (request.state === "requestable") return request.request ? "Request Season" : "";
+  if (request.state === "requested") return request.requestedByViewer ? "Requested" : request.following ? "Notifying" : "Notify Me";
+  return "";
+}
+
+/**
+ * An upcoming or missing episode, or a folded run of missing ones (#304), the same size as an
+ * episode card so the row keeps its geometry. OK on a missing card requests its season (or follows
+ * someone else's request); on a run it unfolds it; on a fold card it folds the run again.
+ */
+function GapCard({ session, entry, series, season, request, hideImage, onFocus, onSelect }: {
+  session: Session;
+  entry: Exclude<RailEntry, { type: "episode" }>;
+  series: SiloItem;
+  season?: SiloItem;
+  request: SeasonRequestState | "busy" | undefined;
+  hideImage: boolean;
+  onFocus: () => void;
+  onSelect: () => void;
+}) {
+  const first: EpisodeGap = entry.type === "gap" ? entry.gap : entry.type === "fold" && entry.atEnd ? entry.run[entry.run.length - 1] : entry.run[0];
+  const episode = first.episode;
+  const still = !hideImage && episode.PosterIsEpisodeStill !== false ? imageUrl(session, episode) : "";
+  const art = still || (season ? imageUrl(session, season) : "") || imageUrl(session, series);
+  const dated = airDate(episode);
+  let title = captionTitle(episode);
+  let meta: string;
+  if (entry.type === "stack") {
+    const last = entry.run[entry.run.length - 1].episode;
+    title = `${entry.run.length} missing episodes`;
+    meta = [`E${episode.IndexNumber ?? 0}–E${last.IndexNumber ?? 0}`, missingAction(request)].filter(Boolean).join(" · ");
+  } else if (entry.type === "fold") {
+    title = "Fold missing episodes";
+    meta = `${entry.run.length} episodes`;
+  } else if (first.kind === "upcoming") {
+    meta = dated ? `Airs ${dated}` : "Upcoming";
+  } else {
+    meta = ["Missing", missingAction(request)].filter(Boolean).join(" · ");
+  }
+  return (
+    <div className="episode-tile-wrap">
+      <button type="button" data-tv-focusable="true" data-gap-key={entry.type === "gap" ? undefined : entry.key}
+        className={`episode-tile episode-gap ${entry.type === "gap" ? first.kind : entry.type}`}
+        aria-label={`${title}. ${meta}`} onFocus={onFocus} onClick={onSelect}>
+        <div className="episode-tile-art">
+          <ArtworkImage url={art} thumbhash={episode.BackdropThumbhash ?? episode.PosterThumbhash} kind="Tv" hideImage={!art} width={640} height={360} />
+          <span className="episode-gap-badge">{entry.type === "gap" ? (first.kind === "upcoming" ? "Upcoming" : "Missing") : entry.type === "stack" ? `+${entry.run.length}` : "Fold"}</span>
+        </div>
+        <strong>{title}</strong>
+        <small>{meta || " "}</small>
+      </button>
+    </div>
   );
 }
 
