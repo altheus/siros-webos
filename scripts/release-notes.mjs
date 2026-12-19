@@ -61,7 +61,7 @@ if (!previous) {
 // it was built from (`--target` in release.yml).
 const candidateRef = release => release.draft ? release.target_commitish : release.tag_name;
 const candidates = releases
-  .filter(release => release.prerelease && release.tag_name !== `v${version}` && isAncestor(candidateRef(release)) && (!previous || isAncestor(previous, candidateRef(release))))
+  .filter(release => release.prerelease && release.tag_name.startsWith("v") && release.tag_name !== `v${version}` && isAncestor(candidateRef(release)) && (!previous || isAncestor(previous, candidateRef(release))))
   .sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at));
 const candidate = args.prerelease === "true";
 const range = previous ? `${previous}..HEAD` : "HEAD";
