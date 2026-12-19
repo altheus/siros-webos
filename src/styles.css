@@ -530,6 +530,21 @@ textarea:hover:not(:focus) {
   height: 44px;
 }
 
+/* The time of day (#298), just left of the profile button, as Plex and other TV apps show it.
+   Positioned off the anchor so the nav stays centred. */
+.tv-nav-clock {
+  position: absolute;
+  top: 50%;
+  right: calc(100% + 1.25rem);
+  transform: translateY(-50%);
+  white-space: nowrap;
+  font-size: 1.5rem;
+  font-weight: calc(600 + var(--font-weight-boost));
+  color: rgba(255,255,255,.86);
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+
 .profile-menu {
   position: absolute;
   top: 58px;
@@ -1526,6 +1541,9 @@ textarea:hover:not(:focus) {
 }
 .player-title-text {
   overflow: hidden;
+  display: flex;
+  align-items: baseline;
+  gap: 18px;
   margin: 8px 0 32px;
   font-size: 46.44px;
   line-height: 56.76px;
@@ -1535,6 +1553,33 @@ textarea:hover:not(:focus) {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.player-title-text span { overflow: hidden; min-width: 0; text-overflow: ellipsis; white-space: nowrap; }
+/* The episode code beside the title, as tvOS has it (#301). */
+.player-title-text small {
+  flex: 0 0 auto;
+  font-size: 25.8px;
+  font-weight: 500;
+  letter-spacing: 0;
+  color: rgba(237,237,237,.60);
+  font-variant-numeric: tabular-nums;
+}
+/* The sleep timer's countdown, top right while the controls show (#301). */
+.player-sleep-chip {
+  position: absolute;
+  top: 52px;
+  right: 96px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 20px;
+  border-radius: 999px;
+  background: rgba(19,20,23,.78);
+  color: rgba(237,237,237,.86);
+  font-size: 25.8px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.player-sleep-chip svg { width: 26px; height: 26px; }
 
 /* The scrubber: preview card above the puck, 4/5/7dp bar, clocks row. */
 .player-scrubber {
@@ -1896,30 +1941,7 @@ textarea:hover:not(:focus) {
   align-items: center;
   gap: 20px;
 }
-.player-hud-tabs {
-  display: flex;
-  max-width: 100%;
-  gap: 4px;
-  overflow-x: auto;
-  padding: 8px;
-  border: 2px solid rgba(255,255,255,.10);
-  border-radius: 999px;
-  background: rgba(19,20,23,.94);
-  scrollbar-width: none;
-}
-.player-hud-tabs::-webkit-scrollbar { display: none; }
-.player-hud-tab {
-  flex: 0 0 auto;
-  min-height: 64px;
-  padding: 0 30px;
-  border: 0;
-  border-radius: 999px;
-  color: rgba(237,237,237,.70);
-  background: transparent;
-  font: 600 24.08px/30.96px Inter, sans-serif;
-}
-.player-hud-tab.selected { color: #EDEDED; background: rgba(255,255,255,.16); }
-.player-hud-tab:focus { outline: none; color: #0B0B0C; background: #EDEDED; }
+.player-hud-card:focus { outline: none; }
 .player-hud-card {
   width: 100%;
   min-height: 312px;
@@ -1947,6 +1969,8 @@ textarea:hover:not(:focus) {
 .player-hud-columns p { margin: 8px 20px; color: rgba(237,237,237,.60); font-size: 24.08px; font-variant-numeric: tabular-nums; }
 .player-hud-episode { display: block; margin: 16px 20px 0; color: rgba(237,237,237,.60); font-size: 20.64px;
  letter-spacing: .12em; text-transform: uppercase; }
+.player-hud-columns .player-hud-code { color: rgba(237,237,237,.75); }
+.player-hud-columns .player-hud-overview { max-width: 760px; color: rgba(237,237,237,.75); font-variant-numeric: normal; line-height: 1.4; }
 .player-hud-chip { display: inline-block; margin: 16px 20px; padding: 8px 18px; border-radius: 999px; background: rgba(255,255,255,.10); font-size: 20.64px; }
 .player-hud-readonly { display: flex; min-height: 68px; align-items: center; justify-content: space-between; gap: 20px; padding: 0 20px; border-radius: 20px; }
 .player-hud-readonly span { color: rgba(237,237,237,.60); font-size: 24.08px; }
@@ -4309,6 +4333,13 @@ body {
   margin: 0 0 10px;
   font-size: 1.4rem;
 }
+
+/* An audiobook's Chapters list (#305): number (or ✓ / ▶), title, then length · start. */
+.book-chapters { width: min(760px, 86vw); max-height: 80vh; overflow-y: auto; }
+.book-chapters .browse-panel-row b { flex: 0 0 2.2rem; color: rgba(255,255,255,.6); font-weight: calc(600 + var(--font-weight-boost)); font-variant-numeric: tabular-nums; }
+.book-chapters .browse-panel-row span { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.book-chapters .browse-panel-row small { flex: 0 0 auto; color: rgba(255,255,255,.6); font-variant-numeric: tabular-nums; }
+.book-chapters .browse-panel-row[data-chapter-current] b { color: var(--server-accent, #fff); }
 
 .series-screen {
   height: 100vh;

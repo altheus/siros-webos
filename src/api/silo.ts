@@ -252,6 +252,9 @@ type NativeItem = Record<string, unknown> & {
     narrators?: Array<{ name?: string }>;
     publisher?: string;
     total_duration_seconds?: number;
+    series?: { name?: string; entries?: NativeAudiobookRelated[] };
+    other_narrations?: Array<{ content_id: string; title?: string; year?: number; narrators?: Array<{ name?: string }> }>;
+    related?: { also_by_author?: NativeAudiobookRelated[]; similar?: NativeAudiobookRelated[] };
   };
   duration?: number;
   duration_seconds?: number;
@@ -471,6 +474,37 @@ export function inLibrary(items: SiloItem[], libraryId: string | number | null |
   return items.map(item => item.LibraryId === id ? item : { ...item, LibraryId: id });
 }
 
+/** A book in an audiobook's series and related rows (`AudiobookRelatedItem`). */
+type NativeAudiobookRelated = { content_id: string; title?: string; year?: number; poster_url?: string; poster_thumbhash?: string; played?: boolean; progress_ratio?: number; series_index?: number; duration_seconds?: number };
+
+function audiobookCard(book: NativeAudiobookRelated, caption?: string): SiloItem {
+  const percent = book.progress_ratio != null ? Math.round(Math.max(0, Math.min(1, book.progress_ratio)) * 100) : undefined;
+  return {
+    Id: book.content_id,
+    Name: book.title ?? "Audiobook",
+    Type: "AudioBook",
+    PosterUrl: book.poster_url,
+    PosterThumbhash: book.poster_thumbhash,
+    ProductionYear: book.year,
+    CardCaption: caption ?? (book.year ? `Audiobook · ${book.year}` : "Audiobook"),
+    UserData: { Played: book.played === true, PlayedPercentage: percent }
+  };
+}
+
+/** An audiobook page's rows (#305): the book's series, its other narrations, and the server's related books. */
+function audiobookRows(item: NativeItem): Partial<SiloItem> {
+  const book = item.audiobook;
+  if (!book) return {};
+  const names = (people?: Array<{ name?: string }>) => (people ?? []).map(person => person.name?.trim()).filter(Boolean).join(", ");
+  return {
+    AudiobookSeriesName: book.series?.name || undefined,
+    AudiobookSeriesItems: (book.series?.entries ?? []).filter(entry => entry.content_id).map(entry => audiobookCard(entry, entry.series_index != null ? `Book ${entry.series_index}` : undefined)),
+    AudiobookNarrations: (book.other_narrations ?? []).filter(entry => entry.content_id).map(entry => audiobookCard({ content_id: entry.content_id, title: entry.title, year: entry.year }, names(entry.narrators) ? `Narrated by ${names(entry.narrators)}` : undefined)),
+    AudiobookAlsoByAuthor: (book.related?.also_by_author ?? []).filter(entry => entry.content_id).map(entry => audiobookCard(entry)),
+    AudiobookSimilar: (book.related?.similar ?? []).filter(entry => entry.content_id).map(entry => audiobookCard(entry))
+  };
+}
+
 function toItem(item: NativeItem): SiloItem {
   const runtimeMinutes = item.sort_metrics?.runtime_minutes ?? item.runtime_minutes;
   const runtimeSeconds = item.audiobook?.total_duration_seconds
@@ -522,6 +556,7 @@ function toItem(item: NativeItem): SiloItem {
     Publisher: item.audiobook?.publisher ?? item.publisher,
     AudiobookDurationSeconds: item.audiobook?.total_duration_seconds,
     AudiobookAuthorNames: item.audiobook?.authors?.map(person => person.name).filter((name): name is string => Boolean(name?.trim())).join(", ") || item.sort_metrics?.author || item.author,
+    ...audiobookRows(item),
     AudiobookNarratorNames: item.audiobook?.narrators?.map(person => person.name).filter((name): name is string => Boolean(name?.trim())).join(", ") || item.sort_metrics?.narrator || item.narrator,
     Overview: item.overview ?? item.description,
     PendingTranslationLanguage: item.pending_translation_language || undefined,

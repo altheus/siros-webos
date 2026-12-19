@@ -59,6 +59,7 @@ Hopper is an independent, community-built client. It is not affiliated with or e
 - Movies, TV, music and audiobook libraries, each opened on its own from the top menu (pick the library, then Recommended, Browse, Collections and so on), with sorting, filters, an A–Z jump bar, collections and shuffle. Music libraries can also be browsed by genre.
 - Details pages with cast and crew, trailers and extras, facts, related titles and theme music. When the server has AI translation set up, a description in another language can be translated, on Details and Series pages and, automatically, for episodes.
 - Series pages with season tabs, episode rails and spoiler protection for unwatched episodes. Where the server lists them, upcoming episodes show in the row too. Missing episodes can be added to the row in Settings → Playback; a long run of them folds into one card, and a missing episode can request its season (or follow someone else's request for it) when requests are on.
+- Audiobook pages with a Chapters list (a book's files, for a book of several), other narrations of the same book, the rest of its series, more by the author and similar books, when the server has that information.
 - Search, calendar, watchlist, favorites, history and media requests. Requests are in the profile menu, where you can also remove a request that failed; a household manager can turn requests off for one profile. Home and library pages show rows of collections when the server has them. Rate movies and series with stars, and mark titles Not Interested from the For You and Recommended pages to tune your recommendations. Movie box sets show on a movie's page and in search, with a page of their own, and a title's page lists the other collections it's in.
 - Hold OK on a card for quick actions: mark watched, favorite and watchlist.
 - Poster badges for resolution, HDR, audio, ratings and more, following the card overlay settings on your Silo server. Settings → General → Poster Badges turns them off for the profile.
@@ -68,13 +69,13 @@ Hopper is an independent, community-built client. It is not affiliated with or e
 - Silo decides direct play, remux or transcode for each file, based on what the TV can play.
 - HLS playback with resume, seek previews (trickplay), chapter markers, and skip intro and credits.
 - Up Next with an auto-play countdown, "Still watching?" prompts and shuffle.
-- Audio, subtitle, version and quality switching while you watch.
+- Audio, subtitle and quality switching while you watch. The version is picked on the title's page, in Playback Options, before you press Play.
 - Titles with several editions open on the cut Silo recommends (the one you last watched, else the standard cut), so every Silo app opens the same one; Playback Options switches between them.
 - With several files of a title, Auto opens the best one up to your profile's Resolution setting (Settings → Playback).
 - MP4 and MKV files the TV can open (H.264 or HEVC, HDR10 and HDR10+ included, with AAC, Dolby Digital or Dolby Digital Plus audio) play directly, so the server only sends the file. Other audio such as DTS or TrueHD, or an image subtitle, plays over HLS. Choosing another audio track in a file that plays directly switches at once, with no new stream, when the TV can decode that track.
 - On a slow connection, quality lowers when playback keeps buffering (or asks first, per the "Lower quality when buffering" setting), with an option to restore it.
 - Subtitle appearance, sync and online search (when the server has a subtitle provider), plus AI subtitle translation where the server supports it. Subtitle brightness can be set separately for SDR, HDR and Dolby Vision on recent Silo servers.
-- Sleep timer, audio delay, and HDR / Dolby Vision options.
+- Sleep timer and audio delay in the player. HDR and Dolby Vision are switched on or off in Settings → Playback.
 - Dolby Digital and Dolby Digital Plus audio is sent to the TV untouched, so the TV can pass it to a soundbar or receiver. If the stream fails, playback starts again where it stopped, and the server converts the audio if it fails a second time.
 
 **Built for the TV**
@@ -84,6 +85,7 @@ Hopper is an independent, community-built client. It is not affiliated with or e
 - Press Home during a video and Hopper stops it with its position saved; when you come back you're on its page, ready to resume.
 - Text sized to be read from the sofa: at least 20 px at the default size, as LG recommends, with larger descriptions. A larger text size chosen in the profile's appearance settings on the server is followed.
 - An animated startup splash, and performance tuning for older webOS TVs.
+- The time of day in the top bar, beside your profile.
 - A screensaver when the TV sits idle: artwork from your library, with each title's name revealed a few seconds later, so you can guess it first. Settings → General → Screensaver sets the delay or turns it off.
 - If the server can't be reached, Hopper says so, keeps trying, and carries on when it answers: screens load again and a video resumes where it stopped. If the server ends your sign-in, you return to the sign-in screen for the same server.
 - Settings for General, Playback, Subtitles, Diagnostics and Server, laid out like the official Android TV client.
