@@ -1,0 +1,61 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Session } from "../types";
+
+const runSpeedTest = vi.fn(async () => ({ kbps: 30_000, saved: true }));
+const getPlaybackConnection = vi.fn(async () => ({ connection: "regular", learned_limit: null }));
+
+vi.mock("../api/playback", () => ({
+  recoveryFeatureOn: () => true,
+  bandwidthProbeSettings: async () => ({ automatic: true, maxAgeSeconds: 600, targetKbps: 50_000 })
+}));
+vi.mock("../api/playbackConnection", () => ({
+  runSpeedTest: (...args: unknown[]) => runSpeedTest(...(args as [])),
+  getPlaybackConnection: (...args: unknown[]) => getPlaybackConnection(...(args as [])),
+  onConnectionRead: () => undefined
+}));
+
+const session = { serverUrl: "https://silo.test", profileId: "p" } as Session;
+
+describe("retest_after (#317)", () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    vi.setSystemTime(new Date("2026-12-20T10:00:00Z"));
+    runSpeedTest.mockClear();
+    getPlaybackConnection.mockClear();
+  });
+  afterEach(() => vi.useRealTimers());
+
+  it("runs one test once retest_after has passed, then reads the connection again", async () => {
+    const { noteConnectionRead } = await import("./bandwidthProbe");
+    const connection = { connection: "regular", learned_limit: null, retest_after: "2026-12-20T10:10:00Z" };
+    noteConnectionRead(session, connection);
+    await vi.advanceTimersByTimeAsync(9 * 60_000);
+    expect(runSpeedTest).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(runSpeedTest).toHaveBeenCalledTimes(1);
+    expect(runSpeedTest).toHaveBeenCalledWith(session, false);
+    expect(getPlaybackConnection).toHaveBeenCalledTimes(1);
+
+    // The same deadline read again never tests twice.
+    noteConnectionRead(session, connection);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(runSpeedTest).toHaveBeenCalledTimes(1);
+  });
+
+  it("drops a pending retest when the server no longer names one", async () => {
+    const { noteConnectionRead } = await import("./bandwidthProbe");
+    noteConnectionRead(session, { connection: "regular", learned_limit: null, retest_after: "2026-12-20T10:30:00Z" });
+    noteConnectionRead(session, { connection: "regular", learned_limit: null });
+    await vi.advanceTimersByTimeAsync(60 * 60_000);
+    expect(runSpeedTest).not.toHaveBeenCalled();
+  });
+  it("keeps each server's retest when another server is read", async () => {
+    const { noteConnectionRead } = await import("./bandwidthProbe");
+    const first = { serverUrl: "https://first.test", profileId: "p" } as Session;
+    const other = { serverUrl: "https://other.test", profileId: "p" } as Session;
+    noteConnectionRead(first, { connection: "regular", learned_limit: null, retest_after: "2026-12-20T10:05:00Z" });
+    noteConnectionRead(other, { connection: "regular", learned_limit: null });
+    await vi.advanceTimersByTimeAsync(5 * 60_000);
+    expect(runSpeedTest).toHaveBeenCalledTimes(1);
+  });
+});

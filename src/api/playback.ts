@@ -9,6 +9,7 @@ import { requestV2 } from "./silo";
 import { noteDisplayOutput } from "../core/playbackSummary";
 import { getEffectiveSettings } from "./settings";
 import { freshProbeKbps, notePlaybackStarted } from "../core/bandwidthProbe";
+import { RECOVERY_FEATURE, type RecoveryEvidence } from "../core/connectionRecovery";
 import { BUFFERING_QUALITY_V1_FEATURE, LEARNED_LIMIT_IGNORE, withKeptStepDownEstimate, type BufferingPlanSummary, type BufferingQualityMode, type BufferingQualityReplan, type KeptStepDownEstimate } from "../core/bufferingQuality";
 
 export type AudioTrack = { index?: number; codec?: string; channels?: number; layout?: string; language?: string; title?: string; embedded_title?: string; default?: boolean };
@@ -84,14 +85,25 @@ const probeSettings = new Map<string, BandwidthProbeSettings>();
 async function playbackInstallationId(session: Session): Promise<string> {
   const key = `${session.serverUrl}|${session.profileId ?? ""}`;
   const cached = installations.get(key);
-  if (cached) return cached;
+  if (cached) {
+    // Another server may have been in use since: its feature list must not gate this one's requests.
+    if (featuresServer !== session.serverUrl) {
+      serverFeatures = featuresByServer.get(session.serverUrl) ?? [];
+      featuresServer = session.serverUrl;
+    }
+    return cached;
+  }
   const capabilities = await requestV2<{ installation_id?: string; features?: string[]; bandwidth_probe_automatic?: boolean; bandwidth_probe_max_age_seconds?: number; bandwidth_probe_target_kbps?: number }>(session, "/playback/capabilities", {
     headers: { "X-Silo-Device-Id": getDeviceId() }
   });
   if (!capabilities.installation_id) throw new Error("Silo did not return a playback installation id.");
   installations.set(key, capabilities.installation_id);
   // The first start after a launch already knows what the server supports.
-  if (Array.isArray(capabilities.features)) serverFeatures = capabilities.features;
+  if (Array.isArray(capabilities.features)) {
+    serverFeatures = capabilities.features;
+    featuresByServer.set(session.serverUrl, capabilities.features);
+  }
+  featuresServer = session.serverUrl;
   probeSettings.set(key, {
     automatic: capabilities.bandwidth_probe_automatic !== false,
     maxAgeSeconds: capabilities.bandwidth_probe_max_age_seconds ?? null,
@@ -592,6 +604,9 @@ export function getMarkers(session: Session, itemId: string): Promise<FileMarker
  * BufferingQualityRequestGating does the same.
  */
 let serverFeatures: string[] = [];
+/** Each server's last feature list, and the server `serverFeatures` belongs to. */
+const featuresByServer = new Map<string, string[]>();
+let featuresServer: string | null = null;
 let bufferingMode: BufferingQualityMode = "always";
 /** The step-down estimate this playback attempt's Auto was last lowered with (see withKeptStepDownEstimate). */
 let keptEstimate: KeptStepDownEstimate | null = null;
@@ -600,7 +615,9 @@ let keptEstimate: KeptStepDownEstimate | null = null;
 export function setBufferingQualityMode(mode: BufferingQualityMode) { bufferingMode = mode; }
 
 function noteServerFeatures(decision: Decision) {
-  if (Array.isArray(decision.server_features)) serverFeatures = decision.server_features;
+  if (!Array.isArray(decision.server_features)) return;
+  serverFeatures = decision.server_features;
+  if (featuresServer) featuresByServer.set(featuresServer, decision.server_features);
 }
 
 function bufferingFeatureOn() { return serverFeatures.includes(BUFFERING_QUALITY_V1_FEATURE); }
@@ -612,10 +629,19 @@ function bufferingFeatureOn() { return serverFeatures.includes(BUFFERING_QUALITY
  */
 const PAUSED_TIMEOUT_V1_FEATURE = "paused_timeout_v1";
 
+/**
+ * Connection recovery (#317): plan summaries carry `clean_played_ms` and `headroom_kbps`, and the
+ * connection read carries `retest_after`. Listed, and sent, only where the server advertises it.
+ */
+export function recoveryFeatureOn(session?: Session) {
+  return (session ? featuresByServer.get(session.serverUrl) ?? [] : serverFeatures).includes(RECOVERY_FEATURE);
+}
+
 function clientFeatures() {
   return [
     ...features,
     ...(bufferingFeatureOn() ? [BUFFERING_QUALITY_V1_FEATURE] : []),
+    ...(recoveryFeatureOn() ? [RECOVERY_FEATURE] : []),
     ...(serverFeatures.includes(PAUSED_TIMEOUT_V1_FEATURE) ? [PAUSED_TIMEOUT_V1_FEATURE] : [])
   ];
 }
@@ -775,7 +801,7 @@ const pendingSummaries = new Set<Promise<unknown>>();
 export type ReportedPlan = { playbackAttemptId: string; sessionId: string; planId: string; planAttemptId: string; planAttemptKey: string };
 
 /** A plan summary's diagnostics, as strings (§7.5). Unknown or missing values are left out. */
-export function planSummaryDiagnostics(summary: BufferingPlanSummary, throughputKbps: number | null): Record<string, string> {
+export function planSummaryDiagnostics(summary: BufferingPlanSummary, throughputKbps: number | null, recovery?: RecoveryEvidence): Record<string, string> {
   const whole = (value: number) => String(Math.max(0, Math.round(value)));
   return {
     played_ms: whole(summary.playedMs),
@@ -785,12 +811,14 @@ export function planSummaryDiagnostics(summary: BufferingPlanSummary, throughput
     ...(summary.deliveredKbps != null && summary.deliveredKbps > 0 ? { delivered_kbps: whole(summary.deliveredKbps) } : {}),
     buffering_mode: summary.mode,
     buffering_action: summary.action,
-    ...(throughputKbps != null && throughputKbps >= 1 ? { throughput_kbps: whole(Math.min(1_000_000, throughputKbps)) } : {})
+    ...(throughputKbps != null && throughputKbps >= 1 ? { throughput_kbps: whole(Math.min(1_000_000, throughputKbps)) } : {}),
+    ...(recovery ? { clean_played_ms: whole(recovery.cleanPlayedMs) } : {}),
+    ...(recovery?.headroomKbps != null ? { headroom_kbps: whole(recovery.headroomKbps) } : {})
   };
 }
 
 export function reportPlanSummary(session: Session, plan: ReportedPlan, diagnostics: Record<string, string>) {
-  if (!serverFeatures.includes(PLAN_SUMMARY_FEATURE)) return;
+  if (!(featuresByServer.get(session.serverUrl) ?? serverFeatures).includes(PLAN_SUMMARY_FEATURE)) return;
   const sent = (async () => requestV2<unknown>(session, "/playback/route-events", {
     method: "POST",
     body: JSON.stringify({
