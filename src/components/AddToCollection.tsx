@@ -57,6 +57,8 @@ export function AddToCollection({ session, contentId }: { session: Session; cont
     } catch {
       if (known) setRows(current => current?.map(entry => entry.id === row.id ? row : entry));
       setError(next ? `Couldn't add this to ${row.name}.` : `Couldn't remove this from ${row.name}.`);
+      // The change may have reached Silo with only the answer lost: show what the server has now.
+      void getCollectionPlacements(session, contentId).then(result => { if (result) setRows(result); }).catch(() => undefined);
     } finally {
       setBusy(null);
     }

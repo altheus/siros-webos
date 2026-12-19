@@ -1322,7 +1322,7 @@ export async function getCollectionPlacements(session: Session, contentId: strin
   if (capabilities.allowed === false) return null;
   const query = capabilities.contains_item ? `?contains_item=${encodeURIComponent(contentId)}` : "";
   const response = await requestV2<{
-    items?: Array<{ id: string; name?: string; collection_type?: string; creator_profile_id?: string; item_count?: number; contains?: boolean }>;
+    items?: Array<{ id: string; name?: string; title?: string; collection_type?: string; creator_profile_id?: string; item_count?: number; contains?: boolean }>;
   }>(session, `/collections${query}`);
   return (response.items ?? [])
     .filter(collection => {
@@ -1332,7 +1332,7 @@ export async function getCollectionPlacements(session: Session, contentId: strin
     })
     .map(collection => ({
       id: collection.id,
-      name: collection.name || "Untitled",
+      name: collection.name || collection.title || "Untitled",
       itemCount: collection.item_count,
       contains: capabilities.contains_item ? collection.contains === true : undefined
     }));
