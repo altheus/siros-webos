@@ -93,7 +93,7 @@ All changes reach `main` through a pull request from their own branch. By openin
 1. **Fork the repository** and create a branch from `main`: `git checkout -b fix/short-description origin/main`. (Maintainers branch in the main repository.)
 2. **Keep changes focused.** One feature or fix per pull request.
 3. **Run `npm run build` and `npm test`.** Both must pass; CI runs them on every pull request.
-4. **Open the pull request into `main`** and fill in the template. Say how you tested the change: browser, live Silo server, or physical LG TV (with the model or webOS version). Write its **Release note** line for viewers ("New: …", "Changed: …" or "Fixed: …"), or "None" if viewers will not notice the change: release notes are made from these lines. If the change is worth leading a release with, also fill in **Highlight** with a sentence or two for viewers.
+4. **Open the pull request into `main`** and fill in the template. Say how you tested the change: browser, live Silo server, or physical LG TV (with the model or webOS version). Write its **Release note** line for viewers ("New: …", "Changed: …" or "Fixed: …"), or "None" if viewers will not notice the change: release notes, and the release's version number, are made from these lines. "Breaking: …" is only for a change that leaves some current users behind or makes them act, such as dropping a webOS version or signing everyone out. If the change is worth leading a release with, also fill in **Highlight** with a sentence or two for viewers.
 5. **Leave "Allow edits by maintainers" ticked** so small fixes can be pushed to your branch.
 6. Don't include personal server URLs, tokens or screenshots of private libraries.
 

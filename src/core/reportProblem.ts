@@ -16,7 +16,7 @@ export const BUG_FORM_URL = "https://github.com/wjbeckett/hopper-webos/issues/ne
  */
 export const MAX_REPORT_URL = 2000;
 
-type App = { version: string; build?: string; commit?: string };
+type App = { version: string; dev?: boolean; build?: string; commit?: string };
 
 function build(app: App, tv: string, details: string[]) {
   const params = new URLSearchParams({ template: "bug_report.yml", hopper: versionLabel(app) });

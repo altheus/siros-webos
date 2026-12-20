@@ -143,7 +143,7 @@ Write:
 Fixes #<number>
 
 ## Release note
-<One line for the release notes, written for viewers: "New: …", "Changed: …" or "Fixed: …". "None" for changes viewers will not notice. scripts/release-notes.mjs reads it.>
+<One line for the release notes, written for viewers: "New: …", "Changed: …" or "Fixed: …". "None" for changes viewers will not notice. "Breaking: …" only for a change that leaves some current users behind or makes them act (dropping a webOS version, needing a Silo server some users can't run, signing everyone out or losing settings). scripts/release-notes.mjs reads it for the notes and the version: Breaking bumps the major, New or Changed the minor, Fixed or None the patch.>
 
 ## Highlight
 <Only if this is worth leading the release with: one or two sentences for viewers. The release draft gathers these under Highlights. Delete this section otherwise.>
