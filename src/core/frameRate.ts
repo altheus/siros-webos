@@ -35,5 +35,8 @@ export function nextCadence(previous: Cadence, sample: FrameSample): Cadence {
   if (!start || sample.frames < start.frames) return { start: sample, fps: null, seconds: 0 };
   const seconds = (sample.at - start.at) / 1000;
   if (seconds < 3) return { start, fps: previous.fps, seconds };
+  // The TV's own player (direct play, and HLS without hls.js) keeps no frame counter: it stays at 0
+  // on webOS 22, which would read as decoding at 0 fps (#252). No count, no rate.
+  if (sample.frames <= 0) return { start, fps: null, seconds };
   return { start, fps: (sample.frames - start.frames) / seconds, seconds };
 }

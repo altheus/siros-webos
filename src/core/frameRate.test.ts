@@ -42,4 +42,10 @@ describe("nextCadence (#252)", () => {
     expect(cadence.start?.frames).toBe(5);
     expect(cadence.fps).toBeNull();
   });
+
+  it("gives no rate when the counter never moves, as on the TV's own player", () => {
+    let cadence = nextCadence(NO_CADENCE, { frames: 0, at: 0, playing: true });
+    cadence = nextCadence(cadence, { frames: 0, at: 20_000, playing: true });
+    expect(cadence.fps).toBeNull();
+  });
 });
