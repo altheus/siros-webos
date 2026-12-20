@@ -4,6 +4,7 @@ import { createPortal } from "react-dom";
 import { placeRailItem, resetSlidingRail } from "../navigation/spatial";
 import { focusFromPointer } from "../navigation/pointer";
 import { subscribePlaybackSettled } from "../core/watchState";
+import { checkSpeedBeforePlay } from "../core/bandwidthProbe";
 import { backdropUrl, getCatalogItem, getEpisodes, getRequestsFeatureStatus, getSeasonRequestState, getUnavailableEpisodes, getUnavailableEpisodesCapability, requestSeason, setSeriesRequestFollow, requestDescriptionTranslation, getSeasons, getShuffleCapability, getSimilarItems, imageUrl, isFavorite, isInWatchlist, mediaLogoUrl, setFavorite, setWatched, setWatchlist } from "../api/silo";
 import { CastSection, FactsSection, TrailersSection, factsFor, useDetailExtras } from "../components/DetailSections";
 import { PlaybackOptionsDialog, PlaybackSummary, useWatchDetail } from "../components/PlaybackOptions";
@@ -106,6 +107,8 @@ function resolveNextUp(episodes: SiloItem[]) {
 
 export function SeriesScreen({ session, series, initialEpisode, onPlayEpisode, onShuffle, onOpenSimilar, onOpenCollection, restoreCastIndex, onOpenPerson, onPlayExtra }: Props) {
   const [show, setShow] = useState(series);
+  // A start is planned from the speed reading: freshen an old one while the page is read (#352).
+  useEffect(() => checkSpeedBeforePlay(session), [session, series.Id]);
   const [seasons, setSeasons] = useState<SiloItem[]>([]);
   const [episodesBySeason, setEpisodesBySeason] = useState<Record<number, SiloItem[]>>({});
   const [loading, setLoading] = useState(true);

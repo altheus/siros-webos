@@ -1,5 +1,5 @@
 import { bandwidthProbeSettings, recoveryFeatureOn } from "../api/playback";
-import { getPlaybackConnection, onConnectionRead, runSpeedTest, type PlaybackConnection } from "../api/playbackConnection";
+import { getPlaybackConnection, onConnectionRead, runSpeedTest, type PlaybackConnection, type SpeedTestControl } from "../api/playbackConnection";
 import type { Session } from "../types";
 
 /**
@@ -24,6 +24,8 @@ type Reading = { kbps: number; at: number; lifetimeMs: number; targetKbps?: numb
 let lastPlaybackStart = Number.NEGATIVE_INFINITY;
 let timer: number | undefined;
 let running = false;
+/** The automatic test downloading now, so a playback start can cut it short (speedTestSettled). */
+let inFlight: { control: SpeedTestControl; done: Promise<unknown> } | null = null;
 
 function readAll(): Record<string, Reading> {
   try { return JSON.parse(localStorage.getItem(STORAGE_KEY) ?? "{}") as Record<string, Reading>; } catch { return {}; }
@@ -78,10 +80,15 @@ async function runAutomaticTest(session: Session): Promise<boolean> {
   const settings = await bandwidthProbeSettings(session);
   if (!settings.automatic) return false;
   testStarted.set(session.serverUrl, Date.now());
-  const result = await runSpeedTest(session, false);
+  const control: SpeedTestControl = {};
+  const download = runSpeedTest(session, false, control);
+  const test = { control, done: download.catch(() => undefined) };
+  inFlight = test;
+  let result;
+  try { result = await download; } finally { if (inFlight === test) inFlight = null; }
   const lifetimeMs = settings.maxAgeSeconds != null && settings.maxAgeSeconds > 0 ? settings.maxAgeSeconds * 1000 : DEFAULT_LIFETIME_MS;
   store(session.serverUrl, { kbps: result.kbps, at: Date.now(), lifetimeMs, targetKbps: settings.targetKbps });
-  console.info("[Hopper] automatic speed test", { kbps: result.kbps, saved: result.saved });
+  console.info("[Hopper] automatic speed test", { kbps: result.kbps, saved: result.saved, cut: control.wasCut === true });
   return true;
 }
 
@@ -185,4 +192,50 @@ export function scheduleBandwidthProbe(session: Session) {
     }
   };
   timer = window.setTimeout(() => void attempt(), PROBE_START_DELAY_MS);
+}
+
+/**
+ * A reading older than this is checked again when a title's page opens (#352), so a start is
+ * planned from the connection as it is now. The TV's own player starts as fast as hls.js when the
+ * plan fits the link, and much slower when Silo plans from a reading the link no longer meets.
+ */
+const FRESH_FOR_PLAY_MS = 15 * 60 * 1000;
+/** A test cut short by a start must have run this long for its reading to stand for the link. */
+const CUT_AFTER_MS = 2_000;
+/** How long a start waits for a cut test's reading to be kept. */
+const CUT_SETTLE_MS = 1_500;
+
+const wait = (ms: number) => new Promise<void>(resolve => window.setTimeout(resolve, ms));
+
+/**
+ * A title's page opened (Details, Series): test the connection in the background when the reading
+ * is missing or older than FRESH_FOR_PLAY_MS. Same rules as the launch test: not while a title
+ * plays or just after a start, not while the server holds automatic tests (`retest_after`), and
+ * not when the server turned them off.
+ */
+export function checkSpeedBeforePlay(session: Session) {
+  if (session.temporary) return;
+  const reading = readAll()[session.serverUrl];
+  if (reading && Date.now() - reading.at < Math.min(FRESH_FOR_PLAY_MS, reading.lifetimeMs)) return;
+  if (running || quietFor() > 0) return;
+  const hold = retestAfter.get(session.serverUrl);
+  if (hold != null && hold > Date.now()) return;
+  running = true;
+  void runAutomaticTest(session)
+    .catch(error => console.warn("[Hopper] speed test before play failed", error))
+    .finally(() => { running = false; });
+}
+
+/**
+ * A playback start is about to read the speed reading. A test still downloading is cut short once
+ * it has run CUT_AFTER_MS, keeping what it measured, so it neither delays the start for long nor
+ * competes with the stream; the start waits briefly for that reading to be kept.
+ */
+export async function speedTestSettled(): Promise<void> {
+  const test = inFlight;
+  if (!test) return;
+  const ranFor = test.control.started != null ? performance.now() - test.control.started : 0;
+  if (ranFor < CUT_AFTER_MS) await Promise.race([test.done, wait(CUT_AFTER_MS - ranFor)]);
+  if (inFlight === test) test.control.cut?.();
+  await Promise.race([test.done, wait(CUT_SETTLE_MS)]);
 }

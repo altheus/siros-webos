@@ -255,10 +255,22 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
   /** The next plan installed answers the buffering controller's own replan. */
   const bufferingInitiated = useRef(false);
   // Each adopted plan's identity, by adoption, for its summary when it stops playing (#317).
+  // Set once the buffering controller has changed quality in this player session (#352).
+  const slowLinkSeen = useRef(false);
   const reportedPlans = useRef(new Map<string, ReportedPlan>());
   const bufferQuality = usePlayerBufferingQuality({
     videoRef,
-    sendReplan: replan => bufferingSend.current(replan),
+    sendReplan: replan => {
+      // The link proved too slow for a plan: the rest of this session plays HLS through hls.js (#352).
+      // It starts on about 2 s of buffer where the TV's player waits for several, and counts the
+      // bytes it fetches, so each further step down reaches the screen sooner.
+      if (!slowLinkSeen.current) {
+        slowLinkSeen.current = true;
+        allowNativeHls(false);
+        clientDiagnostic("buffering changed quality; HLS through hls.js for the rest of this session", { estimateKbps: replan.bandwidthEstimateKbps ?? null, quality: replan.qualityPreference });
+      }
+      return bufferingSend.current(replan);
+    },
     onPlanSummary: (summary, throughputKbps, recovery) => {
       const reported = reportedPlans.current.get(summary.adoptionId);
       reportedPlans.current.delete(summary.adoptionId);

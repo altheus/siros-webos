@@ -176,6 +176,14 @@ Two things were missing with the TV's player, and the buffering controller now h
 
 With a stale reading the TV's player is still about twice as slow to the first picture as hls.js: each lowering is one fixed step (the plan's bitrate × 0.7, as the shared buffering-quality spec says), and at each step the TV's player waits for several seconds of buffer before it starts, where hls.js starts on about 2 s. With a fresh speed reading the two are the same.
 
+So the start is now planned from a fresh reading, and the safety net is hls.js. A title's page (Details, Series) tests the connection in the background when the reading is over 15 minutes old (`checkSpeedBeforePlay` in `src/core/bandwidthProbe.ts`). A start cuts a test still running once it has run 2 s and plans from what it measured (`speedTestSettled`). When the buffering controller changes quality anyway, the rest of that player session plays HLS through hls.js. Same link and title, one run each:
+
+| Case | What happened | First picture | Stalls once playing |
+| --- | --- | --- | --- |
+| Hour-old 64 Mbps reading, 25 s on Details before Play | the page's test read 424 kbps; transcode to about 240 kbps, TV's player | 6.9 s | none |
+| Hour-old 64 Mbps reading, Play as soon as Details took focus | the test was cut at the start and read 299 kbps; transcode to about 160 kbps, TV's player | 22.2 s | none |
+| Wrong 64 Mbps reading a minute old (no test runs: the link dropped after the last one) | 8.5 Mbps remux on the TV's player; lowered at 17 s and handed to hls.js, three more lowerings to 696 kbps | 26.8 s | a few while lowering |
+
 ## Slow connections (#63)
 
 LG tests playback at 512 kbps, 1 Mbps, 7 Mbps and 17.5 Mbps. Measured on the LG 50UQ9000PSD (webOS 22) with the inspector's network throttling (30 ms latency), on a 1080p HEVC film whose source is 1.7 Mbps. The server offers it as one stream, so hls.js has no lower level to switch to: only a replan lowers it.
