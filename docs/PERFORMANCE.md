@@ -57,16 +57,16 @@ It measures only with the page's own events and timers. The Network domain, trac
 
 ### Budgets
 
-Set from the first TV run below. They are in `BUDGETS` at the top of the script too; change both together. A budget is a line the median must stay under, so a release that misses one has got slower than this first run. The two marked "missed" are already over it: #350 (resuming direct play) and #352 (HLS).
+Set from the first TV run below. They are in `BUDGETS` at the top of the script too; change both together. A budget is a line the median must stay under, so a release that misses one has got slower than this first run. The one marked "missed" is already over it (#352).
 
 | Measure | Budget | First TV run, median (runs) |
 | --- | --- | --- |
 | Cold launch to a usable Home | 7.0 s | 6.1 s (5.5 to 6.8 s) |
 | OK on a Home card to its page drawn | 0.5 s | 0.16 to 0.26 s; the first page opened after a launch took 0.76 and 2.9 s |
 | Back from a title's page to Home | 1.0 s | 0.64 to 0.69 s (0.58 to 0.89 s) |
-| Play to first frame, direct play | 4.0 s | 1.4 to 4.1 s from the start of a file; **missed** when resuming: 8.6 and 12.3 s |
+| Play to first frame, direct play | 4.0 s | 1.4 to 4.1 s from the start of a file; 2.1 to 3.7 s resuming |
 | Play to first frame, HLS | 5.0 s | 6.5 and 8.3 s, **missed**, timed by hand for the only title that went over HLS (DTS audio converted, see below) |
-| Seek, direct play | 3.5 s | 2.3 to 3.0 s (1.8 to 3.8 s; one 7.7 s) |
+| Seek, direct play | 3.5 s | 2.3 to 3.0 s (1.8 to 3.8 s; one 7.7 s), when each skip opened the file again; 0.5 to 0.7 s as seeks in place (#351) |
 | Seek, HLS | not set | not measured: no Home card went over HLS |
 | Held Down on Home, dropped frames per second | 55 | 50.6 and 51.2 (48 to 52): about 10 frames a second |
 | Held Right along a row, dropped frames per second | 25 | 15.6 and 17.1 (15 to 18) |
@@ -76,8 +76,8 @@ Set from the first TV run below. They are in `BUDGETS` at the top of the script 
 LG 50UQ9000PSD (webOS 22), 2026-12-20, a development build of `main` after 1.2.670 (`afceeed`), a home network and the maintainer's own server. Two full runs of the defaults, plus extra plays.
 
 - **Every Home card the script reached played directly** (MKV and MP4). To get an HLS number, a film with DTS audio was opened on its Details page and timed the same way, by a script in the page, from OK on Play to the clock moving: Silo planned `server_remux_hls` (`hls_audio_adaptation`, audio converted), and the picture moved after 6.5 and 8.3 s. That includes Silo starting the audio conversion, so it is not a fair figure for HLS in general; #352 is to measure a plain HLS title and set the HLS seek budget.
-- **Resuming a direct-played file is slow.** Card 0:0 was a title in Continue Watching both times. The player sets the resume position on the video (`video.currentTime` in `beginNative`), which is a seek, and the `playing` event came at 3.6 and 6.8 s but the clock moved only at 8.6 and 12.3 s. Plays from the start of a file took 1.4 to 4.1 s (#350).
-- **The second skip forward sometimes reported no jump** ("+0 s"), in both runs. It is not known yet whether the skip was lost or the script misread it (#351).
+- **A direct-play seek lands on the keyframe before its target,** and webOS reports the target until playback restarts there. The first runs waited for the clock to pass that first reading, which counted up to ten seconds of playback: resuming looked like 8.6 and 12.3 s (#350). The script now counts the clock as moving from one frame to the next, and resuming measures 2.1 to 3.7 s. Starting the file at the position with a media fragment (`#t=`) instead of a seek measured 1.8 to 3.8 s, no clear gain, so the player still seeks.
+- **Skips forward in a direct-played file opened it again.** The plan says `can_seek_anywhere: false`, so each skip was a `seek_reanchor` replan, and the reopened file started from the keyframe before the target: one skip landed behind where it began ("+0 s" and "-2 s" in the runs). Android seeks in place within the file's seekable range; Hopper now does too (#351). The script also read the start of a skip too late, after the player had seeked, and now reads it at the key press.
 - **Holding Down on Home** drops about five of every six frames, with 1.0 to 1.7 s of long tasks over ten moves. Holding Right is smooth by comparison (#353).
 - **Held keys go inside the page on a TV.** Sent with the inspector's `Input.dispatchKeyEvent` every 80 ms, webOS 22 stopped answering after a few repeats and the connection stalled, so the script now dispatches held keys in the page there (single presses still go through `Input`). The held-key numbers above were taken that way.
 
