@@ -54,7 +54,7 @@ export type PlaybackPlan = {
   /** The file Silo is playing, which can differ from the one asked for (#275). Opaque in the contract; sent as a number. */
   effective_media_file_id?: number | string;
   stream: { url: string; protocol: string; container?: string; mime_type?: string; headers?: Record<string, string> };
-  timeline: { source_start_seconds: number; player_start_seconds: number; timeline_offset_seconds: number; can_seek_anywhere: boolean };
+  timeline: { source_start_seconds: number; player_start_seconds: number; timeline_offset_seconds: number; can_seek_anywhere: boolean; seek_window_start_seconds?: number | null; seek_window_end_seconds?: number | null; seek_restoration?: string | null };
   selected_tracks: { audio?: TrackIdentity; subtitle?: TrackIdentity };
   subtitle: {
     mode: string; track_id?: string; inventory: SubtitleInventory[];

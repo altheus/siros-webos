@@ -17,18 +17,19 @@
 import { execFile } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 
-// Budgets in ms (frames: dropped frames per second of holding). null = not set yet. Fill them
-// from the first TV run and keep them in step with "Speed budgets" in docs/PERFORMANCE.md.
+// Budgets in ms (frames: dropped frames per second of holding). null = not set yet. Set from the
+// first TV run (LG 50UQ9000PSD, webOS 22, 2026-12-20); keep them in step with "Speed budgets" in
+// docs/PERFORMANCE.md.
 const BUDGETS = {
-  launch: null,
-  details: null,
-  back: null,
-  playDirect: null,
-  playHls: null,
-  seekDirect: null,
+  launch: 7000,
+  details: 500,
+  back: 1000,
+  playDirect: 4000,
+  playHls: 5000,
+  seekDirect: 3500,
   seekHls: null,
-  holdDown: null,
-  holdRight: null
+  holdDown: 55,
+  holdRight: 25
 };
 
 const HELP = `Usage: node scripts/speed-budget.mjs [options]
@@ -50,7 +51,8 @@ Options:
   --row <n>                Home row to hold Right along (default: the first with 10 cards).
   --hold <ms>             How long Down and Right are held (default 3000).
   --repeat <ms>            Key repeat interval while held (default 80).
-  --synthetic-keys         Dispatch keys inside the page instead of Input.dispatchKeyEvent.
+  --synthetic-keys         Dispatch keys inside the page instead of Input.dispatchKeyEvent. On a TV,
+                           held keys are always dispatched inside the page.
   --compare <file.json>    A previous run's JSON: adds its medians as a column.
   --out <file.json>        Write the JSON there instead of printing it.
   --verbose                Log each step.`;
@@ -159,9 +161,11 @@ const PAGE_HELPERS = String.raw`(function () {
   var old = window.__speedBudget;
   if (old && old.onKey) window.removeEventListener("keydown", old.onKey, true);
   var sb = window.__speedBudget = { keydownAt: null };
-  sb.onKey = function () { if (sb.keydownAt == null) sb.keydownAt = performance.now(); };
+  // The video's clock at the press, read before the player handles the key: by the time a watcher
+  // starts, the player may already have seeked and the video reports the target.
+  sb.onKey = function () { if (sb.keydownAt == null) { sb.keydownAt = performance.now(); var v = video(); sb.keyVideoTime = v ? v.currentTime : null; } };
   window.addEventListener("keydown", sb.onKey, true);
-  sb.arm = function () { sb.keydownAt = null; return true; };
+  sb.arm = function () { sb.keydownAt = null; sb.keyVideoTime = null; return true; };
   function active() { return document.activeElement; }
   function inside(selector) { var a = active(); return !!(a && a.closest && a.closest(selector)); }
   sb.is = {
@@ -210,10 +214,13 @@ const PAGE_HELPERS = String.raw`(function () {
     (function tick() {
       var v = video();
       if (v && v !== hooked) hook(v);
+      // Moving means the clock ran on from the frame before by less than a second. Not past the first
+      // reading: webOS reports a direct-play start or seek at the time asked for, then plays from the
+      // keyframe before it, so the clock can run for seconds below that first reading.
       if (v && r.playing != null && !v.paused && !v.seeking && v.readyState >= 3) {
-        if (base == null) base = v.currentTime;
-        else if (r.advancing == null && v.currentTime > base + 0.04) { r.advancing = at(); r.delivery = delivery(v); }
-      }
+        if (base != null && r.advancing == null && v.currentTime > base + 0.01 && v.currentTime < base + 1) { r.advancing = at(); r.delivery = delivery(v); }
+        base = v.currentTime;
+      } else base = null;
       var waited = performance.now() - start;
       // Once the clock moves, give requestVideoFrameCallback 600 ms more to report.
       var settled = r.advancing != null && (r.rvfc != null || performance.now() - sb.keydownAt - r.advancing > 600);
@@ -229,23 +236,34 @@ const PAGE_HELPERS = String.raw`(function () {
   // A seek: from the key press to playback moving again after the stream jumped. The jump is
   // latched when it is seen (the video seeking, or its clock running more than a second ahead
   // of the time between two frames), so buffering after a short skip can't hide it.
+  var SEEK_SETTLE_MS = 1500;
   sb.watchSeek = function (timeoutMs) { return new Promise(function (resolve) {
     var start = performance.now(); var v0 = video(); var from = v0 ? v0.currentTime : 0; var src0 = v0 ? v0.currentSrc : ""; var r = {}; var base = null;
-    var moved = false; var lastTime = from; var lastAt = start;
+    var moved = false; var lastTime = from; var lastAt = start; var lastSrc = src0;
     function at() { return sb.keydownAt == null ? null : Math.round(performance.now() - sb.keydownAt); }
     (function tick() {
       var v = video(); var now = performance.now();
       if (v && sb.keydownAt != null) {
         // A new stream (a replan) may count its clock from another origin, so it counts as moved.
         if (v !== v0 || v.currentSrc !== src0 || v.seeking || v.currentTime - lastTime - (now - lastAt) / 1000 > 1) moved = true;
+        // A new stream after the resume (a replan) is a further interruption: follow it as a step.
+        if (r.resumed != null && v.currentSrc !== lastSrc) { r.resumed = null; base = null; r.steps = (r.steps || 0) + 1; }
+        lastSrc = v.currentSrc;
         if (r.started == null && moved) r.started = at();
+        // Resumed: the clock running on from the frame before, as for the first frame (watchPlay).
         if (r.started != null && moved && !v.seeking && !v.paused && v.readyState >= 3) {
-          if (base == null) base = v.currentTime;
-          else if (v.currentTime > base + 0.04) { r.resumed = at(); r.jump = Math.round(v.currentTime - from); r.delivery = delivery(v); resolve(JSON.stringify(r)); return; }
+          if (base != null && r.resumed == null && v.currentTime > base + 0.01 && v.currentTime < base + 1) { r.resumed = at(); r.jump = Math.round(v.currentTime - (sb.keyVideoTime != null ? sb.keyVideoTime : from)); r.delivery = delivery(v); }
+          base = v.currentTime;
+        } else {
+          base = null;
+          // The player seeks again when a skip landed well short (#351): follow it to where it ends.
+          if (r.resumed != null && v.seeking) { r.resumed = null; r.steps = (r.steps || 0) + 1; }
         }
+        if (r.resumed != null && at() - r.resumed > SEEK_SETTLE_MS) { resolve(JSON.stringify(r)); return; }
       }
       if (v) { lastTime = v.currentTime; lastAt = now; }
-      if (performance.now() - start > timeoutMs) { r.timedOut = true; resolve(JSON.stringify(r)); return; }
+      // The deadline is for resuming; a resume just before it still gets its settling time.
+      if (performance.now() - start > timeoutMs + (r.resumed != null ? SEEK_SETTLE_MS : 0)) { r.timedOut = r.resumed == null; resolve(JSON.stringify(r)); return; }
       requestAnimationFrame(tick);
     })();
   }); };
@@ -276,7 +294,7 @@ const PAGE_HELPERS = String.raw`(function () {
       resolve(JSON.stringify({ frames: times.length, seconds: seconds, dropped: dropped, droppedPerSecond: dropped / seconds, worstGap: gaps.length ? gaps[gaps.length - 1] : 0, p90Gap: gaps.length ? gaps[Math.floor(gaps.length * 0.9)] : 0, over50: over50, longTasks: tasks, moves: moves, sinceStart: performance.now() - t0 }));
     }, durationMs);
   }); };
-  // Synthetic keys, for --synthetic-keys.
+  // Synthetic keys, for --synthetic-keys and for held keys on a TV.
   sb.key = function (type, key, code, repeat) {
     var target = document.activeElement || document.body;
     target.dispatchEvent(new KeyboardEvent(type, { key: key, keyCode: code, which: code, repeat: !!repeat, bubbles: true, cancelable: true }));
@@ -303,9 +321,9 @@ const KEYS = {
 
 let tv;
 
-async function keyEvent(type, name, repeat = false) {
+async function keyEvent(type, name, repeat = false, synthetic = options.synthetic) {
   const [key, code, keyCode] = KEYS[name];
-  if (options.synthetic) return tv.evaluate(`window.__speedBudget.key(${JSON.stringify(type === "keyUp" ? "keyup" : "keydown")}, ${JSON.stringify(key)}, ${keyCode}, ${repeat})`);
+  if (synthetic) return tv.evaluate(`window.__speedBudget.key(${JSON.stringify(type === "keyUp" ? "keyup" : "keydown")}, ${JSON.stringify(key)}, ${keyCode}, ${repeat})`);
   return tv.send("Input.dispatchKeyEvent", { type, key, code, windowsVirtualKeyCode: keyCode, nativeVirtualKeyCode: keyCode, autoRepeat: repeat });
 }
 
@@ -315,12 +333,17 @@ async function press(name) {
   await keyEvent("keyUp", name);
 }
 
+/** Keys sent every options.repeat ms with Input.dispatchKeyEvent on webOS 22 lose their replies
+ * after a few repeats and stall the inspector connection (2026-12-20), so on a TV held keys are
+ * dispatched inside the page. Single presses still go through Input. */
+const HOLD_SYNTHETIC = options.synthetic || ON_TV;
+
 /** Hold a key: a first keydown, repeats every options.repeat ms, then keyup. Paced by the clock, not by replies. */
 async function hold(name, ms) {
   // Each send's failure is caught as it is made (an unhandled one would end the process before
   // the report), and the first is thrown once key-up has been tried.
   const failures = [];
-  const send = (...argv) => keyEvent(...argv).catch(error => { failures.push(error); });
+  const send = (type, key, repeat = false) => keyEvent(type, key, repeat, HOLD_SYNTHETIC).catch(error => { failures.push(error); });
   const sent = [send("keyDown", name)];
   const started = Date.now();
   for (let n = 1; n * options.repeat < ms; n++) {
@@ -498,12 +521,12 @@ async function playOnce(spec, run) {
         if (left == null || left < 180) { notes.push(`Card ${spec}: seeks skipped, ${left == null ? "the stream's length is unknown" : "under 3 minutes are left"}.`); break; }
         await sleep(3000);
         await arm();
-        const seeking = watch(json("window.__speedBudget.watchSeek(20000)", 21000));
+        const seeking = watch(json("window.__speedBudget.watchSeek(20000)", 23000));
         await press("forward");
         const seek = await seeking;
         log(`seek ${i + 1}:`, JSON.stringify(seek));
         if (seek.timedOut) { failed(`Card ${spec}: a seek didn't resume within 20 s.`); break; }
-        row.seeks.push({ ms: seek.resumed, jump: seek.jump, delivery: seek.delivery?.kind ?? "unknown" });
+        row.seeks.push({ ms: seek.resumed, jump: seek.jump, steps: seek.steps ?? 0, delivery: seek.delivery?.kind ?? "unknown" });
       }
     }
   } catch (error) {
@@ -637,16 +660,18 @@ try {
     date: new Date().toISOString(),
     build: build ? JSON.parse(build) : null,
     device: { target: ON_TV ? "tv" : "desktop", webos, chrome: Number(chrome) || null },
-    settings: { runs: options.runs, details: options.details, play: options.play, seeks: options.seeks, holdMs: options.hold, repeatMs: options.repeat, keys: options.synthetic ? "synthetic" : "input" },
+    settings: { runs: options.runs, details: options.details, play: options.play, seeks: options.seeks, holdMs: options.hold, repeatMs: options.repeat, keys: options.synthetic ? "synthetic" : HOLD_SYNTHETIC ? "input; held keys synthetic" : "input" },
     summary: rows,
     results,
     notes
   };
   console.log(`\nSpeed budgets, build ${report.build?.version ?? "unknown"}${report.build?.commit ? ` (${report.build.commit})` : ""}, ${report.date.slice(0, 10)}, ${ON_TV ? "TV" : "desktop"}, Chrome ${chrome}${webos ? " (webOS)" : ""}\n`);
   console.log(table(rows, previous));
+  // Held keys sent another way (Input before #254, in the page on a TV since) don't compare.
+  if (previous && (previous.settings?.keys ?? "unknown") !== report.settings.keys) console.log(`\nThe compared report sent keys as "${previous.settings?.keys ?? "unknown"}", this run as "${report.settings.keys}": its held-key rows are not comparable.`);
   if (results.play.length) {
     console.log("\nPlays:");
-    for (const p of results.play) console.log(`  card ${p.card}: ${p.delivery}${p.audioOnly ? " (audio only)" : ""}, first frame ${p.firstFrame ?? "-"} ms (${p.firstFrameSource ?? "not seen"}), playing event ${p.playing ?? "-"} ms, seeks ${p.seeks.map(s => `${s.ms} ms (+${s.jump} s)`).join(", ") || "-"}`);
+    for (const p of results.play) console.log(`  card ${p.card}: ${p.delivery}${p.audioOnly ? " (audio only)" : ""}, first frame ${p.firstFrame ?? "-"} ms (${p.firstFrameSource ?? "not seen"}), playing event ${p.playing ?? "-"} ms, seeks ${p.seeks.map(s => `${s.ms} ms (${s.jump >= 0 ? "+" : ""}${s.jump} s${s.steps ? `, ${s.steps} more seek${s.steps > 1 ? "s" : ""}` : ""})`).join(", ") || "-"}`);
   }
   if (results.frames.down.length || results.frames.right.length) {
     console.log("\nHeld keys (counted to 500 ms after the last move; row:position):");
