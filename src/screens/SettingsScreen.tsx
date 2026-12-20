@@ -298,6 +298,11 @@ function shortDate(iso: string): string {
   }
 }
 
+/** A toggle row's switch (#334): the row's aria-pressed says the state, so this is drawn only. */
+function SettingsSwitch({ on }: { on: boolean }) {
+  return <i className={`settings-switch${on ? " is-on" : ""}`} aria-hidden="true" />;
+}
+
 function isBackKey(event: KeyboardEvent) {
   return ["Escape", "Backspace", "Back", "GoBack", "BrowserBack"].includes(event.key) || event.keyCode === 461 || event.keyCode === 10009;
 }
@@ -877,7 +882,7 @@ export function SettingsScreen({
   function toggleRow(key: string, label: string, checked: boolean, onToggle: () => void) {
     return (
       <button key={key} data-tv-focusable="true" data-setting-key={key} className={`option-row settings-row settings-toggle${checked ? " is-on" : ""}`} aria-pressed={checked} onClick={onToggle}>
-        <span>{label}</span><strong aria-hidden="true">{checked ? "On" : "Off"}</strong>
+        <span>{label}</span><SettingsSwitch on={checked} />
       </button>
     );
   }
@@ -990,7 +995,7 @@ export function SettingsScreen({
             onClick={() => activate(definition)}
           >
             <span>{group.labels?.[definition.key] ?? definition.label}</span>
-            <strong aria-hidden={definition.value_schema.type === "boolean" ? true : undefined}>{describe(definition, values.get(definition.key), contract!)}</strong>
+            {definition.value_schema.type === "boolean" ? <SettingsSwitch on={Boolean(values.get(definition.key))} /> : <strong>{describe(definition, values.get(definition.key), contract!)}</strong>}
           </button>
         ))}
         {group.footer ? <p className="settings-footer">{group.footer}</p> : null}
@@ -1134,7 +1139,7 @@ export function SettingsScreen({
         {!definition ? <p className="settings-footer">Update your Silo server to customize media cards.</p> : (
           <>
             <button data-tv-focusable="true" data-setting-key="poster-size" className="option-row settings-row" onClick={() => setPicker({ title: "Poster Size", choices: appearanceOptions.posterSize, current: posterSize, returnKey: "poster-size", onPick: value => { setPicker(null); void chooseAppearance("posterSize", value); } })}><span>Poster Size</span><strong>{posterSize[0].toUpperCase() + posterSize.slice(1)}</strong></button>
-            <button data-tv-focusable="true" data-setting-key="poster-device-only" className={`option-row settings-row settings-toggle${posterSource === "profile_device" ? " is-on" : ""}`} aria-pressed={posterSource === "profile_device"} onClick={() => void setPosterDeviceOnly(posterSource !== "profile_device")}><span>Only This Device</span><strong aria-hidden="true">{posterSource === "profile_device" ? "On" : "Off"}</strong></button>
+            <button data-tv-focusable="true" data-setting-key="poster-device-only" className={`option-row settings-row settings-toggle${posterSource === "profile_device" ? " is-on" : ""}`} aria-pressed={posterSource === "profile_device"} onClick={() => void setPosterDeviceOnly(posterSource !== "profile_device")}><span>Only This Device</span><SettingsSwitch on={posterSource === "profile_device"} /></button>
             {posterSource === "profile_client" ? <button data-tv-focusable="true" className="option-row settings-row" onClick={() => void useProfilePosterDefault()}><span>Use Profile Default</span></button> : null}
             <p className="settings-footer">Poster size syncs with other TVs on this profile unless Only This Device is on.</p>
             {definitions.has("ui.card_overlays_enabled") ? (
@@ -1295,7 +1300,7 @@ export function SettingsScreen({
     return <><section className="settings-group"><h3>Brightness</h3>
       <div className="subtitle-settings-preview subtitle-brightness-preview"><span className="subtitle-preview-range">{SUBTITLE_RANGE_LABELS[brightnessRange]}</span><span style={{ color: dimmedRgba(pv.fontColor, percent, pv.textOpacity), fontFamily: pv.fontFamily, fontSize: "1.5rem" }}>Subtitles will look like this</span></div>
       {SUBTITLE_RANGES.map(range => <button key={range} {...rowProps(`subtitle-brightness-${range}`)} onFocus={() => setBrightnessRange(range)} onClick={() => pickBrightness(range)}><span>{SUBTITLE_RANGE_LABELS[range]} Brightness</span><strong>{brightness.value[range]}%</strong></button>)}
-      <button {...rowProps("subtitle-brightness-device-only", ` settings-toggle${brightness.deviceOnly ? " is-on" : ""}`)} aria-pressed={brightness.deviceOnly} onClick={() => void toggleBrightnessDeviceOnly()}><span>Only on This Device</span><strong aria-hidden="true">{brightness.deviceOnly ? "On" : "Off"}</strong></button>
+      <button {...rowProps("subtitle-brightness-device-only", ` settings-toggle${brightness.deviceOnly ? " is-on" : ""}`)} aria-pressed={brightness.deviceOnly} onClick={() => void toggleBrightnessDeviceOnly()}><span>Only on This Device</span><SettingsSwitch on={brightness.deviceOnly} /></button>
       <button data-tv-focusable={canReset ? "true" : undefined} data-setting-key="subtitle-brightness-reset" disabled={!canReset} className={`option-row settings-row settings-destructive${canReset ? "" : " is-dim"}`} onClick={() => void saveBrightness(DEFAULT_SUBTITLE_BRIGHTNESS, `subtitle-brightness-${brightnessRange}`)}><span>Reset Brightness</span></button>
     </section>
     <p className="settings-footer">Dims subtitles without making them transparent. Subtitles the server draws into the picture aren't dimmed. {brightness.deviceOnly ? "Brightness is saved only on this device. Other devices use the profile’s settings." : "Brightness is saved for this profile on all devices."}</p></>;
@@ -1322,7 +1327,7 @@ export function SettingsScreen({
             setSubtitleAppearance(restored);
           }
         } catch (reason) { setSubtitleDeviceOnly(!next); setError(reason instanceof Error ? reason.message : "Could not change subtitle scope."); }
-      }}><span>Only on This Device</span><strong aria-hidden="true">{subtitleDeviceOnly ? "On" : "Off"}</strong></button>
+      }}><span>Only on This Device</span><SettingsSwitch on={subtitleDeviceOnly} /></button>
       <div className="settings-nested">
         {row("fontSize", "Font Size")}
         {row("fontFamily", "Font Family")}

@@ -4806,7 +4806,10 @@ body {
   margin: 0;
   padding: 64px 88px 56px;
   overflow: hidden;
-  background: #000;
+  /* #334: Theatre Glass's cinema canvas, with Hopper's accent glow (#202) in place of Silo blue. */
+  background-color: #060608;
+  background-image: var(--server-accent-glow, none);
+  background-repeat: no-repeat;
 }
 
 .settings-rail {
@@ -4840,7 +4843,7 @@ body {
   font: inherit;
 }
 
-.settings-account { margin-bottom: 12px; background: rgba(255,255,255,.07); border-color: rgba(255,255,255,.09); }
+.settings-account { margin-bottom: 12px; background: rgba(255,255,255,.045); border-color: rgba(255,255,255,.068); }
 .settings-glyph { flex: none; width: 34px; height: 34px; }
 .settings-chevron { flex: none; width: 28px; height: 28px; opacity: .55; }
 .settings-check { flex: none; width: 32px; height: 32px; color: var(--server-accent, currentColor); }
@@ -4852,10 +4855,10 @@ body {
 .settings-category small,
 .settings-account small { font-size: 1.75rem; line-height: 34px; color: inherit; opacity: .62; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .settings-avatar { flex: none; overflow: hidden; display: grid; place-items: center; width: 56px; height: 56px; border-radius: 50%; background: #3A3A3C; font-size: 1.75rem; font-weight: calc(700 + var(--font-weight-boost)); }
-.settings-category[aria-current="true"] { background: rgba(255,255,255,.14); border-color: rgba(255,255,255,.10); }
+.settings-category[aria-current="true"] { background: rgba(255,255,255,.10); border-color: rgba(255,255,255,.09); }
 .settings-account:focus,
-.settings-category:focus { outline: none; box-shadow: none; background: #EDEDED; border-color: transparent; color: #000; }
-.settings-signout { height: 80px; margin-top: auto; color: #D22F3F; }
+.settings-category:focus { outline: none; box-shadow: none; background: #F4F4F7; border-color: transparent; color: #060608; }
+.settings-signout { height: 80px; margin-top: auto; color: #FF453A; }
 .settings-signout .settings-category-text span { font-size: 1.75rem; }
 .settings-signout:focus { color: #B00020; }
 .settings-version { padding: 8px 0 0 24px; font-size: 1.75rem; line-height: 36px; opacity: .7; }
@@ -4866,7 +4869,7 @@ body {
 .settings-pane-header { display: flex; align-items: center; gap: 24px; margin-bottom: 28px; }
 .settings-pane-header h2 { margin: 0; font-size: 2.625rem; line-height: 50px; font-weight: calc(700 + var(--font-weight-boost)); }
 .settings-pane-header p { margin: 4px 0 0; font-size: 1.75rem; line-height: 36px; color: rgba(255,255,255,.62); }
-.settings-pane-tile { display: grid; place-items: center; flex: none; width: 72px; height: 72px; border-radius: 18px; background: #3A3A3C; }
+.settings-pane-tile { display: grid; place-items: center; flex: none; width: 72px; height: 72px; border: 1px solid rgba(255,255,255,.09); border-radius: 18px; background: rgba(255,255,255,.045); }
 .settings-pane-tile .settings-glyph { width: 36px; height: 36px; }
 .settings-group { display: grid; gap: 8px; max-width: 1080px; margin-bottom: 28px; }
 .settings-nested { display: grid; gap: 12px; margin: 4px 0 0 28px; padding: 12px; border-radius: 20px; background: rgba(255,255,255,.025); border: 1px solid rgba(255,255,255,.07); }
@@ -4878,13 +4881,13 @@ body {
   align-items: center;
   gap: 24px;
   width: 100%;
-  min-height: 76px;
+  min-height: 80px;
   margin: 0;
   padding: 0 24px;
-  border: 1px solid rgba(255,255,255,.09);
-  border-radius: 14px;
-  color: #fff;
-  background: rgba(255,255,255,.07);
+  border: 1px solid rgba(255,255,255,.068);
+  border-radius: 18px;
+  color: #F4F4F7;
+  background: rgba(255,255,255,.036);
   font-size: 1.875rem;
   line-height: 38px;
   text-align: left;
@@ -4903,14 +4906,20 @@ body {
   -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M8.59 16.59L13.17 12 8.59 7.41 10 6l6 6-6 6z'/%3E%3C/svg%3E") center / contain no-repeat;
   mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M8.59 16.59L13.17 12 8.59 7.41 10 6l6 6-6 6z'/%3E%3C/svg%3E") center / contain no-repeat;
 }
-.settings-toggle strong { opacity: .55; }
-.settings-toggle.is-on strong { font-weight: calc(600 + var(--font-weight-boost)); opacity: .9; color: var(--server-accent, inherit); }
-.settings-toggle.is-on:focus strong { color: inherit; }
-html[data-accent="true"] .settings-toggle.is-on:not(:focus) strong { opacity: 1; }
+/* #334: Android TV's switch, 40x22 dp. On is the accent (#202), else its green. No transition: a row's own layer only while it moves. */
+.settings-switch { position: relative; flex: none; width: 80px; height: 44px; border-radius: 22px; background: rgba(255,255,255,.16); }
+.settings-switch::after { content: ""; position: absolute; top: 4px; left: 4px; width: 36px; height: 36px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,.3); }
+.settings-switch.is-on { background: var(--server-accent, #30D158); }
+.settings-switch.is-on::after { left: 40px; }
+.option-row:focus .settings-switch:not(.is-on) { background: rgba(6,6,8,.24); }
 .settings-pane .option-row:focus,
-.settings-picker .option-row:focus { outline: none; box-shadow: none; border-color: transparent; background: #EDEDED; color: #000; }
+.settings-picker .option-row:focus { outline: none; box-shadow: none; border-color: transparent; background: #F4F4F7; color: #060608; }
 .settings-pane .option-row:focus strong,
 .settings-pane .option-row:focus::after { opacity: .68; }
+/* #334: resets in Android TV's danger red, a darker red on the focused platter. */
+.settings-pane .settings-destructive { color: #FF453A; }
+.settings-pane .settings-destructive:focus { color: #B00020; }
+.settings-pane .settings-destructive::after { display: none; }
 .settings-static { cursor: default; }
 .settings-error { color: #FF8A80; font-size: 1.75rem; }
 
@@ -4924,7 +4933,7 @@ html[data-accent="true"] .settings-toggle.is-on:not(:focus) strong { opacity: 1;
 .settings-picker-list { display: grid; gap: 8px; padding: 20px 24px; max-height: 720px; overflow-y: auto; scrollbar-width: none; }
 .settings-picker-list::-webkit-scrollbar { display: none; }
 .settings-picker .option-row.is-selected { background: rgba(255,255,255,.14); font-weight: calc(600 + var(--font-weight-boost)); }
-.settings-picker .option-row.is-selected:focus { background: #EDEDED; }
+.settings-picker .option-row.is-selected:focus { background: #F4F4F7; }
 /* Accent colour picker (#201): a swatch before each colour; an empty ring for none. */
 .settings-picker .option-row > .settings-swatch + span { flex: 1; min-width: 0; }
 .settings-swatch { flex: none; width: 32px; height: 32px; border-radius: 50%; border: 2px solid rgba(255,255,255,.35); }
