@@ -60,3 +60,15 @@ describe("BufferGrowthMeter", () => {
     expect(meter.kbps(null)).toBeNull();
   });
 });
+
+describe("BufferGrowthMeter and a new plan's first seek", () => {
+  it("counts the first range after a seek that came before any sample: a new plan's buffer all arrived after it was adopted", () => {
+    // A resume: the range appears only at the start position, after the player seeks there.
+    let now = 0;
+    const meter = new BufferGrowthMeter(() => now);
+    now = 4_000;
+    meter.jump();
+    meter.sample(3_000, 3_008);
+    expect(meter.kbps(1_000)).toBe(2_000);
+  });
+});

@@ -588,7 +588,8 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     // A previous plan's start handler must not run for this one's media.
     video.onloadedmetadata = null;
     // Direct play fetches in CORS mode, so the audio-delay graph (platform/audioDelay) may read a
-    // file from another origin instead of playing silence. HLS media is a same-origin blob.
+    // file from another origin instead of playing silence. hls.js media is a same-origin blob; the
+    // TV's own HLS player sets CORS mode itself below.
     if (isDirectPlay(next.plan)) video.crossOrigin = "anonymous";
     else video.removeAttribute("crossorigin");
     video.addEventListener("playing", () => { if (stateRef.current === next) startingAt.current = null; }, { once: true });
@@ -660,6 +661,8 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
       if (tvPlaysHls(video, Boolean(next.plan.subtitle.hls_rendition))) {
         tvHlsPlayer.current = true;
         clientDiagnostic("HLS through the TV's player", { start: startAt });
+        // Silo's URLs, fetched by the TV: CORS mode, as for direct play, so an audio delay isn't silent.
+        video.crossOrigin = "anonymous";
         video.src = streamUrl;
         video.load();
         bufferQuality.noteStarting();
