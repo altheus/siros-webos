@@ -759,7 +759,11 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
           }
         });
         hlsRef.current = hls;
-        hls.on(HlsPlayer.Events.MANIFEST_PARSED, () => { void video.play().catch(() => setHud(true)); });
+        hls.on(HlsPlayer.Events.MANIFEST_PARSED, () => {
+          // A pause made during a start the TV's player didn't finish (#357) holds here too.
+          if (pausedBeforeStart.current) { pausedBeforeStart.current = false; setPlaying(false); setHud(true); return; }
+          void video.play().catch(() => setHud(true));
+        });
         hls.on(HlsPlayer.Events.ERROR, (_event, data) => {
           if (data.type === HlsPlayer.ErrorTypes.NETWORK_ERROR && !data.fatal && (data.details === HlsPlayer.ErrorDetails.FRAG_LOAD_ERROR || data.details === HlsPlayer.ErrorDetails.FRAG_LOAD_TIMEOUT)) bufferQuality.noteTransportError();
           clientDiagnostic("HLS playback error", { fatal: data.fatal, type: data.type, details: data.details, reason: data.reason, responseCode: data.response?.code, responseUrl: data.response?.url });
