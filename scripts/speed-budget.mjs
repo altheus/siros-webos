@@ -212,10 +212,13 @@ const PAGE_HELPERS = String.raw`(function () {
     (function tick() {
       var v = video();
       if (v && v !== hooked) hook(v);
+      // Moving means the clock ran on from the frame before by less than a second. Not past the first
+      // reading: webOS reports a direct-play start or seek at the time asked for, then plays from the
+      // keyframe before it, so the clock can run for seconds below that first reading.
       if (v && r.playing != null && !v.paused && !v.seeking && v.readyState >= 3) {
-        if (base == null) base = v.currentTime;
-        else if (r.advancing == null && v.currentTime > base + 0.04) { r.advancing = at(); r.delivery = delivery(v); }
-      }
+        if (base != null && r.advancing == null && v.currentTime > base + 0.01 && v.currentTime < base + 1) { r.advancing = at(); r.delivery = delivery(v); }
+        base = v.currentTime;
+      } else base = null;
       var waited = performance.now() - start;
       // Once the clock moves, give requestVideoFrameCallback 600 ms more to report.
       var settled = r.advancing != null && (r.rvfc != null || performance.now() - sb.keydownAt - r.advancing > 600);
@@ -231,6 +234,7 @@ const PAGE_HELPERS = String.raw`(function () {
   // A seek: from the key press to playback moving again after the stream jumped. The jump is
   // latched when it is seen (the video seeking, or its clock running more than a second ahead
   // of the time between two frames), so buffering after a short skip can't hide it.
+  var SEEK_SETTLE_MS = 1500;
   sb.watchSeek = function (timeoutMs) { return new Promise(function (resolve) {
     var start = performance.now(); var v0 = video(); var from = v0 ? v0.currentTime : 0; var src0 = v0 ? v0.currentSrc : ""; var r = {}; var base = null;
     var moved = false; var lastTime = from; var lastAt = start;
@@ -241,10 +245,16 @@ const PAGE_HELPERS = String.raw`(function () {
         // A new stream (a replan) may count its clock from another origin, so it counts as moved.
         if (v !== v0 || v.currentSrc !== src0 || v.seeking || v.currentTime - lastTime - (now - lastAt) / 1000 > 1) moved = true;
         if (r.started == null && moved) r.started = at();
+        // Resumed: the clock running on from the frame before, as for the first frame (watchPlay).
         if (r.started != null && moved && !v.seeking && !v.paused && v.readyState >= 3) {
-          if (base == null) base = v.currentTime;
-          else if (v.currentTime > base + 0.04) { r.resumed = at(); r.jump = Math.round(v.currentTime - from); r.delivery = delivery(v); resolve(JSON.stringify(r)); return; }
+          if (base != null && r.resumed == null && v.currentTime > base + 0.01 && v.currentTime < base + 1) { r.resumed = at(); r.jump = Math.round(v.currentTime - from); r.delivery = delivery(v); }
+          base = v.currentTime;
+        } else {
+          base = null;
+          // The player seeks again when a skip landed well short (#351): follow it to where it ends.
+          if (r.resumed != null && v.seeking) { r.resumed = null; r.steps = (r.steps || 0) + 1; }
         }
+        if (r.resumed != null && at() - r.resumed > SEEK_SETTLE_MS) { resolve(JSON.stringify(r)); return; }
       }
       if (v) { lastTime = v.currentTime; lastAt = now; }
       if (performance.now() - start > timeoutMs) { r.timedOut = true; resolve(JSON.stringify(r)); return; }
@@ -510,7 +520,7 @@ async function playOnce(spec, run) {
         const seek = await seeking;
         log(`seek ${i + 1}:`, JSON.stringify(seek));
         if (seek.timedOut) { failed(`Card ${spec}: a seek didn't resume within 20 s.`); break; }
-        row.seeks.push({ ms: seek.resumed, jump: seek.jump, delivery: seek.delivery?.kind ?? "unknown" });
+        row.seeks.push({ ms: seek.resumed, jump: seek.jump, steps: seek.steps ?? 0, delivery: seek.delivery?.kind ?? "unknown" });
       }
     }
   } catch (error) {
@@ -653,7 +663,7 @@ try {
   console.log(table(rows, previous));
   if (results.play.length) {
     console.log("\nPlays:");
-    for (const p of results.play) console.log(`  card ${p.card}: ${p.delivery}${p.audioOnly ? " (audio only)" : ""}, first frame ${p.firstFrame ?? "-"} ms (${p.firstFrameSource ?? "not seen"}), playing event ${p.playing ?? "-"} ms, seeks ${p.seeks.map(s => `${s.ms} ms (+${s.jump} s)`).join(", ") || "-"}`);
+    for (const p of results.play) console.log(`  card ${p.card}: ${p.delivery}${p.audioOnly ? " (audio only)" : ""}, first frame ${p.firstFrame ?? "-"} ms (${p.firstFrameSource ?? "not seen"}), playing event ${p.playing ?? "-"} ms, seeks ${p.seeks.map(s => `${s.ms} ms (${s.jump >= 0 ? "+" : ""}${s.jump} s${s.steps ? `, ${s.steps} more seek${s.steps > 1 ? "s" : ""}` : ""})`).join(", ") || "-"}`);
   }
   if (results.frames.down.length || results.frames.right.length) {
     console.log("\nHeld keys (counted to 500 ms after the last move; row:position):");
