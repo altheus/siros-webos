@@ -6,6 +6,7 @@ import type Hls from "hls.js";
 import { pinFocusedRailItem } from "../navigation/spatial";
 import { noteCadence, notePlan, notePlaybackEvent } from "../core/playbackSummary";
 import { frameRateLabel, nextCadence, NO_CADENCE, type Cadence } from "../core/frameRate";
+import { nextSeekStep, type SeekStep } from "../core/seekLanding";
 import { allowDirectPlay, isAudioOnlyFile, pickedQualityCap, pickedQualityOf, startCapKbps, type PickedQuality, recoveryFeatureOn, planSummaryDiagnostics, reportPlanSummary, type ReportedPlan, degradationCodes, elementAudioTrack, playingFileId, playingVersion, syncProgress, isDirectPlay, allowDolbyAudio, playbackServerEnd, playbackServerEndNotice, setBufferingQualityMode, selectPlaybackVersion, getMarkers, isDolbyAudio, getTrickplay, getWatchDetail, prefetchWatchDetail, playbackUrl, replanPlaybackV3, reportProgress, saveAudioPreference, saveSubtitlePreference, startPlaybackV3, startQuality, stopPlayback, stopPlaybackKeepalive, type AudioTrack, type FileMarkers, subtitleUnplayable, type PlaybackChoices, type PlaybackFailure, type PlaybackPlan, type Quality, type SubtitleInventory, type Trickplay, type WatchDetail } from "../api/playback";
 import { audioChoiceLabel } from "../components/PlaybackOptions";
 import { classifyPlaybackFailure } from "./playbackFailure";
@@ -57,6 +58,11 @@ const MAX_OUTAGE_RESTARTS = 3;
 const STREAM_FAILURE_WINDOW_MS = 60000;
 
 /** `url` with one query parameter added (or replaced). */
+/** Whether a plan's stream is HLS (hls.js or the TV's own HLS player) rather than a file. */
+function isHls(plan: { stream: { protocol: string; mime_type?: string | null } }, streamUrl: string) {
+  return plan.stream.protocol.toLowerCase() === "hls" || /mpegurl/i.test(plan.stream.mime_type ?? "") || /\.m3u8(?:\?|$)/i.test(streamUrl);
+}
+
 function withQueryParam(url: string, name: string, value: string) {
   const parsed = new URL(url, window.location.href);
   parsed.searchParams.set(name, value);
@@ -516,11 +522,28 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
   const pendingSeekTarget = useRef<number | null>(null);
   const pendingSeekTimer = useRef<number | undefined>(undefined);
   const seekGeneration = useRef(0);
+  /** A seek in a direct-played file that may need stepping forward when it lands short (#351). */
+  const seekStep = useRef<SeekStep | null>(null);
   const clearPendingSeek = useCallback(() => {
     pendingSeekTarget.current = null;
     if (pendingSeekTimer.current) window.clearTimeout(pendingSeekTimer.current);
     pendingSeekTimer.current = undefined;
   }, []);
+
+  /** Step a direct-play seek forward that landed short of its target (#351, src/core/seekLanding). */
+  const checkSeekLanding = useCallback((video: HTMLVideoElement) => {
+    const step = seekStep.current;
+    if (!step || step.reported == null || video.seeking || video.currentTime === step.reported) return;
+    const next = nextSeekStep(step, video.currentTime, video.duration);
+    if (next != null) {
+      seekStep.current = { ...step, attempt: step.attempt + 1, reported: undefined };
+      video.currentTime = next;
+      return;
+    }
+    seekStep.current = null;
+    // The video stays where it landed, so the timeline shows that rather than the target.
+    clearPendingSeek();
+  }, [clearPendingSeek]);
 
   const releaseReachedSeek = useCallback((video: HTMLVideoElement) => {
     const pending = pendingSeekTarget.current;
@@ -561,6 +584,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
   const installPlan = useCallback((next: PlaybackState, playThroughSeconds = PLAY_THROUGH_SEEK_SECONDS) => {
     const replacesPlaying = stateRef.current?.playbackAttemptId === next.playbackAttemptId;
     stateRef.current = next;
+    seekStep.current = null;
     startingAt.current = next.plan.timeline.timeline_offset_seconds + next.plan.timeline.player_start_seconds;
     reportedPlans.current.set(next.planAttemptId, { playbackAttemptId: next.playbackAttemptId, sessionId: next.plan.session_id, planId: next.plan.plan_id, planAttemptId: next.planAttemptId, planAttemptKey: next.plan.plan_attempt_key });
     bufferQuality.adopt(next.plan, next.planAttemptId, qualityRef.current, bufferingInitiated.current, replacesPlaying);
@@ -620,8 +644,14 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     //   playlist's EXT-X-START (0.001 s) and seeks there.
     const requestedStart = next.plan.timeline.player_start_seconds;
     const startAt = requestedStart > playThroughSeconds ? requestedStart : 0;
+    // Direct play starts at the position with a media fragment (#350), so the TV opens the file
+    // there; a seek after loading cost seconds on webOS 22. Where the fragment was ignored the
+    // clock still reads 0 once the file has loaded, and the start falls back to a seek.
+    const fragmentStart = startAt > 0 && !isHls(next.plan, streamUrl);
     const beginNative = () => {
-      if (startAt > 0) video.currentTime = startAt;
+      const opened = video.currentTime;
+      if (startAt > 0 && !(fragmentStart && opened > 0.5)) video.currentTime = startAt;
+      if (fragmentStart) clientDiagnostic("direct play start", { startAt, opened, seeked: !(opened > 0.5) });
       // Direct play of a chosen track (#265): Silo sent the file as it is, so turn the track on here.
       if (isDirectPlay(next.plan) && !enableAudioTrack(video, next.plan.selected_tracks.audio?.index)) {
         const tracks = playingAudioTracks.current;
@@ -631,9 +661,9 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
       }
       void video.play().catch(() => setHud(true));
     };
-    const isHls = next.plan.stream.protocol.toLowerCase() === "hls" || /mpegurl/i.test(next.plan.stream.mime_type ?? "") || /\.m3u8(?:\?|$)/i.test(streamUrl);
+    const isHlsPlan = isHls(next.plan, streamUrl);
     const nativeHls = video.canPlayType("application/vnd.apple.mpegurl") !== "";
-    if (isHls) {
+    if (isHlsPlan) {
       const headers: Record<string, string> = {
         Authorization: `Bearer ${session.accessToken}`,
         ...(session.profileId ? { "X-Profile-Id": session.profileId } : {}),
@@ -715,7 +745,8 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
       // Direct play, and the progressive MP4 Silo makes of an audio-only file (#280): the TV's player
       // fetches the file itself and cannot send headers, so the access token goes in the server's
       // `token` parameter (see allowDirectPlay).
-      video.src = session.accessToken ? withQueryParam(streamUrl, "token", session.accessToken) : streamUrl;
+      const src = session.accessToken ? withQueryParam(streamUrl, "token", session.accessToken) : streamUrl;
+      video.src = fragmentStart ? `${src}#t=${startAt.toFixed(3)}` : src;
       video.load();
       video.onloadedmetadata = beginNative;
     }
@@ -1157,6 +1188,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
         })
         .finally(() => { if (generation === seekGeneration.current) setBusy(false); });
     } else {
+      seekStep.current = isDirectPlay(active.plan) ? { from: video.currentTime, target: Math.max(0, localTarget), attempt: 0 } : null;
       video.currentTime = Math.max(0, localTarget);
     }
     setPosition(target);
@@ -2486,10 +2518,14 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
       onCanPlay={() => setBuffering(false)}
       onEnded={handleMediaEnded}
       onSeeked={event => {
-        releaseReachedSeek(event.currentTarget);
+        const video = event.currentTarget;
+        // webOS reports the target until playback restarts from the keyframe it really landed on.
+        if (seekStep.current) seekStep.current = { ...seekStep.current, reported: video.currentTime };
+        releaseReachedSeek(video);
         setPosition(sourcePosition());
       }}
       onTimeUpdate={event => {
+        checkSeekLanding(event.currentTarget);
         releaseReachedSeek(event.currentTarget);
         setPosition(sourcePosition());
         const video = event.currentTarget;
