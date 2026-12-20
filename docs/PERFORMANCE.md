@@ -65,7 +65,7 @@ Set from the first TV run below. They are in `BUDGETS` at the top of the script 
 | OK on a Home card to its page drawn | 0.5 s | 0.16 to 0.26 s; the first page opened after a launch took 0.76 and 2.9 s |
 | Back from a title's page to Home | 1.0 s | 0.64 to 0.69 s (0.58 to 0.89 s) |
 | Play to first frame, direct play | 4.0 s | 1.4 to 4.1 s from the start of a file; 2.1 to 3.7 s resuming |
-| Play to first frame, HLS | 5.0 s | 7.2 to 11.8 s, **missed**, timed in the page for the only title that went over HLS (DTS audio converted, see below) |
+| Play to first frame, HLS | 5.0 s | 7.2 to 11.8 s, **missed**, timed in the page for the only title that went over HLS (DTS audio converted, see below); since #352, 3.4 to 5.8 s through the TV's own player, timed the same way ("The TV's own HLS player") |
 | Seek, direct play | 3.5 s | 2.3 to 3.0 s (1.8 to 3.8 s; one 7.7 s), when each skip opened the file again; 0.5 to 0.7 s as seeks in place, not built yet (#355) |
 | Seek, HLS | not set | not measured: no Home card went over HLS |
 | Held Down on Home, dropped frames per second | 55 | 50.6 and 51.2 (48 to 52): about 10 frames a second |
@@ -147,7 +147,48 @@ Findings:
 Left over:
 
 - Resumes whose keyframe gap is over 10 s still seek.
-- The first play after launch pays for loading hls.js. It could be loaded while Details is on screen.
+- The first play after launch paid for loading hls.js. Since #352 hls.js is loaded only when the TV's own player can't take a stream (below).
+
+### The TV's own HLS player (#352)
+
+From the speed budget's first TV run (#254), an HLS start through hls.js took 7 to 12 s on the LG 50UQ9000PSD (webOS 22), against 2 to 3 s for direct play. The buffer held data from 0 within a second, but the TV prepared its media pipeline on another thread for about 4 s, with `readyState` at 1. During that time hls.js's gap controller seeked, and setting `currentTime` then blocked the page's main thread for 3.8 to 6.7 s. Giving the start-gap guard 2 s or 6 s did not help.
+
+The TV's browser plays HLS itself (`canPlayType("application/vnd.apple.mpegurl")` answers "maybe"), as the official clients use their platform players. Since #352 an HLS plan is given to it as `<video src>` (`src/platform/nativeHls.ts`); the playlist and segment URLs carry their own signed tokens, so no headers are needed. hls.js plays the stream instead when the plan has an HLS subtitle rendition, which the TV's player doesn't show, and when the TV's player fails: the player starts the stream again at the same position through hls.js.
+
+From the OK press on Play to the clock moving, Details opened from a cold launch, measured with the video element's events:
+
+| Title | Silo's plan | hls.js | TV's player |
+| --- | --- | --- | --- |
+| 1080p H.264 film, DTS converted to AAC | server remux | 7.2 to 11.8 s, main thread frozen for 3.8 to 6.7 s | 4.4 to 5.0 s, no freeze |
+| 4K HEVC HDR10, DTS 7.1 converted to AAC | server remux | not timed | 4.8 to 5.8 s |
+| 1080p HEVC, TrueHD converted to AAC (*Airheads*) | server remux | 5.5 s (one run) | 3.4 s twice, longest main-thread gap 0.4 s |
+| 1080p H.264, E-AC-3 copied (*The 355*, direct play turned off in a test build) | server remux | not timed | 3.4 and 3.5 s |
+
+The TV's player starts at exactly the requested position, skips land on target, and pause and play work. For E-AC-3 it reports one enabled audio track while playing; whether the sound is heard has not been checked by ear. A test build that broke the native playlist URL failed with media error 4 within a second and played through hls.js 5.5 s after the press.
+
+What the TV's player doesn't give: plan summaries carry no `throughput_kbps` or `headroom_kbps` (no segment requests are seen, the same as direct play; the speed test still measures the connection), the Stats view has no decode rate (the TV reports no decoded frames, as for direct play), and hls.js's detailed network errors.
+
+**On a slow link (20 December 2026).** The inspector's throttling doesn't reach the TV's player: it fetches the stream itself, as for direct play. These runs limited the TV at the router instead (512 kbps download, a QoS policy on the gateway), on *Airheads* (1080p HEVC, TrueHD converted to AAC), 75 to 90 s each.
+
+| | hls.js | TV's player |
+| --- | --- | --- |
+| Fresh speed test (read 300 to 355 kbps); Silo transcoded to 480p, about 200 kbps | first picture 10.6 s and 7.0 s, no stalls | 8.7 s and 9.3 s, no stalls |
+| Stale reading (64 Mbps, from before the limit); Silo planned the 8.5 Mbps remux | first picture 32 and 33 s; four lowerings, 8.5 Mbps to 277 kbps, each after a 10 to 14 s stall | before the fix below: 61 and 62 s, the first lowering only after the first picture; after it: 65 and 71 s, the first lowering 17 s in |
+
+Two things were missing with the TV's player, and the buffering controller now has both:
+
+- **Slow-link evidence.** Before the first frame, the controller lowers only when the media measurably arrives slower than the plan's bitrate. hls.js counts the bytes of its requests; the TV's player shows none. The estimate now comes from the buffer growing: media seconds arrived, times the plan's bitrate, over the time taken (`src/core/bufferGrowth.ts`). It is used for that check only and never sent to the server, because once the buffer is full the TV fetches at the playback rate and the figure says nothing about spare capacity.
+- **The wait before the first frame.** The TV's player reports metadata only just before the first frame, and Hopper calls `play()` then, so until that point the video read as paused and no stall was seen. The player now tells the controller it is starting (`noteStarting`).
+
+With a stale reading the TV's player is still about twice as slow to the first picture as hls.js: each lowering is one fixed step (the plan's bitrate × 0.7, as the shared buffering-quality spec says), and at each step the TV's player waits for several seconds of buffer before it starts, where hls.js starts on about 2 s. With a fresh speed reading the two are the same.
+
+So the start is now planned from a fresh reading, and the safety net is hls.js. A title's page (Details, Series) tests the connection in the background when the reading is over 15 minutes old (`checkSpeedBeforePlay` in `src/core/bandwidthProbe.ts`). A start cuts a test still running once it has run 2 s and plans from what it measured (`speedTestSettled`). When the buffering controller changes quality anyway, the rest of that player session plays HLS through hls.js. Same link and title, one run each:
+
+| Case | What happened | First picture | Stalls once playing |
+| --- | --- | --- | --- |
+| Hour-old 64 Mbps reading, 25 s on Details before Play | the page's test read 424 kbps; transcode to about 240 kbps, TV's player | 6.9 s | none |
+| Hour-old 64 Mbps reading, Play as soon as Details took focus | the test was cut at the start and read 299 kbps; transcode to about 160 kbps, TV's player | 22.2 s | none |
+| Wrong 64 Mbps reading a minute old (no test runs: the link dropped after the last one) | 8.5 Mbps remux on the TV's player; lowered at 17 s and handed to hls.js, three more lowerings to 696 kbps | 26.8 s | a few while lowering |
 
 ## Slow connections (#63)
 

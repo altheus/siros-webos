@@ -33,7 +33,7 @@ describe("retest_after (#317)", () => {
     expect(runSpeedTest).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(60_000);
     expect(runSpeedTest).toHaveBeenCalledTimes(1);
-    expect(runSpeedTest).toHaveBeenCalledWith(session, false);
+    expect(runSpeedTest).toHaveBeenCalledWith(session, false, expect.any(Object));
     expect(getPlaybackConnection).toHaveBeenCalledTimes(1);
 
     // The same deadline read again never tests twice.

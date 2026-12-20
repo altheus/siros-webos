@@ -29,6 +29,7 @@ import { putDeviceSubtitleAppearance, putProfileSubtitleAppearance, type Subtitl
 import { applySubtitleDelay, attachSecondarySubtitle, attachSidecarSubtitle, secondarySubtitleChoices, sidecarSubtitleArtifact } from "../core/subtitleSidecar";
 import { audioDelaySupported, setAudioDelay } from "../platform/audioDelay";
 import { patientGapController } from "../platform/startGap";
+import { allowNativeHls, tvPlaysHls } from "../platform/nativeHls";
 import { BUFFERING_COPY, usePlayerBufferingQuality } from "./playerBufferingQuality";
 import { bufferingQualityModeFrom, DEFAULT_BUFFERING_QUALITY_MODE, PROMPT_SECONDS, type BufferingQualityReplan } from "../core/bufferingQuality";
 import { SubtitleSearchDialog } from "../components/SubtitleSearchDialog";
@@ -255,11 +256,23 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
   const bufferingSend = useRef<(replan: BufferingQualityReplan) => Promise<boolean>>(async () => false);
   /** The next plan installed answers the buffering controller's own replan. */
   const bufferingInitiated = useRef(false);
+  // Set once the buffering controller has changed quality in this player session (#352).
+  const slowLinkSeen = useRef(false);
   // Each adopted plan's identity, by adoption, for its summary when it stops playing (#317).
   const reportedPlans = useRef(new Map<string, ReportedPlan>());
   const bufferQuality = usePlayerBufferingQuality({
     videoRef,
-    sendReplan: replan => bufferingSend.current(replan),
+    sendReplan: replan => {
+      // The link proved too slow for a plan: the rest of this session plays HLS through hls.js (#352).
+      // It starts on about 2 s of buffer where the TV's player waits for several, and counts the
+      // bytes it fetches, so each further step down reaches the screen sooner.
+      if (!slowLinkSeen.current) {
+        slowLinkSeen.current = true;
+        allowNativeHls(false);
+        clientDiagnostic("buffering changed quality; HLS through hls.js for the rest of this session", { estimateKbps: replan.bandwidthEstimateKbps ?? null, quality: replan.qualityPreference });
+      }
+      return bufferingSend.current(replan);
+    },
     onPlanSummary: (summary, throughputKbps, recovery) => {
       const reported = reportedPlans.current.get(summary.adoptionId);
       reportedPlans.current.delete(summary.adoptionId);
@@ -518,6 +531,8 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
   const pendingSeekTarget = useRef<number | null>(null);
   const pendingSeekTimer = useRef<number | undefined>(undefined);
   const seekGeneration = useRef(0);
+  /** Whether the stream playing went to the TV's own HLS player rather than hls.js (#352). */
+  const tvHlsPlayer = useRef(false);
   /** A seek in a direct-played file that may need stepping forward when it lands short (#351). */
   const seekStep = useRef<SeekStep | null>(null);
   const clearPendingSeek = useCallback(() => {
@@ -581,6 +596,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
   const installPlan = useCallback((next: PlaybackState, playThroughSeconds = PLAY_THROUGH_SEEK_SECONDS) => {
     const replacesPlaying = stateRef.current?.playbackAttemptId === next.playbackAttemptId;
     stateRef.current = next;
+    tvHlsPlayer.current = false;
     seekStep.current = null;
     startingAt.current = next.plan.timeline.timeline_offset_seconds + next.plan.timeline.player_start_seconds;
     reportedPlans.current.set(next.planAttemptId, { playbackAttemptId: next.playbackAttemptId, sessionId: next.plan.session_id, planId: next.plan.plan_id, planAttemptId: next.planAttemptId, planAttemptKey: next.plan.plan_attempt_key });
@@ -593,7 +609,8 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     // A previous plan's start handler must not run for this one's media.
     video.onloadedmetadata = null;
     // Direct play fetches in CORS mode, so the audio-delay graph (platform/audioDelay) may read a
-    // file from another origin instead of playing silence. HLS media is a same-origin blob.
+    // file from another origin instead of playing silence. hls.js media is a same-origin blob; the
+    // TV's own HLS player sets CORS mode itself below.
     if (isDirectPlay(next.plan)) video.crossOrigin = "anonymous";
     else video.removeAttribute("crossorigin");
     video.addEventListener("playing", () => { if (stateRef.current === next) startingAt.current = null; }, { once: true });
@@ -661,6 +678,19 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
         ...(session.profileToken ? { "X-Profile-Token": session.profileToken } : {}),
         ...(next.plan.stream.headers ?? {})
       };
+      // The TV's own HLS player first (#352, platform/nativeHls); hls.js if it fails.
+      if (tvPlaysHls(video, Boolean(next.plan.subtitle.hls_rendition))) {
+        tvHlsPlayer.current = true;
+        clientDiagnostic("HLS through the TV's player", { start: startAt });
+        // Silo's URLs, fetched by the TV: CORS mode, as for direct play, so an audio delay isn't silent.
+        video.crossOrigin = "anonymous";
+        video.src = streamUrl;
+        video.load();
+        bufferQuality.noteStarting();
+        video.onloadedmetadata = beginNative;
+        return;
+      }
+      tvHlsPlayer.current = false;
       void import("hls.js").then(({ default: HlsPlayer }) => {
         if (stateRef.current?.plan.plan_id !== next.plan.plan_id) return;
         if (!HlsPlayer.isSupported()) {
@@ -740,7 +770,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
       video.load();
       video.onloadedmetadata = beginNative;
     }
-  }, [session, bufferQuality.adopt, bufferQuality.trackMediaRequest]);
+  }, [session, bufferQuality.adopt, bufferQuality.trackMediaRequest, bufferQuality.noteStarting]);
 
   // The buffering controller's replan: a lowering or a restore, at the same position and tracks.
   bufferingSend.current = async (replan: BufferingQualityReplan) => {
@@ -1062,6 +1092,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     void getSubtitleBrightness(session).then(result => { if (alive) setBrightness(result); });
     allowDolbyAudio(true);
     allowDirectPlay(true);
+    allowNativeHls(true);
     getWatchDetail(session, item).then(async (watch) => {
       if (!alive) return;
       // The same rule Details used to show this file (#197).
@@ -1901,6 +1932,15 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     if (!active || !detail || !version || outageWait.current) return false;
     // Already starting again: the same fault reported twice, not a second failure.
     if (restartId.current) return true;
+    // An HLS stream the TV's own player failed on: play it again through hls.js (#352).
+    if (tvHlsPlayer.current && !isDirectPlay(active.plan)) {
+      clientDiagnostic("the TV's HLS player failed; starting again with hls.js", { reason });
+      if (!session.temporary) notePlaybackEvent(`TV HLS player failed, hls.js instead: ${String(reason)}`);
+      allowNativeHls(false);
+      setError("");
+      void resumeAfterOutage(sourcePosition());
+      return true;
+    }
     // A file the TV would not play as it is: play it again over HLS, before any other recovery.
     if (isDirectPlay(active.plan)) {
       clientDiagnostic("direct play failed; starting again over HLS", { reason });
@@ -1935,6 +1975,9 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     const mediaError = video?.error;
     // A stream the TV loads itself (not through hls.js) reports network loss here.
     if (mediaError?.code === 2 && beginOutage.current()) return;
+    // The TV's own HLS player kept failing that way with the server answering: try hls.js before
+    // giving up (#352).
+    if (mediaError?.code === 2 && tvHlsPlayer.current && recoverStream.current(classifyPlaybackFailure({ mediaErrorCode: 2 }))) return;
     // The TV could not decode or open the stream: start it again before giving up.
     if (mediaError && (mediaError.code === 3 || mediaError.code === 4) && recoverStream.current(classifyPlaybackFailure({ mediaErrorCode: mediaError.code }))) return;
     const labels: Record<number, string> = { 1: "aborted", 2: "network", 3: "decode", 4: "unsupported source" };

@@ -1,5 +1,6 @@
 import { AddToCollection } from "../components/AddToCollection";
 import { bookParts } from "../core/audiobookParts";
+import { checkSpeedBeforePlay } from "../core/bandwidthProbe";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { backdropUrl, getCatalogItem, getItemBoxSet, getSimilarItems, requestDescriptionTranslation, imageUrl, isFavorite, isInWatchlist, mediaLogoUrl, setFavorite, setWatched, setWatchlist } from "../api/silo";
 import { CastSection, FactsSection, TrailersSection, factsFor, useDetailExtras } from "../components/DetailSections";
@@ -65,6 +66,8 @@ function typeLabel(type?: string) {
 
 export function DetailsScreen({ session, item, onPlay, onOpenSimilar, onOpen, onOpenBoxSet, restoreCastIndex, onOpenPerson, onPlayExtra }: Props) {
   const [detail, setDetail] = useState(item);
+  // A start is planned from the speed reading: freshen an old one while the page is read (#352).
+  useEffect(() => checkSpeedBeforePlay(session), [session, item.Id]);
   const [posterFailed, setPosterFailed] = useState(false);
   useEffect(() => setPosterFailed(false), [item.Id]);
   const [favorite, updateFavorite] = useState(false);

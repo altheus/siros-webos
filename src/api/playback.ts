@@ -8,7 +8,7 @@ import { getDeviceId } from "../platform/device";
 import { requestV2 } from "./silo";
 import { noteDisplayOutput } from "../core/playbackSummary";
 import { getEffectiveSettings } from "./settings";
-import { freshProbeKbps, notePlaybackStarted } from "../core/bandwidthProbe";
+import { freshProbeKbps, notePlaybackStarted, speedTestSettled } from "../core/bandwidthProbe";
 import { RECOVERY_FEATURE, type RecoveryEvidence } from "../core/connectionRecovery";
 import { BUFFERING_QUALITY_V1_FEATURE, LEARNED_LIMIT_IGNORE, withKeptStepDownEstimate, type BufferingPlanSummary, type BufferingQualityMode, type BufferingQualityReplan, type KeptStepDownEstimate } from "../core/bufferingQuality";
 import { dtsAudioReady, dtsDirectPlay } from "../platform/dtsAudio";
@@ -822,8 +822,12 @@ export async function startPlaybackV3(session: Session, detail: WatchDetail, ver
     : {};
   // A new attempt never inherits a kept estimate.
   keptEstimate = null;
-  // Without an estimate of the caller's own, the current automatic speed-test reading.
-  if (bandwidthEstimateKbps == null) bandwidthEstimateKbps = freshProbeKbps(session);
+  // Without an estimate of the caller's own, the current automatic speed-test reading, after a test
+  // still running has been cut short (#352).
+  if (bandwidthEstimateKbps == null) {
+    await speedTestSettled();
+    bandwidthEstimateKbps = freshProbeKbps(session);
+  }
   notePlaybackStarted();
   // First: it also tells this function what the server supports, which the fields below depend on.
   const installationId = await playbackInstallationId(session);
