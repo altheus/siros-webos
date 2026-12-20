@@ -6,6 +6,8 @@ import type Hls from "hls.js";
 import { pinFocusedRailItem } from "../navigation/spatial";
 import { noteCadence, notePlan, notePlaybackEvent } from "../core/playbackSummary";
 import { frameRateLabel, nextCadence, NO_CADENCE, type Cadence } from "../core/frameRate";
+import { nextSeekStep, type SeekStep } from "../core/seekLanding";
+import { decideSeek, mountedFileRange } from "../core/seekPolicy";
 import { allowDirectPlay, isAudioOnlyFile, pickedQualityCap, pickedQualityOf, startCapKbps, type PickedQuality, recoveryFeatureOn, planSummaryDiagnostics, reportPlanSummary, type ReportedPlan, degradationCodes, elementAudioTrack, playingFileId, playingVersion, syncProgress, isDirectPlay, allowDolbyAudio, playbackServerEnd, playbackServerEndNotice, setBufferingQualityMode, selectPlaybackVersion, getMarkers, isDolbyAudio, getTrickplay, getWatchDetail, prefetchWatchDetail, playbackUrl, replanPlaybackV3, reportProgress, saveAudioPreference, saveSubtitlePreference, startPlaybackV3, startQuality, stopPlayback, stopPlaybackKeepalive, type AudioTrack, type FileMarkers, subtitleUnplayable, type PlaybackChoices, type PlaybackFailure, type PlaybackPlan, type Quality, type SubtitleInventory, type Trickplay, type WatchDetail } from "../api/playback";
 import { audioChoiceLabel } from "../components/PlaybackOptions";
 import { classifyPlaybackFailure } from "./playbackFailure";
@@ -516,11 +518,29 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
   const pendingSeekTarget = useRef<number | null>(null);
   const pendingSeekTimer = useRef<number | undefined>(undefined);
   const seekGeneration = useRef(0);
+  /** A seek in a direct-played file that may need stepping forward when it lands short (#351). */
+  const seekStep = useRef<SeekStep | null>(null);
   const clearPendingSeek = useCallback(() => {
     pendingSeekTarget.current = null;
     if (pendingSeekTimer.current) window.clearTimeout(pendingSeekTimer.current);
     pendingSeekTimer.current = undefined;
   }, []);
+
+  /** Step a direct-play seek forward that landed short of its target (#351, src/core/seekLanding). */
+  const checkSeekLanding = useCallback((video: HTMLVideoElement) => {
+    const step = seekStep.current;
+    if (!step || step.reported == null || video.seeking || video.currentTime === step.reported) return;
+    const next = nextSeekStep(step, video.currentTime, video.duration);
+    clientDiagnostic("direct play seek landed", { from: step.from, target: step.target, landed: video.currentTime, attempt: step.attempt, next });
+    if (next != null) {
+      seekStep.current = { ...step, attempt: step.attempt + 1, reported: undefined };
+      video.currentTime = next;
+      return;
+    }
+    seekStep.current = null;
+    // The video stays where it landed, so the timeline shows that rather than the target.
+    clearPendingSeek();
+  }, [clearPendingSeek]);
 
   const releaseReachedSeek = useCallback((video: HTMLVideoElement) => {
     const pending = pendingSeekTarget.current;
@@ -561,6 +581,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
   const installPlan = useCallback((next: PlaybackState, playThroughSeconds = PLAY_THROUGH_SEEK_SECONDS) => {
     const replacesPlaying = stateRef.current?.playbackAttemptId === next.playbackAttemptId;
     stateRef.current = next;
+    seekStep.current = null;
     startingAt.current = next.plan.timeline.timeline_offset_seconds + next.plan.timeline.player_start_seconds;
     reportedPlans.current.set(next.planAttemptId, { playbackAttemptId: next.playbackAttemptId, sessionId: next.plan.session_id, planId: next.plan.plan_id, planAttemptId: next.planAttemptId, planAttemptKey: next.plan.plan_attempt_key });
     bufferQuality.adopt(next.plan, next.planAttemptId, qualityRef.current, bufferingInitiated.current, replacesPlaying);
@@ -1141,12 +1162,15 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     const active = stateRef.current;
     if (!video || !active) return;
     const offset = active.plan.timeline.timeline_offset_seconds;
-    const localTarget = target - offset;
-    pendingSeekTarget.current = target;
+    // As Android decides (src/core/seekPolicy): a direct-played file seeks in place within its own
+    // seekable range, rather than having Silo open it again at the target (#351).
+    const decision = decideSeek(active.plan.timeline, target, isDirectPlay(active.plan) ? mountedFileRange(video, offset) : null);
+    const localTarget = decision.kind === "native" ? decision.playerSeconds : target - offset;
     if (pendingSeekTimer.current) window.clearTimeout(pendingSeekTimer.current);
     pendingSeekTimer.current = window.setTimeout(clearPendingSeek, 6000);
     const generation = ++seekGeneration.current;
-    if (localTarget < 0 || !active.plan.timeline.can_seek_anywhere) {
+    pendingSeekTarget.current = target;
+    if (decision.kind === "reanchor") {
       setBusy(true);
       void replanPlaybackV3(session, active, "seek_reanchor", target, qualityRef.current, active.plan.selected_tracks)
         .then(next => { if (generation === seekGeneration.current) installPlan(next); })
@@ -1157,6 +1181,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
         })
         .finally(() => { if (generation === seekGeneration.current) setBusy(false); });
     } else {
+      seekStep.current = isDirectPlay(active.plan) ? { from: video.currentTime, target: Math.max(0, localTarget), attempt: 0 } : null;
       video.currentTime = Math.max(0, localTarget);
     }
     setPosition(target);
@@ -2486,10 +2511,14 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
       onCanPlay={() => setBuffering(false)}
       onEnded={handleMediaEnded}
       onSeeked={event => {
-        releaseReachedSeek(event.currentTarget);
+        const video = event.currentTarget;
+        // webOS reports the target until playback restarts from the keyframe it really landed on.
+        if (seekStep.current) seekStep.current = { ...seekStep.current, reported: video.currentTime };
+        releaseReachedSeek(video);
         setPosition(sourcePosition());
       }}
       onTimeUpdate={event => {
+        checkSeekLanding(event.currentTarget);
         releaseReachedSeek(event.currentTarget);
         setPosition(sourcePosition());
         const video = event.currentTarget;
