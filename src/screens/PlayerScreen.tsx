@@ -650,6 +650,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
         clientDiagnostic("HLS through the TV's player", { start: startAt });
         video.src = streamUrl;
         video.load();
+        bufferQuality.noteStarting();
         video.onloadedmetadata = beginNative;
         return;
       }
@@ -733,7 +734,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
       video.load();
       video.onloadedmetadata = beginNative;
     }
-  }, [session, bufferQuality.adopt, bufferQuality.trackMediaRequest]);
+  }, [session, bufferQuality.adopt, bufferQuality.trackMediaRequest, bufferQuality.noteStarting]);
 
   // The buffering controller's replan: a lowering or a restore, at the same position and tracks.
   bufferingSend.current = async (replan: BufferingQualityReplan) => {

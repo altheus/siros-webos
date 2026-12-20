@@ -162,6 +162,20 @@ The TV's player starts at exactly the requested position, skips land on target, 
 
 What the TV's player doesn't give: plan summaries carry no `throughput_kbps` or `headroom_kbps` (no segment requests are seen, the same as direct play; the speed test still measures the connection), the Stats view has no decode rate (the TV reports no decoded frames, as for direct play), and hls.js's detailed network errors.
 
+**On a slow link (20 December 2026).** The inspector's throttling doesn't reach the TV's player: it fetches the stream itself, as for direct play. These runs limited the TV at the router instead (512 kbps download, a QoS policy on the gateway), on *Airheads* (1080p HEVC, TrueHD converted to AAC), 75 to 90 s each.
+
+| | hls.js | TV's player |
+| --- | --- | --- |
+| Fresh speed test (read 300 to 355 kbps); Silo transcoded to 480p, about 200 kbps | first picture 10.6 s and 7.0 s, no stalls | 8.7 s and 9.3 s, no stalls |
+| Stale reading (64 Mbps, from before the limit); Silo planned the 8.5 Mbps remux | first picture 32 and 33 s; four lowerings, 8.5 Mbps to 277 kbps, each after a 10 to 14 s stall | before the fix below: 61 and 62 s, the first lowering only after the first picture; after it: 65 and 71 s, the first lowering 17 s in |
+
+Two things were missing with the TV's player, and the buffering controller now has both:
+
+- **Slow-link evidence.** Before the first frame, the controller lowers only when the media measurably arrives slower than the plan's bitrate. hls.js counts the bytes of its requests; the TV's player shows none. The estimate now comes from the buffer growing: media seconds arrived, times the plan's bitrate, over the time taken (`src/core/bufferGrowth.ts`). It is used for that check only and never sent to the server, because once the buffer is full the TV fetches at the playback rate and the figure says nothing about spare capacity.
+- **The wait before the first frame.** The TV's player reports metadata only just before the first frame, and Hopper calls `play()` then, so until that point the video read as paused and no stall was seen. The player now tells the controller it is starting (`noteStarting`).
+
+With a stale reading the TV's player is still about twice as slow to the first picture as hls.js: each lowering is one fixed step (the plan's bitrate × 0.7, as the shared buffering-quality spec says), and at each step the TV's player waits for several seconds of buffer before it starts, where hls.js starts on about 2 s. With a fresh speed reading the two are the same.
+
 ## Slow connections (#63)
 
 LG tests playback at 512 kbps, 1 Mbps, 7 Mbps and 17.5 Mbps. Measured on the LG 50UQ9000PSD (webOS 22) with the inspector's network throttling (30 ms latency), on a 1080p HEVC film whose source is 1.7 Mbps. The server offers it as one stream, so hls.js has no lower level to switch to: only a replan lowers it.

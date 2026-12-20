@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { degradationCodes, type PlaybackPlan } from "../api/playback";
+import { BufferGrowthMeter } from "../core/bufferGrowth";
 import { RecoveryWindow, type RecoveryEvidence } from "../core/connectionRecovery";
 import { BufferingQualityController, RENDERER_WAIT_BUFFER_MS, RENDERER_WAIT_MAX_MS, type BufferingPlanSummary, type BufferingQualityMode, type BufferingQualityNotice, type BufferingQualityPill, type BufferingQualityReplan } from "../core/bufferingQuality";
 
@@ -26,12 +27,18 @@ export function bufferingPlanOf(plan: PlaybackPlan, adoptionId: string, quality:
   };
 }
 
-function bufferedAheadMs(video: HTMLVideoElement) {
+/** The end of the buffered range that holds the playhead, or null. */
+function bufferedEnd(video: HTMLVideoElement): number | null {
   const at = video.currentTime;
   for (let i = 0; i < video.buffered.length; i++) {
-    if (video.buffered.start(i) <= at + 0.05 && video.buffered.end(i) >= at) return (video.buffered.end(i) - at) * 1000;
+    if (video.buffered.start(i) <= at + 0.05 && video.buffered.end(i) >= at) return video.buffered.end(i);
   }
-  return 0;
+  return null;
+}
+
+function bufferedAheadMs(video: HTMLVideoElement) {
+  const end = bufferedEnd(video);
+  return end == null ? 0 : (end - video.currentTime) * 1000;
 }
 
 /**
@@ -46,6 +53,8 @@ function bufferedAheadMs(video: HTMLVideoElement) {
  * - Segment requests, byte by byte as they arrive, give the plan's measured throughput (the
  *   evidence a lowering needs before the first frame) and end a transport outage; fragment load
  *   errors start one.
+ * - When the TV's own player fetches (direct play, HLS through `<video src>`), there are no requests
+ *   to count, so that evidence comes from the buffer growing instead (core/bufferGrowth, #352).
  *
  * webOS does not always fire `waiting`: on a link slower than the stream, a TV was seen crawling
  * at 0.6× speed with under a second buffered and no event. So the playhead is also watched: one
@@ -88,6 +97,15 @@ export function usePlayerBufferingQuality(options: {
   /** The playing plan's media bytes, and the time media requests were in flight, as they arrive. */
   const throughput = useRef({ bytes: 0, ms: 0, inFlight: 0, since: 0 });
   const flags = useRef({ seeking: false, reload: false });
+  /** Media arrival seen in the buffer, for when the TV's own player fetches (core/bufferGrowth). */
+  const growth = useMemo(() => new BufferGrowthMeter(() => performance.now()), []);
+  const deliveredKbps = useRef<number | null>(null);
+  /**
+   * The TV's own player is loading a plan Hopper means to play. It reports metadata only just
+   * before the first frame, and play() waits for that, so until then the video reads as paused;
+   * this lets the wait before the first frame count as one (#352).
+   */
+  const starting = useRef(false);
 
   const controller = useMemo(() => new BufferingQualityController({
     clock: () => performance.now(),
@@ -106,7 +124,8 @@ export function usePlayerBufferingQuality(options: {
       console.info("[Hopper] buffering_quality plan_summary", summary, kbps, evidence);
       summaryRef.current?.(summary, kbps, evidence);
     },
-    planThroughputKbps: () => throughputKbps(throughput.current)
+    // Slow-link evidence: bytes hls.js fetched, else the buffer the TV's player filled (#352).
+    planThroughputKbps: () => throughputKbps(throughput.current) ?? growth.kbps(deliveredKbps.current)
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }), []);
 
@@ -123,6 +142,7 @@ export function usePlayerBufferingQuality(options: {
     const stopRendererCheck = () => { window.clearInterval(rendererCheck); rendererCheck = undefined; };
     const playing = () => {
       stopRendererCheck();
+      starting.current = false;
       flags.current = { seeking: false, reload: false };
       if (phase === "playing") return;
       phase = "playing";
@@ -130,7 +150,7 @@ export function usePlayerBufferingQuality(options: {
       controller.onPlaying();
     };
     const waiting = () => {
-      if (video.paused || phase === "waiting") return;
+      if ((video.paused && !starting.current) || phase === "waiting") return;
       phase = "waiting";
       stopRendererCheck();
       const cause = flags.current.seeking ? "seek" : flags.current.reload ? "reload" : bufferedAheadMs(video) > RENDERER_WAIT_BUFFER_MS ? "renderer" : "network";
@@ -162,6 +182,7 @@ export function usePlayerBufferingQuality(options: {
     const onPlayingEvent = () => { lastTime = video.currentTime; stillSince = performance.now(); playing(); };
     const onSeeking = () => {
       flags.current.seeking = true;
+      growth.jump();
       recovery.held();
       controller.onSeek();
       if (phase === "waiting") { phase = "playing"; waiting(); }
@@ -170,7 +191,8 @@ export function usePlayerBufferingQuality(options: {
     const watch = window.setInterval(() => {
       const now = performance.now();
       const time = video.currentTime;
-      const meantToPlay = !video.paused && !video.ended && !video.seeking;
+      growth.sample(time, bufferedEnd(video));
+      const meantToPlay = (!video.paused || starting.current) && !video.ended && !video.seeking;
       if (time !== lastTime) {
         lastTime = time;
         stillSince = now;
@@ -198,7 +220,7 @@ export function usePlayerBufferingQuality(options: {
       video.removeEventListener("seeking", onSeeking);
       document.removeEventListener("visibilitychange", onVisibility);
     };
-  }, [controller, recovery, options.videoRef]);
+  }, [controller, recovery, growth, options.videoRef]);
 
   /** A plan became the playing one. `controllerInitiated`: it answers the controller's own replan. */
   const adopt = useCallback((plan: PlaybackPlan, adoptionId: string, quality: string, controllerInitiated: boolean, replacesPlaying: boolean) => {
@@ -207,9 +229,12 @@ export function usePlayerBufferingQuality(options: {
     throughput.current = { bytes: 0, ms: 0, inFlight: 0, since: 0 };
     recovery.restart();
     flags.current.reload = replacesPlaying;
+    growth.restart();
+    starting.current = false;
+    deliveredKbps.current = bufferingPlanOf(plan, adoptionId, quality).deliveredKbps;
     try { controller.onPlanAdopted(bufferingPlanOf(plan, adoptionId, quality), controllerInitiated); }
     finally { endingThroughput.current = undefined; endingRecovery.current = undefined; }
-  }, [controller, recovery]);
+  }, [controller, recovery, growth]);
 
   /**
    * Follows one media (segment) request: bytes count as they arrive, so a start whose first
@@ -263,9 +288,12 @@ export function usePlayerBufferingQuality(options: {
     controller.onTransportErrorStart();
   }, [controller, recovery]);
 
+  /** The TV's own player was given a plan to load and play (see `starting`). */
+  const noteStarting = useCallback(() => { starting.current = true; }, []);
+
   const setMode = useCallback((mode: BufferingQualityMode) => controller.setMode(mode), [controller]);
 
-  return { controller, pill, notice, adopt, trackMediaRequest, noteTransportError, setMode };
+  return { controller, pill, notice, adopt, trackMediaRequest, noteTransportError, noteStarting, setMode };
 }
 
 export const BUFFERING_COPY = {
