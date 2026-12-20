@@ -254,9 +254,9 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
   const bufferingSend = useRef<(replan: BufferingQualityReplan) => Promise<boolean>>(async () => false);
   /** The next plan installed answers the buffering controller's own replan. */
   const bufferingInitiated = useRef(false);
-  // Each adopted plan's identity, by adoption, for its summary when it stops playing (#317).
   // Set once the buffering controller has changed quality in this player session (#352).
   const slowLinkSeen = useRef(false);
+  // Each adopted plan's identity, by adoption, for its summary when it stops playing (#317).
   const reportedPlans = useRef(new Map<string, ReportedPlan>());
   const bufferQuality = usePlayerBufferingQuality({
     videoRef,
