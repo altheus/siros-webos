@@ -1722,8 +1722,9 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
   function playVideo() {
     const video = videoRef.current;
     if (!video) return;
+    // The latest request wins, including over a pause carried into an hls.js restart.
+    pausedBeforeStart.current = false;
     if (awaitingStart.current) {
-      pausedBeforeStart.current = false;
       if (tvHlsPlayer.current) bufferQuality.noteStarting(true);
       setPlaying(true);
       return;

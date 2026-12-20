@@ -106,6 +106,8 @@ export function usePlayerBufferingQuality(options: {
    * this lets the wait before the first frame count as one (#352).
    */
   const starting = useRef(false);
+  /** The watch's pause transition, so a viewer's pause during the start ends a wait in progress. */
+  const pauseWatch = useRef<() => void>(() => undefined);
 
   const controller = useMemo(() => new BufferingQualityController({
     clock: () => performance.now(),
@@ -179,6 +181,7 @@ export function usePlayerBufferingQuality(options: {
       else recovery.interrupted();
       controller.onPause();
     };
+    pauseWatch.current = paused;
     const onPlayingEvent = () => { lastTime = video.currentTime; stillSince = performance.now(); playing(); };
     const onSeeking = () => {
       flags.current.seeking = true;
@@ -289,7 +292,11 @@ export function usePlayerBufferingQuality(options: {
   }, [controller, recovery]);
 
   /** The TV's own player was given a plan to load and play (see `starting`), or the viewer paused it before its first frame (false). */
-  const noteStarting = useCallback((on = true) => { starting.current = on; }, []);
+  const noteStarting = useCallback((on = true) => {
+    starting.current = on;
+    // A wait already counted ends as a pause: the controller stops timing it (#357).
+    if (!on) pauseWatch.current();
+  }, []);
 
   const setMode = useCallback((mode: BufferingQualityMode) => controller.setMode(mode), [controller]);
 
