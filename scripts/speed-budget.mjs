@@ -239,13 +239,16 @@ const PAGE_HELPERS = String.raw`(function () {
   var SEEK_SETTLE_MS = 1500;
   sb.watchSeek = function (timeoutMs) { return new Promise(function (resolve) {
     var start = performance.now(); var v0 = video(); var from = v0 ? v0.currentTime : 0; var src0 = v0 ? v0.currentSrc : ""; var r = {}; var base = null;
-    var moved = false; var lastTime = from; var lastAt = start;
+    var moved = false; var lastTime = from; var lastAt = start; var lastSrc = src0;
     function at() { return sb.keydownAt == null ? null : Math.round(performance.now() - sb.keydownAt); }
     (function tick() {
       var v = video(); var now = performance.now();
       if (v && sb.keydownAt != null) {
         // A new stream (a replan) may count its clock from another origin, so it counts as moved.
         if (v !== v0 || v.currentSrc !== src0 || v.seeking || v.currentTime - lastTime - (now - lastAt) / 1000 > 1) moved = true;
+        // A new stream after the resume (a replan) is a further interruption: follow it as a step.
+        if (r.resumed != null && v.currentSrc !== lastSrc) { r.resumed = null; base = null; r.steps = (r.steps || 0) + 1; }
+        lastSrc = v.currentSrc;
         if (r.started == null && moved) r.started = at();
         // Resumed: the clock running on from the frame before, as for the first frame (watchPlay).
         if (r.started != null && moved && !v.seeking && !v.paused && v.readyState >= 3) {
@@ -259,7 +262,8 @@ const PAGE_HELPERS = String.raw`(function () {
         if (r.resumed != null && at() - r.resumed > SEEK_SETTLE_MS) { resolve(JSON.stringify(r)); return; }
       }
       if (v) { lastTime = v.currentTime; lastAt = now; }
-      if (performance.now() - start > timeoutMs) { r.timedOut = true; resolve(JSON.stringify(r)); return; }
+      // The deadline is for resuming; a resume just before it still gets its settling time.
+      if (performance.now() - start > timeoutMs + (r.resumed != null ? SEEK_SETTLE_MS : 0)) { r.timedOut = r.resumed == null; resolve(JSON.stringify(r)); return; }
       requestAnimationFrame(tick);
     })();
   }); };
@@ -517,7 +521,7 @@ async function playOnce(spec, run) {
         if (left == null || left < 180) { notes.push(`Card ${spec}: seeks skipped, ${left == null ? "the stream's length is unknown" : "under 3 minutes are left"}.`); break; }
         await sleep(3000);
         await arm();
-        const seeking = watch(json("window.__speedBudget.watchSeek(20000)", 21000));
+        const seeking = watch(json("window.__speedBudget.watchSeek(20000)", 23000));
         await press("forward");
         const seek = await seeking;
         log(`seek ${i + 1}:`, JSON.stringify(seek));
@@ -663,6 +667,8 @@ try {
   };
   console.log(`\nSpeed budgets, build ${report.build?.version ?? "unknown"}${report.build?.commit ? ` (${report.build.commit})` : ""}, ${report.date.slice(0, 10)}, ${ON_TV ? "TV" : "desktop"}, Chrome ${chrome}${webos ? " (webOS)" : ""}\n`);
   console.log(table(rows, previous));
+  // Held keys sent another way (Input before #254, in the page on a TV since) don't compare.
+  if (previous && (previous.settings?.keys ?? "unknown") !== report.settings.keys) console.log(`\nThe compared report sent keys as "${previous.settings?.keys ?? "unknown"}", this run as "${report.settings.keys}": its held-key rows are not comparable.`);
   if (results.play.length) {
     console.log("\nPlays:");
     for (const p of results.play) console.log(`  card ${p.card}: ${p.delivery}${p.audioOnly ? " (audio only)" : ""}, first frame ${p.firstFrame ?? "-"} ms (${p.firstFrameSource ?? "not seen"}), playing event ${p.playing ?? "-"} ms, seeks ${p.seeks.map(s => `${s.ms} ms (${s.jump >= 0 ? "+" : ""}${s.jump} s${s.steps ? `, ${s.steps} more seek${s.steps > 1 ? "s" : ""}` : ""})`).join(", ") || "-"}`);
