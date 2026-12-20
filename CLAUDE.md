@@ -131,6 +131,7 @@ Keep each concern in its own layer:
 ### Platform and pairing
 - **`src/platform/`:**
   - `capabilities.ts` probes codecs via `canPlayType`, and audio codecs also alongside video in one MediaSource buffer, because that is how the HLS segments carry them.
+  - `nativeHls.ts` decides who plays an HLS plan (#352): the TV's own player (`<video src>`, where `canPlayType` takes `application/vnd.apple.mpegurl`) unless the plan has an HLS subtitle rendition or the TV's player already failed in this player session; then hls.js. hls.js froze the TV's main thread for seconds at start (`docs/PERFORMANCE.md`). A failure in the TV's player starts the stream again through hls.js at the same position (`recoverStream` in `PlayerScreen.tsx`, `allowNativeHls`). With the TV's player, plan summaries carry no `throughput_kbps`, as for direct play. `splitSourceBuffer.ts`, `fmp4Split.ts` and `startGap.ts` matter only when hls.js plays.
   - `splitSourceBuffer.ts` and `fmp4Split.ts` make Dolby audio work: webOS 22 refuses AC-3 and E-AC-3 in a buffer shared with video, so the shared buffer hls.js asks for is replaced by a stand-in that splits each segment into a video buffer and an audio buffer. The audio is copied, never converted.
   - `startGap.ts` keeps hls.js from seeking over a small gap at the start of a stream (Dolby streams have one); the TV starts across it by itself.
   - `pairing.ts` makes Luna calls to the bundled service.

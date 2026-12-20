@@ -141,7 +141,26 @@ Findings:
 Left over:
 
 - Resumes whose keyframe gap is over 10 s still seek.
-- The first play after launch pays for loading hls.js. It could be loaded while Details is on screen.
+- The first play after launch paid for loading hls.js. Since #352 hls.js is loaded only when the TV's own player can't take a stream (below).
+
+### The TV's own HLS player (#352)
+
+From the speed budget's first TV run (#254), an HLS start through hls.js took 7 to 12 s on the LG 50UQ9000PSD (webOS 22), against 2 to 3 s for direct play. The buffer held data from 0 within a second, but the TV prepared its media pipeline on another thread for about 4 s, with `readyState` at 1. During that time hls.js's gap controller seeked, and setting `currentTime` then blocked the page's main thread for 3.8 to 6.7 s. Giving the start-gap guard 2 s or 6 s did not help.
+
+The TV's browser plays HLS itself (`canPlayType("application/vnd.apple.mpegurl")` answers "maybe"), as the official clients use their platform players. Since #352 an HLS plan is given to it as `<video src>` (`src/platform/nativeHls.ts`); the playlist and segment URLs carry their own signed tokens, so no headers are needed. hls.js plays the stream instead when the plan has an HLS subtitle rendition, which the TV's player doesn't show, and when the TV's player fails: the player starts the stream again at the same position through hls.js.
+
+From the OK press on Play to the clock moving, Details opened from a cold launch, measured with the video element's events:
+
+| Title | Silo's plan | hls.js | TV's player |
+| --- | --- | --- | --- |
+| 1080p H.264 film, DTS converted to AAC | server remux | 7.2 to 11.8 s, main thread frozen for 3.8 to 6.7 s | 4.4 to 5.0 s, no freeze |
+| 4K HEVC HDR10, DTS 7.1 converted to AAC | server remux | not timed | 4.8 to 5.8 s |
+| 1080p HEVC, TrueHD converted to AAC (*Airheads*) | server remux | 5.5 s (one run) | 3.4 s twice, longest main-thread gap 0.4 s |
+| 1080p H.264, E-AC-3 copied (*The 355*, direct play turned off in a test build) | server remux | not timed | 3.4 and 3.5 s |
+
+The TV's player starts at exactly the requested position, skips land on target, and pause and play work. For E-AC-3 it reports one enabled audio track while playing; whether the sound is heard has not been checked by ear. A test build that broke the native playlist URL failed with media error 4 within a second and played through hls.js 5.5 s after the press.
+
+What the TV's player doesn't give: plan summaries carry no `throughput_kbps` or `headroom_kbps` (no segment requests are seen, the same as direct play; the speed test still measures the connection), the Stats view has no decode rate (the TV reports no decoded frames, as for direct play), and hls.js's detailed network errors.
 
 ## Slow connections (#63)
 
