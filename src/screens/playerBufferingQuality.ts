@@ -288,8 +288,8 @@ export function usePlayerBufferingQuality(options: {
     controller.onTransportErrorStart();
   }, [controller, recovery]);
 
-  /** The TV's own player was given a plan to load and play (see `starting`). */
-  const noteStarting = useCallback(() => { starting.current = true; }, []);
+  /** The TV's own player was given a plan to load and play (see `starting`), or the viewer paused it before its first frame (false). */
+  const noteStarting = useCallback((on = true) => { starting.current = on; }, []);
 
   const setMode = useCallback((mode: BufferingQualityMode) => controller.setMode(mode), [controller]);
 
