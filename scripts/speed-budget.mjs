@@ -17,18 +17,19 @@
 import { execFile } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 
-// Budgets in ms (frames: dropped frames per second of holding). null = not set yet. Fill them
-// from the first TV run and keep them in step with "Speed budgets" in docs/PERFORMANCE.md.
+// Budgets in ms (frames: dropped frames per second of holding). null = not set yet. Set from the
+// first TV run (LG 50UQ9000PSD, webOS 22, 2026-12-20); keep them in step with "Speed budgets" in
+// docs/PERFORMANCE.md.
 const BUDGETS = {
-  launch: null,
-  details: null,
-  back: null,
-  playDirect: null,
-  playHls: null,
-  seekDirect: null,
+  launch: 7000,
+  details: 500,
+  back: 1000,
+  playDirect: 4000,
+  playHls: 5000,
+  seekDirect: 3500,
   seekHls: null,
-  holdDown: null,
-  holdRight: null
+  holdDown: 55,
+  holdRight: 25
 };
 
 const HELP = `Usage: node scripts/speed-budget.mjs [options]
@@ -50,7 +51,8 @@ Options:
   --row <n>                Home row to hold Right along (default: the first with 10 cards).
   --hold <ms>             How long Down and Right are held (default 3000).
   --repeat <ms>            Key repeat interval while held (default 80).
-  --synthetic-keys         Dispatch keys inside the page instead of Input.dispatchKeyEvent.
+  --synthetic-keys         Dispatch keys inside the page instead of Input.dispatchKeyEvent. On a TV,
+                           held keys are always dispatched inside the page.
   --compare <file.json>    A previous run's JSON: adds its medians as a column.
   --out <file.json>        Write the JSON there instead of printing it.
   --verbose                Log each step.`;
@@ -276,7 +278,7 @@ const PAGE_HELPERS = String.raw`(function () {
       resolve(JSON.stringify({ frames: times.length, seconds: seconds, dropped: dropped, droppedPerSecond: dropped / seconds, worstGap: gaps.length ? gaps[gaps.length - 1] : 0, p90Gap: gaps.length ? gaps[Math.floor(gaps.length * 0.9)] : 0, over50: over50, longTasks: tasks, moves: moves, sinceStart: performance.now() - t0 }));
     }, durationMs);
   }); };
-  // Synthetic keys, for --synthetic-keys.
+  // Synthetic keys, for --synthetic-keys and for held keys on a TV.
   sb.key = function (type, key, code, repeat) {
     var target = document.activeElement || document.body;
     target.dispatchEvent(new KeyboardEvent(type, { key: key, keyCode: code, which: code, repeat: !!repeat, bubbles: true, cancelable: true }));
@@ -303,9 +305,9 @@ const KEYS = {
 
 let tv;
 
-async function keyEvent(type, name, repeat = false) {
+async function keyEvent(type, name, repeat = false, synthetic = options.synthetic) {
   const [key, code, keyCode] = KEYS[name];
-  if (options.synthetic) return tv.evaluate(`window.__speedBudget.key(${JSON.stringify(type === "keyUp" ? "keyup" : "keydown")}, ${JSON.stringify(key)}, ${keyCode}, ${repeat})`);
+  if (synthetic) return tv.evaluate(`window.__speedBudget.key(${JSON.stringify(type === "keyUp" ? "keyup" : "keydown")}, ${JSON.stringify(key)}, ${keyCode}, ${repeat})`);
   return tv.send("Input.dispatchKeyEvent", { type, key, code, windowsVirtualKeyCode: keyCode, nativeVirtualKeyCode: keyCode, autoRepeat: repeat });
 }
 
@@ -315,12 +317,17 @@ async function press(name) {
   await keyEvent("keyUp", name);
 }
 
+/** Keys sent every options.repeat ms with Input.dispatchKeyEvent on webOS 22 lose their replies
+ * after a few repeats and stall the inspector connection (2026-12-20), so on a TV held keys are
+ * dispatched inside the page. Single presses still go through Input. */
+const HOLD_SYNTHETIC = options.synthetic || ON_TV;
+
 /** Hold a key: a first keydown, repeats every options.repeat ms, then keyup. Paced by the clock, not by replies. */
 async function hold(name, ms) {
   // Each send's failure is caught as it is made (an unhandled one would end the process before
   // the report), and the first is thrown once key-up has been tried.
   const failures = [];
-  const send = (...argv) => keyEvent(...argv).catch(error => { failures.push(error); });
+  const send = (type, key, repeat = false) => keyEvent(type, key, repeat, HOLD_SYNTHETIC).catch(error => { failures.push(error); });
   const sent = [send("keyDown", name)];
   const started = Date.now();
   for (let n = 1; n * options.repeat < ms; n++) {
@@ -637,7 +644,7 @@ try {
     date: new Date().toISOString(),
     build: build ? JSON.parse(build) : null,
     device: { target: ON_TV ? "tv" : "desktop", webos, chrome: Number(chrome) || null },
-    settings: { runs: options.runs, details: options.details, play: options.play, seeks: options.seeks, holdMs: options.hold, repeatMs: options.repeat, keys: options.synthetic ? "synthetic" : "input" },
+    settings: { runs: options.runs, details: options.details, play: options.play, seeks: options.seeks, holdMs: options.hold, repeatMs: options.repeat, keys: options.synthetic ? "synthetic" : HOLD_SYNTHETIC ? "input; held keys synthetic" : "input" },
     summary: rows,
     results,
     notes

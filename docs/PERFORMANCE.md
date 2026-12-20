@@ -57,23 +57,29 @@ It measures only with the page's own events and timers. The Network domain, trac
 
 ### Budgets
 
-Not set yet. Each budget is set from the first TV run, then written here and in `BUDGETS` at the top of the script. The proposals come from the measurements further down this page, which were taken in other ways, so they are a starting point to check against the first run, not targets.
+Set from the first TV run below. They are in `BUDGETS` at the top of the script too; change both together. A budget is a line the median must stay under, so a release that misses one has got slower than this first run. The two marked "missed" are already over it: #350 (resuming direct play) and #352 (HLS).
 
-| Measure | Budget | Proposal | First TV run (build, date) |
-| --- | --- | --- | --- |
-| Cold launch to a usable Home | TBD | 6.0 s: the splash lifted 5.2 to 5.6 s after launch ("Startup splash"), and the fade adds 0.4 s | TBD |
-| OK on a Home card to its page drawn | TBD | none: not measured before | TBD |
-| Back from a title's page to Home | TBD | none: not measured before | TBD |
-| Play to first frame, direct play | TBD | 3.5 s: 2.1 to 4.1 s for MKV files and 5.9 s for one MP4 (#251), 3.0 to 3.4 s for another MP4 (#58) | TBD |
-| Play to first frame, HLS | TBD | 3.0 s: 1.4 to 2.5 s for titles after the first play ("Playback start"); the first play after launch was 3.3 to 4.5 s | TBD |
-| Seek, direct play | TBD | 1.0 s for MP4 (0.35 to 0.77 s, #58); MKV seeks took 1.5 to 3.2 s (#251) | TBD |
-| Seek, HLS | TBD | 3.0 s: 2 to 5 s (#58) | TBD |
-| Held Down on Home, dropped frames per second | TBD | none: earlier runs counted frames per single press (7 to 28 of 42 on Down, "Poster badges" and "Corner wash") | TBD |
-| Held Right along a row, dropped frames per second | TBD | none: earlier runs drew 18 to 40 of 42 frames per single Right press | TBD |
+| Measure | Budget | First TV run, median (runs) |
+| --- | --- | --- |
+| Cold launch to a usable Home | 7.0 s | 6.1 s (5.5 to 6.8 s) |
+| OK on a Home card to its page drawn | 0.5 s | 0.16 to 0.26 s; the first page opened after a launch took 0.76 and 2.9 s |
+| Back from a title's page to Home | 1.0 s | 0.64 to 0.69 s (0.58 to 0.89 s) |
+| Play to first frame, direct play | 4.0 s | 1.4 to 4.1 s from the start of a file; **missed** when resuming: 8.6 and 12.3 s |
+| Play to first frame, HLS | 5.0 s | 6.5 and 8.3 s, **missed**, timed by hand for the only title that went over HLS (DTS audio converted, see below) |
+| Seek, direct play | 3.5 s | 2.3 to 3.0 s (1.8 to 3.8 s; one 7.7 s) |
+| Seek, HLS | not set | not measured: no Home card went over HLS |
+| Held Down on Home, dropped frames per second | 55 | 50.6 and 51.2 (48 to 52): about 10 frames a second |
+| Held Right along a row, dropped frames per second | 25 | 15.6 and 17.1 (15 to 18) |
 
-### Trial run
+### First TV run
 
-The script has not yet run on a TV. It was tried on 2026-12-20 in desktop Chrome 159 against the dev server and Silo's public demo server, to check that every step works and reports. Those numbers say nothing about the TV and are not recorded here.
+LG 50UQ9000PSD (webOS 22), 2026-12-20, a development build of `main` after 1.2.670 (`afceeed`), a home network and the maintainer's own server. Two full runs of the defaults, plus extra plays.
+
+- **Every Home card the script reached played directly** (MKV and MP4). To get an HLS number, a film with DTS audio was opened on its Details page and timed the same way, by a script in the page, from OK on Play to the clock moving: Silo planned `server_remux_hls` (`hls_audio_adaptation`, audio converted), and the picture moved after 6.5 and 8.3 s. That includes Silo starting the audio conversion, so it is not a fair figure for HLS in general; #352 is to measure a plain HLS title and set the HLS seek budget.
+- **Resuming a direct-played file is slow.** Card 0:0 was a title in Continue Watching both times. The player sets the resume position on the video (`video.currentTime` in `beginNative`), which is a seek, and the `playing` event came at 3.6 and 6.8 s but the clock moved only at 8.6 and 12.3 s. Plays from the start of a file took 1.4 to 4.1 s (#350).
+- **The second skip forward sometimes reported no jump** ("+0 s"), in both runs. It is not known yet whether the skip was lost or the script misread it (#351).
+- **Holding Down on Home** drops about five of every six frames, with 1.0 to 1.7 s of long tasks over ten moves. Holding Right is smooth by comparison (#353).
+- **Held keys go inside the page on a TV.** Sent with the inspector's `Input.dispatchKeyEvent` every 80 ms, webOS 22 stopped answering after a few repeats and the connection stalled, so the script now dispatches held keys in the page there (single presses still go through `Input`). The held-key numbers above were taken that way.
 
 ## Home navigation
 
