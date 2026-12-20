@@ -1975,6 +1975,9 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     const mediaError = video?.error;
     // A stream the TV loads itself (not through hls.js) reports network loss here.
     if (mediaError?.code === 2 && beginOutage.current()) return;
+    // The TV's own HLS player kept failing that way with the server answering: try hls.js before
+    // giving up (#352).
+    if (mediaError?.code === 2 && tvHlsPlayer.current && recoverStream.current(classifyPlaybackFailure({ mediaErrorCode: 2 }))) return;
     // The TV could not decode or open the stream: start it again before giving up.
     if (mediaError && (mediaError.code === 3 || mediaError.code === 4) && recoverStream.current(classifyPlaybackFailure({ mediaErrorCode: mediaError.code }))) return;
     const labels: Record<number, string> = { 1: "aborted", 2: "network", 3: "decode", 4: "unsupported source" };
