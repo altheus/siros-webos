@@ -355,7 +355,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
       const remaining = Math.max(0, Math.ceil((sleepDeadline - Date.now()) / 1000));
       setSleepRemaining(remaining);
       if (remaining === 0) {
-        videoRef.current?.pause();
+        pauseVideo();
         setSleepDeadline(null);
       }
     };
@@ -533,6 +533,13 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
   const seekGeneration = useRef(0);
   /** Whether the stream playing went to the TV's own HLS player rather than hls.js (#352). */
   const tvHlsPlayer = useRef(false);
+  /**
+   * The TV's own player is loading and play() hasn't been called yet (#357): Hopper calls it at
+   * loadedmetadata, just before the first frame, so until then the video reads as paused.
+   */
+  const awaitingStart = useRef(false);
+  /** The viewer paused during that wait: the start stops on its first frame instead of playing. */
+  const pausedBeforeStart = useRef(false);
   /** A seek in a direct-played file that may need stepping forward when it lands short (#351). */
   const seekStep = useRef<SeekStep | null>(null);
   const clearPendingSeek = useCallback(() => {
@@ -608,6 +615,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     if (!video) return;
     // A previous plan's start handler must not run for this one's media.
     video.onloadedmetadata = null;
+    awaitingStart.current = false;
     // Direct play fetches in CORS mode, so the audio-delay graph (platform/audioDelay) may read a
     // file from another origin instead of playing silence. hls.js media is a same-origin blob; the
     // TV's own HLS player sets CORS mode itself below.
@@ -659,6 +667,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     const requestedStart = next.plan.timeline.player_start_seconds;
     const startAt = requestedStart > playThroughSeconds ? requestedStart : 0;
     const beginNative = () => {
+      awaitingStart.current = false;
       if (startAt > 0) video.currentTime = startAt;
       // Direct play of a chosen track (#265): Silo sent the file as it is, so turn the track on here.
       if (isDirectPlay(next.plan) && !enableAudioTrack(video, next.plan.selected_tracks.audio?.index)) {
@@ -667,7 +676,19 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
         const fileDefault = Math.max(0, tracks.findIndex(track => track.default));
         if (chosen != null && chosen !== fileDefault && recoverStream.current({ classification: "audio_track_unmapped", message: "the chosen audio track could not be found in the file" })) return;
       }
+      // Paused by the viewer while it loaded (#357): stay on the first frame, with the controls up.
+      if (pausedBeforeStart.current) {
+        pausedBeforeStart.current = false;
+        setHud(true);
+        return;
+      }
       void video.play().catch(() => setHud(true));
+    };
+    // The TV's own player loads the stream; beginNative plays it once it reports its metadata.
+    const awaitStart = () => {
+      awaitingStart.current = true;
+      setPlaying(!pausedBeforeStart.current);
+      video.onloadedmetadata = beginNative;
     };
     const isHls = next.plan.stream.protocol.toLowerCase() === "hls" || /mpegurl/i.test(next.plan.stream.mime_type ?? "") || /\.m3u8(?:\?|$)/i.test(streamUrl);
     const nativeHls = video.canPlayType("application/vnd.apple.mpegurl") !== "";
@@ -686,8 +707,8 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
         video.crossOrigin = "anonymous";
         video.src = streamUrl;
         video.load();
-        bufferQuality.noteStarting();
-        video.onloadedmetadata = beginNative;
+        if (!pausedBeforeStart.current) bufferQuality.noteStarting();
+        awaitStart();
         return;
       }
       tvHlsPlayer.current = false;
@@ -697,7 +718,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
           if (!nativeHls) { setError("This browser cannot play the negotiated HLS stream."); return; }
           video.src = streamUrl;
           video.load();
-          video.onloadedmetadata = beginNative;
+          awaitStart();
           return;
         }
         // The playlist repeats one long token on every segment line. Strip it before hls.js
@@ -738,7 +759,11 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
           }
         });
         hlsRef.current = hls;
-        hls.on(HlsPlayer.Events.MANIFEST_PARSED, () => { void video.play().catch(() => setHud(true)); });
+        hls.on(HlsPlayer.Events.MANIFEST_PARSED, () => {
+          // A pause made during a start the TV's player didn't finish (#357) holds here too.
+          if (pausedBeforeStart.current) { pausedBeforeStart.current = false; setPlaying(false); setHud(true); return; }
+          void video.play().catch(() => setHud(true));
+        });
         hls.on(HlsPlayer.Events.ERROR, (_event, data) => {
           if (data.type === HlsPlayer.ErrorTypes.NETWORK_ERROR && !data.fatal && (data.details === HlsPlayer.ErrorDetails.FRAG_LOAD_ERROR || data.details === HlsPlayer.ErrorDetails.FRAG_LOAD_TIMEOUT)) bufferQuality.noteTransportError();
           clientDiagnostic("HLS playback error", { fatal: data.fatal, type: data.type, details: data.details, reason: data.reason, responseCode: data.response?.code, responseUrl: data.response?.url });
@@ -768,7 +793,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
       // `token` parameter (see allowDirectPlay).
       video.src = session.accessToken ? withQueryParam(streamUrl, "token", session.accessToken) : streamUrl;
       video.load();
-      video.onloadedmetadata = beginNative;
+      awaitStart();
     }
   }, [session, bufferQuality.adopt, bufferQuality.trackMediaRequest, bufferQuality.noteStarting]);
 
@@ -1680,12 +1705,43 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
       .finally(() => setBusy(false));
   };
 
-  function togglePlayPause() {
+  /** Pauses; during the TV player's start (awaitingStart), the start stops on its first frame (#357). */
+  function pauseVideo() {
     const video = videoRef.current;
     if (!video) return;
+    if (awaitingStart.current) {
+      pausedBeforeStart.current = true;
+      bufferQuality.noteStarting(false);
+      setPlaying(false);
+      return;
+    }
+    video.pause();
+  }
+
+  /** Plays; during the TV player's start, undoes a pause the viewer made while it loaded. */
+  function playVideo() {
+    const video = videoRef.current;
+    if (!video) return;
+    // The latest request wins, including over a pause carried into an hls.js restart.
+    pausedBeforeStart.current = false;
+    if (awaitingStart.current) {
+      if (tvHlsPlayer.current) bufferQuality.noteStarting(true);
+      setPlaying(true);
+      return;
+    }
+    void video.play().catch(() => undefined);
+  }
+
+  /** Paused as the viewer sees it: during the TV player's start, whether they paused it. */
+  function viewerPaused() {
+    return awaitingStart.current ? pausedBeforeStart.current : videoRef.current?.paused ?? true;
+  }
+
+  function togglePlayPause() {
+    if (!videoRef.current) return;
     noteViewerActivity();
-    if (video.paused) void video.play().catch(() => undefined);
-    else video.pause();
+    if (viewerPaused()) playVideo();
+    else pauseVideo();
   }
 
   // When Silo switches files under an open menu (#290): the audio track picker lists the old
@@ -2170,7 +2226,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
           // A remote's dedicated keys do what they say (LG's checklist; a difference from Android
           // TV, which toggles on all three, see docs/DECISIONS.md): Play only plays, Pause only
           // pauses, and only a combined Play/Pause key toggles, as the on-screen button does.
-          const paused = videoRef.current?.paused ?? !snapshot.playing;
+          const paused = videoRef.current ? viewerPaused() : !snapshot.playing;
           if (snapshot.cleanSeek) {
             if (mediaKey === "pause") stopCleanSeek();
             else commitCleanSeek();
@@ -2496,8 +2552,8 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
       const switching = command.name === "select_audio_track" || command.name === "select_subtitle_track" || command.name === "set_quality";
       if (switching && replanning.current) return refused("The TV is still switching. Try again in a moment.");
       switch (command.name) {
-        case "play": noteViewerActivity(); if (video?.paused) void video.play().catch(() => undefined); break;
-        case "pause": noteViewerActivity(); video?.pause(); break;
+        case "play": noteViewerActivity(); if (viewerPaused()) playVideo(); break;
+        case "pause": noteViewerActivity(); pauseVideo(); break;
         case "play_pause": togglePlayPause(); break;
         case "seek":
           if (command.seconds == null) return refused("No position given.");
