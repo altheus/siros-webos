@@ -27,6 +27,7 @@ import { putDeviceSubtitleAppearance, putProfileSubtitleAppearance, type Subtitl
 import { applySubtitleDelay, attachSecondarySubtitle, attachSidecarSubtitle, secondarySubtitleChoices, sidecarSubtitleArtifact } from "../core/subtitleSidecar";
 import { audioDelaySupported, setAudioDelay } from "../platform/audioDelay";
 import { patientGapController } from "../platform/startGap";
+import { allowNativeHls, tvPlaysHls } from "../platform/nativeHls";
 import { BUFFERING_COPY, usePlayerBufferingQuality } from "./playerBufferingQuality";
 import { bufferingQualityModeFrom, DEFAULT_BUFFERING_QUALITY_MODE, PROMPT_SECONDS, type BufferingQualityReplan } from "../core/bufferingQuality";
 import { SubtitleSearchDialog } from "../components/SubtitleSearchDialog";
@@ -516,6 +517,8 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
   const pendingSeekTarget = useRef<number | null>(null);
   const pendingSeekTimer = useRef<number | undefined>(undefined);
   const seekGeneration = useRef(0);
+  /** Whether the stream playing went to the TV's own HLS player rather than hls.js (#352). */
+  const tvHlsPlayer = useRef(false);
   const clearPendingSeek = useCallback(() => {
     pendingSeekTarget.current = null;
     if (pendingSeekTimer.current) window.clearTimeout(pendingSeekTimer.current);
@@ -561,6 +564,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
   const installPlan = useCallback((next: PlaybackState, playThroughSeconds = PLAY_THROUGH_SEEK_SECONDS) => {
     const replacesPlaying = stateRef.current?.playbackAttemptId === next.playbackAttemptId;
     stateRef.current = next;
+    tvHlsPlayer.current = false;
     startingAt.current = next.plan.timeline.timeline_offset_seconds + next.plan.timeline.player_start_seconds;
     reportedPlans.current.set(next.planAttemptId, { playbackAttemptId: next.playbackAttemptId, sessionId: next.plan.session_id, planId: next.plan.plan_id, planAttemptId: next.planAttemptId, planAttemptKey: next.plan.plan_attempt_key });
     bufferQuality.adopt(next.plan, next.planAttemptId, qualityRef.current, bufferingInitiated.current, replacesPlaying);
@@ -640,14 +644,16 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
         ...(session.profileToken ? { "X-Profile-Token": session.profileToken } : {}),
         ...(next.plan.stream.headers ?? {})
       };
-      // Experiment (#352): the TV's own HLS player.
-      if (nativeHls && localStorage.getItem("hopper-native-hls") === "on") {
-        clientDiagnostic("native HLS", { start: startAt });
+      // The TV's own HLS player first (#352, platform/nativeHls); hls.js if it fails.
+      if (tvPlaysHls(video, Boolean(next.plan.subtitle.hls_rendition))) {
+        tvHlsPlayer.current = true;
+        clientDiagnostic("HLS through the TV's player", { start: startAt });
         video.src = streamUrl;
         video.load();
         video.onloadedmetadata = beginNative;
         return;
       }
+      tvHlsPlayer.current = false;
       void import("hls.js").then(({ default: HlsPlayer }) => {
         if (stateRef.current?.plan.plan_id !== next.plan.plan_id) return;
         if (!HlsPlayer.isSupported()) {
@@ -1049,6 +1055,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     void getSubtitleBrightness(session).then(result => { if (alive) setBrightness(result); });
     allowDolbyAudio(true);
     allowDirectPlay(true);
+    allowNativeHls(true);
     getWatchDetail(session, item).then(async (watch) => {
       if (!alive) return;
       // The same rule Details used to show this file (#197).
@@ -1884,6 +1891,15 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     if (!active || !detail || !version || outageWait.current) return false;
     // Already starting again: the same fault reported twice, not a second failure.
     if (restartId.current) return true;
+    // An HLS stream the TV's own player failed on: play it again through hls.js (#352).
+    if (tvHlsPlayer.current && !isDirectPlay(active.plan)) {
+      clientDiagnostic("the TV's HLS player failed; starting again with hls.js", { reason });
+      if (!session.temporary) notePlaybackEvent(`TV HLS player failed, hls.js instead: ${String(reason)}`);
+      allowNativeHls(false);
+      setError("");
+      void resumeAfterOutage(sourcePosition());
+      return true;
+    }
     // A file the TV would not play as it is: play it again over HLS, before any other recovery.
     if (isDirectPlay(active.plan)) {
       clientDiagnostic("direct play failed; starting again over HLS", { reason });
