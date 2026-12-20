@@ -65,7 +65,7 @@ Set from the first TV run below. They are in `BUDGETS` at the top of the script 
 | OK on a Home card to its page drawn | 0.5 s | 0.16 to 0.26 s; the first page opened after a launch took 0.76 and 2.9 s |
 | Back from a title's page to Home | 1.0 s | 0.64 to 0.69 s (0.58 to 0.89 s) |
 | Play to first frame, direct play | 4.0 s | 1.4 to 4.1 s from the start of a file; 2.1 to 3.7 s resuming |
-| Play to first frame, HLS | 5.0 s | 7.2 to 11.8 s, **missed**, timed in the page for the only title that went over HLS (DTS audio converted, see below) |
+| Play to first frame, HLS | 5.0 s | 7.2 to 11.8 s, **missed**, timed in the page for the only title that went over HLS (DTS audio converted, see below); since #352, 3.4 to 5.8 s through the TV's own player, timed the same way ("The TV's own HLS player") |
 | Seek, direct play | 3.5 s | 2.3 to 3.0 s (1.8 to 3.8 s; one 7.7 s), when each skip opened the file again; 0.5 to 0.7 s as seeks in place, not built yet (#355) |
 | Seek, HLS | not set | not measured: no Home card went over HLS |
 | Held Down on Home, dropped frames per second | 55 | 50.6 and 51.2 (48 to 52): about 10 frames a second |
