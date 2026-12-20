@@ -640,6 +640,14 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
         ...(session.profileToken ? { "X-Profile-Token": session.profileToken } : {}),
         ...(next.plan.stream.headers ?? {})
       };
+      // Experiment (#352): the TV's own HLS player.
+      if (nativeHls && localStorage.getItem("hopper-native-hls") === "on") {
+        clientDiagnostic("native HLS", { start: startAt });
+        video.src = streamUrl;
+        video.load();
+        video.onloadedmetadata = beginNative;
+        return;
+      }
       void import("hls.js").then(({ default: HlsPlayer }) => {
         if (stateRef.current?.plan.plan_id !== next.plan.plan_id) return;
         if (!HlsPlayer.isSupported()) {
