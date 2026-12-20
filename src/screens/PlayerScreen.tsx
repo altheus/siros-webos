@@ -7,6 +7,7 @@ import { pinFocusedRailItem } from "../navigation/spatial";
 import { noteCadence, notePlan, notePlaybackEvent } from "../core/playbackSummary";
 import { frameRateLabel, nextCadence, NO_CADENCE, type Cadence } from "../core/frameRate";
 import { nextSeekStep, type SeekStep } from "../core/seekLanding";
+import { decideSeek, mountedFileRange } from "../core/seekPolicy";
 import { allowDirectPlay, isAudioOnlyFile, pickedQualityCap, pickedQualityOf, startCapKbps, type PickedQuality, recoveryFeatureOn, planSummaryDiagnostics, reportPlanSummary, type ReportedPlan, degradationCodes, elementAudioTrack, playingFileId, playingVersion, syncProgress, isDirectPlay, allowDolbyAudio, playbackServerEnd, playbackServerEndNotice, setBufferingQualityMode, selectPlaybackVersion, getMarkers, isDolbyAudio, getTrickplay, getWatchDetail, prefetchWatchDetail, playbackUrl, replanPlaybackV3, reportProgress, saveAudioPreference, saveSubtitlePreference, startPlaybackV3, startQuality, stopPlayback, stopPlaybackKeepalive, type AudioTrack, type FileMarkers, subtitleUnplayable, type PlaybackChoices, type PlaybackFailure, type PlaybackPlan, type Quality, type SubtitleInventory, type Trickplay, type WatchDetail } from "../api/playback";
 import { audioChoiceLabel } from "../components/PlaybackOptions";
 import { classifyPlaybackFailure } from "./playbackFailure";
@@ -535,6 +536,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     const step = seekStep.current;
     if (!step || step.reported == null || video.seeking || video.currentTime === step.reported) return;
     const next = nextSeekStep(step, video.currentTime, video.duration);
+    clientDiagnostic("direct play seek landed", { from: step.from, target: step.target, landed: video.currentTime, attempt: step.attempt, next });
     if (next != null) {
       seekStep.current = { ...step, attempt: step.attempt + 1, reported: undefined };
       video.currentTime = next;
@@ -1172,12 +1174,15 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     const active = stateRef.current;
     if (!video || !active) return;
     const offset = active.plan.timeline.timeline_offset_seconds;
-    const localTarget = target - offset;
-    pendingSeekTarget.current = target;
+    // As Android decides (src/core/seekPolicy): a direct-played file seeks in place within its own
+    // seekable range, rather than having Silo open it again at the target (#351).
+    const decision = decideSeek(active.plan.timeline, target, isDirectPlay(active.plan) ? mountedFileRange(video, offset) : null);
+    const localTarget = decision.kind === "native" ? decision.playerSeconds : target - offset;
     if (pendingSeekTimer.current) window.clearTimeout(pendingSeekTimer.current);
     pendingSeekTimer.current = window.setTimeout(clearPendingSeek, 6000);
     const generation = ++seekGeneration.current;
-    if (localTarget < 0 || !active.plan.timeline.can_seek_anywhere) {
+    pendingSeekTarget.current = target;
+    if (decision.kind === "reanchor") {
       setBusy(true);
       void replanPlaybackV3(session, active, "seek_reanchor", target, qualityRef.current, active.plan.selected_tracks)
         .then(next => { if (generation === seekGeneration.current) installPlan(next); })
