@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { candidatesFor, compareVersions, nextCandidate, parseTag, previousRelease } from "./release-versions.mjs";
+import { candidatesFor, compareVersions, highlight, nextCandidate, nextVersion, parseTag, previousRelease, releaseNote } from "./release-versions.mjs";
 
 const release = (tag_name, extra = {}) => ({ tag_name, draft: false, prerelease: false, ...extra });
 
@@ -67,6 +67,13 @@ describe("previousRelease", () => {
     expect(previousRelease(releases, "1.4.0", tag => tag !== "v1.3.1")?.tag_name).toBe("v1.3.0");
   });
 
+  it("with no version, finds the latest full release on the history", () => {
+    expect(previousRelease(history, null)?.tag_name).toBe("v1.2.670");
+    const releases = [release("v1.3.1"), release("v1.4.0-rc.1", { prerelease: true }), release("v1.3.0"), ...history];
+    expect(previousRelease(releases, null)?.tag_name).toBe("v1.3.1");
+    expect(previousRelease(releases, null, tag => tag !== "v1.3.1")?.tag_name).toBe("v1.3.0");
+  });
+
   it("is null when there is none", () => {
     expect(previousRelease([], "1.3.0")).toBeNull();
     expect(previousRelease([release("v1.3.0-rc.1", { prerelease: true })], "1.3.0")).toBeNull();
@@ -100,5 +107,71 @@ describe("release candidate numbering", () => {
 
   it("doesn't mistake 1.3.10's candidates for 1.3.1's", () => {
     expect(nextCandidate([release("v1.3.10-rc.3", { prerelease: true })], "1.3.1")).toBe(1);
+  });
+});
+
+describe("releaseNote", () => {
+  const body = line => `## Summary\nSomething.\n\n## Release note\n<!-- New:, Changed:, Fixed: or Breaking: -->\n${line}\n\n## What changed\n- a\n`;
+
+  it("reads each type", () => {
+    expect(releaseNote(body("Breaking: needs webOS 22 or later"))).toEqual({ kind: "breaking", text: "Needs webOS 22 or later" });
+    expect(releaseNote(body("New: secondary subtitles"))).toEqual({ kind: "new", text: "Secondary subtitles" });
+    expect(releaseNote(body("Changed: the menu opens faster"))).toEqual({ kind: "new", text: "The menu opens faster" });
+    expect(releaseNote(body("Fixed: the bitrate limit"))).toEqual({ kind: "fixed", text: "The bitrate limit" });
+    expect(releaseNote(body("None"))).toEqual({ kind: "none" });
+    expect(releaseNote(body("none."))).toEqual({ kind: "none" });
+  });
+
+  it("is case-blind about the prefix and counts an untyped line as new", () => {
+    expect(releaseNote(body("BREAKING : signs everyone out"))).toEqual({ kind: "breaking", text: "Signs everyone out" });
+    expect(releaseNote(body("A new screen"))).toEqual({ kind: "new", text: "A new screen" });
+  });
+
+  it("is null without a line", () => {
+    expect(releaseNote("## Summary\nNo release note here.")).toBeNull();
+    expect(releaseNote(body(""))).toBeNull();
+    expect(releaseNote(null)).toBeNull();
+  });
+});
+
+describe("highlight", () => {
+  it("joins the section into one paragraph, and skips None", () => {
+    expect(highlight("## Highlight\nTwo subtitle tracks\nat once.\n\n## Next\n")).toBe("Two subtitle tracks at once.");
+    expect(highlight("## Highlight\nNone\n")).toBeNull();
+    expect(highlight("## Summary\n")).toBeNull();
+  });
+});
+
+describe("nextVersion", () => {
+  it("bumps the major version for any Breaking line", () => {
+    expect(nextVersion("v1.3.4", ["fixed", "breaking", "new"])).toBe("2.0.0");
+  });
+
+  it("bumps the minor version for any New or Changed line", () => {
+    expect(nextVersion("v1.3.4", ["fixed", "new", "none"])).toBe("1.4.0");
+  });
+
+  it("bumps the patch for only Fixed and None lines", () => {
+    expect(nextVersion("v1.3.4", ["fixed", "none"])).toBe("1.3.5");
+    expect(nextVersion("1.3.0", ["none"])).toBe("1.3.1");
+  });
+
+  it("gives 1.3.0 after a commit-count release, even for fixes only", () => {
+    expect(nextVersion("v1.2.670", ["fixed"])).toBe("1.3.0");
+    expect(nextVersion("v1.2.670", ["new"])).toBe("1.3.0");
+    expect(nextVersion("v1.2.670", ["breaking"])).toBe("2.0.0");
+  });
+
+  it("counts the first release up from 0.0.0", () => {
+    expect(nextVersion("v0.0.0", ["new"])).toBe("0.1.0");
+  });
+
+  it("is null when nothing was merged", () => {
+    expect(nextVersion("v1.3.0", [])).toBeNull();
+  });
+
+  it("refuses a candidate or something that isn't a version", () => {
+    expect(() => nextVersion("v1.3.0-rc.1", ["new"])).toThrow();
+    expect(() => nextVersion("nightly", ["new"])).toThrow();
   });
 });

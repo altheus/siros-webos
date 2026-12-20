@@ -1,22 +1,29 @@
 #!/usr/bin/env node
 // Writes the draft release notes for a Hopper release (Markdown, to stdout).
 //
-//   node scripts/release-notes.mjs --version 1.3.0 [--previous v1.2.670] [--ipk name.ipk] [--prerelease] [--print-tag]
+//   node scripts/release-notes.mjs [--version 1.3.0] [--previous v1.2.670] [--ipk name.ipk] [--prerelease] [--print-tag | --print-version]
 //
-// --version is the semantic version being released, MAJOR.MINOR.PATCH (#339). The release is
-// tagged v<version>; with --prerelease it is the next release candidate, v<version>-rc.<n>,
-// numbered after the candidates already made for that version (drafts included). --print-tag
-// prints only that tag, for the Release workflow, and writes no notes.
+// The version being released is MAJOR.MINOR.PATCH (#339). Without --version the script works it
+// out from the pull requests merged since the previous full release (nextVersion in
+// release-versions.mjs): any "Breaking:" Release note line bumps the major version, else any
+// "New:" or "Changed:" line the minor, else the patch. With none merged it stops: there is nothing
+// to release. --print-version prints only that version, for the Release workflow, and writes no
+// notes. --version gives the version instead, to preview the notes for it.
+//
+// The release is tagged v<version>; with --prerelease it is the next release candidate,
+// v<version>-rc.<n>, numbered after the candidates already made for that version (drafts
+// included). --print-tag prints only that tag, for the Release workflow, and writes no notes.
 //
 // The notes list the pull requests merged into main since the previous full release: the published
-// release that is not a pre-release with the highest version below this one, on HEAD's history
-// (or the start of history for the first release). Versions are compared by number, so 1.3.0
-// follows v1.2.670, the last release numbered by commit count. Release candidates are
-// pre-releases, so a candidate's notes, and the release it becomes, cover everything since the
-// last full release. With --prerelease the notes start with a candidate banner and, from the
-// second candidate on, a link to what changed since the last one, between <!-- candidate -->
-// markers that the Promote workflow removes. Each pull request's "## Release note" section
-// (.github/pull_request_template.md) gives its line and section:
+// release that is not a pre-release with the highest version on HEAD's history, below --version
+// when it is given (or the start of history for the first release, counted up from 0.0.0).
+// Versions are compared by number, so 1.3.0 follows v1.2.670, the last release numbered by commit
+// count. Release candidates are pre-releases, so a candidate's notes, and the release it becomes,
+// cover everything since the last full release. With --prerelease the notes start with a
+// candidate banner and, from the second candidate on, a link to what changed since the last one,
+// between <!-- candidate --> markers that the Promote workflow removes. Each pull request's
+// "## Release note" section (.github/pull_request_template.md) gives its line and section:
+//   Breaking: ...             -> Breaking changes, first
 //   New: ... / Changed: ...   -> New and improved
 //   Fixed: ...                -> Fixed
 //   None                      -> Behind the scenes, under the pull request's title
@@ -29,15 +36,14 @@
 //
 // Needs the GitHub CLI (`gh`), signed in or given GH_TOKEN, and a clone with full history.
 import { execFileSync } from "node:child_process";
-import { candidatesFor, nextCandidate, previousRelease } from "./release-versions.mjs";
+import { candidatesFor, highlight, nextCandidate, nextVersion, previousRelease, releaseNote } from "./release-versions.mjs";
 
 const args = Object.fromEntries(process.argv.slice(2).reduce((pairs, arg, i, all) => {
   if (arg.startsWith("--")) pairs.push([arg.slice(2), all[i + 1] && !all[i + 1].startsWith("--") ? all[i + 1] : "true"]);
   return pairs;
 }, []));
-const version = args.version;
-if (!version) { console.error("--version is required"); process.exit(1); }
-if (!/^\d+\.\d+\.\d+$/.test(version)) { console.error(`--version must be MAJOR.MINOR.PATCH, not ${version}`); process.exit(1); }
+let version = args.version;
+if (version !== undefined && !/^\d+\.\d+\.\d+$/.test(version)) { console.error(`--version must be MAJOR.MINOR.PATCH, not ${version}`); process.exit(1); }
 const candidate = args.prerelease === "true";
 
 const run = (cmd, cmdArgs) => execFileSync(cmd, cmdArgs, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
@@ -55,19 +61,18 @@ const releases = !needsReleaseList ? [] : JSON.parse(run("gh", ["api", "--pagina
 
 // The candidates already made for this version, lowest number first; a new one is numbered after
 // them. A draft candidate counts too (a deleted one doesn't).
-const candidates = candidate ? candidatesFor(releases, version) : [];
-const tag = candidate ? `v${version}-rc.${nextCandidate(releases, version)}` : `v${version}`;
-if (args["print-tag"] === "true") {
-  process.stdout.write(`${tag}\n`);
+const tagFor = v => candidate ? `v${v}-rc.${nextCandidate(releases, v)}` : `v${v}`;
+if (version && args["print-tag"] === "true") {
+  process.stdout.write(`${tagFor(version)}\n`);
   process.exit(0);
 }
 
-// The previous release, unless given: the highest full release below this version on HEAD's
-// history. Release candidates are pre-releases, so every candidate, and the release itself, lists
-// everything since the last full release.
+// The previous release, unless given: the highest full release on HEAD's history, below this
+// version when it is given. Release candidates are pre-releases, so every candidate, and the
+// release itself, lists everything since the last full release.
 let previous = args.previous;
 if (!previous) {
-  previous = previousRelease(releases, version, tagName => isAncestor(tagName))?.tag_name ?? "";
+  previous = previousRelease(releases, version ?? null, tagName => isAncestor(tagName))?.tag_name ?? "";
   if (!previous && !releases.some(release => !release.draft)) {
     try { previous = run("git", ["describe", "--tags", "--abbrev=0", "--match", "v*", "--exclude", "*-rc.*", "HEAD"]); } catch { previous = ""; }
   }
@@ -93,51 +98,59 @@ const labelsOfIssue = number => {
   return issueLabels.get(number);
 };
 
-/** The first line of the body's "## Release note" section, without HTML comments. */
-function releaseNote(body) {
-  const section = body.replace(/<!--[\s\S]*?-->/g, "").match(/^##\s*Release note\s*$([\s\S]*?)(?=^##\s|(?![\s\S]))/im);
-  const line = section?.[1].split("\n").map(text => text.trim()).find(Boolean);
-  if (!line) return null;
-  if (/^none\.?$/i.test(line)) return { kind: "none" };
-  const typed = line.match(/^(new|changed|fixed)\s*:\s*(.+)$/i);
-  if (!typed) return { kind: "new", text: line };
-  // "New: a title …" reads as "A title …" in the notes.
-  const text = typed[2].trim();
-  return { kind: typed[1].toLowerCase() === "fixed" ? "fixed" : "new", text: text.charAt(0).toUpperCase() + text.slice(1) };
-}
-
-/** The body's "## Highlight" section as one paragraph, without HTML comments; null when absent or "None". */
-function highlight(body) {
-  const section = body.replace(/<!--[\s\S]*?-->/g, "").match(/^##\s*Highlight\s*$([\s\S]*?)(?=^##\s|(?![\s\S]))/im);
-  const text = section?.[1].split("\n").map(line => line.trim()).filter(Boolean).join(" ");
-  return text && !/^none\.?$/i.test(text) ? text : null;
-}
-
-const sections = { new: [], fixed: [], behind: [], highlights: [] };
+// Each merged pull request's kind ("breaking", "new", "fixed" or "none") decides the version, and
+// its line goes in the notes. When the version is being worked out, a pull request that can't be
+// read stops the script: skipping it could give a patch release that should have been a minor one.
+const kinds = [];
+const sections = { breaking: [], new: [], fixed: [], behind: [], highlights: [] };
 for (const number of numbers.sort((a, b) => a - b)) {
   let pr;
-  try { pr = api(`repos/${repo}/pulls/${number}`); } catch { continue; }
+  try { pr = api(`repos/${repo}/pulls/${number}`); } catch (error) {
+    if (!version) { console.error(`Couldn't read pull request #${number}: ${error.message}`); process.exit(1); }
+    continue;
+  }
   if (!pr.merged_at) continue;
   const linked = [...(pr.body ?? "").matchAll(/\b(?:Fixes|Closes|Resolves|Part of)\s+#(\d+)/gi)].map(m => Number(m[1]));
   const labels = new Set([...pr.labels.map(label => label.name), ...linked.flatMap(labelsOfIssue)]);
   const title = pr.title.replace(/\s*\(#\d+(?:,\s*#\d+)*\)\s*$/, "").trim();
   const closes = [...new Set(linked)].map(n => `#${n}`).join(", ");
   const refs = `(#${number}${closes ? `; ${closes}` : ""})`;
-  const lead = highlight(pr.body ?? "");
+  const lead = highlight(pr.body);
   if (lead) sections.highlights.push(`- ${lead} ${refs}`);
-  const note = releaseNote(pr.body ?? "");
+  const note = releaseNote(pr.body);
   if (note) {
-    if (note.kind === "fixed") sections.fixed.push(`- ${note.text} ${refs}`);
-    else if (note.kind === "none") sections.behind.push(`- ${title} ${refs}`);
-    else sections.new.push(`- ${note.text} ${refs}`);
+    kinds.push(note.kind);
+    if (note.kind === "none") sections.behind.push(`- ${title} ${refs}`);
+    else sections[note.kind].push(`- ${note.text} ${refs}`);
     continue;
   }
   const line = `- ${title} ${refs}`;
-  if (labels.has("bug")) sections.fixed.push(line);
-  else if (labels.has("enhancement") || labels.has("accessibility")) sections.new.push(line);
-  else if (/^fix\b/i.test(title)) sections.fixed.push(line);
-  else sections.behind.push(line);
+  const kind = labels.has("bug") ? "fixed"
+    : labels.has("enhancement") || labels.has("accessibility") ? "new"
+    : /^fix\b/i.test(title) ? "fixed"
+    : "none";
+  kinds.push(kind);
+  (kind === "none" ? sections.behind : sections[kind]).push(line);
 }
+
+if (!version) {
+  // The first release ever counts up from 0.0.0.
+  version = nextVersion(previous || "v0.0.0", kinds);
+  if (!version) {
+    console.error(`Nothing to release: no pull requests were merged since ${previous || "the start of history"}.`);
+    process.exit(1);
+  }
+}
+if (args["print-version"] === "true") {
+  process.stdout.write(`${version}\n`);
+  process.exit(0);
+}
+const tag = tagFor(version);
+if (args["print-tag"] === "true") {
+  process.stdout.write(`${tag}\n`);
+  process.exit(0);
+}
+const candidates = candidate ? candidatesFor(releases, version) : [];
 
 const ipk = args.ipk || `com.hopperapp.hopper_${version}_all.ipk`;
 const out = [];
@@ -152,6 +165,8 @@ if (candidate) {
   if (last) out.push(`**Changed since ${last.name || last.tag_name}:** https://github.com/${repo}/compare/${candidateRef(last)}...${tag}`, "");
   out.push("<!-- /candidate -->", "");
 }
+// What makes viewers act, or leaves some of them behind, comes before anything else.
+if (sections.breaking.length) out.push("## Breaking changes", "", ...sections.breaking, "");
 out.push("## Highlights", "");
 if (sections.highlights.length) {
   out.push("<!-- Before publishing: keep the two or three that matter most, drop the PR numbers if you like, and delete this comment. -->", "", ...sections.highlights, "");
@@ -161,7 +176,7 @@ if (sections.highlights.length) {
 if (sections.new.length) out.push("## New and improved", "", ...sections.new, "");
 if (sections.fixed.length) out.push("## Fixed", "", ...sections.fixed, "");
 if (sections.behind.length) out.push("<details><summary>Behind the scenes</summary>", "", ...sections.behind, "", "</details>", "");
-if (!numbers.length) out.push("No pull requests were merged since the previous release.", "");
+if (!kinds.length) out.push("No pull requests were merged since the previous release.", "");
 out.push(
   "## Install",
   "",

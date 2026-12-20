@@ -17,6 +17,8 @@ export const clientIdentity = {
   device: "LG webOS TV",
   /** Stamped at build time: the semantic version, MAJOR.MINOR.PATCH (#339). Sent to Silo as app_version. */
   version: __APP_VERSION__,
+  /** A development build after that version, not a release (see vite.config.ts). */
+  dev: __APP_DEV_BUILD__,
   /** The build number (the commit count), shown and kept in diagnostics, never sent to Silo. Empty without git. */
   build: __APP_BUILD__,
   /** Short commit hash of the build. Empty when built without git. */

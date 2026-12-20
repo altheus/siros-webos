@@ -5,7 +5,11 @@ Fixes #
 
 ## Release note
 <!-- One line for the release notes, written for viewers: start with "New:", "Changed:" or "Fixed:".
-     Write "None" for changes viewers will not notice (tests, docs, workflows, refactors). -->
+     Write "None" for changes viewers will not notice (tests, docs, workflows, refactors).
+     Use "Breaking:" only when the change leaves some current users behind or makes them act:
+     dropping a webOS version, needing a Silo server some users can't run, signing everyone out
+     or losing settings. This line also sets the release's version: Breaking bumps the major,
+     New or Changed the minor, Fixed or None the patch. -->
 
 ## Highlight
 <!-- Optional. If this is worth leading the release with, one or two sentences for viewers on
