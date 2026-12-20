@@ -751,6 +751,9 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
           // bandwidth before the first segment delayed the first frame on the TV.
           startLevel: 0,
           testBandwidth: false,
+          // hls.js keeps everything already played by default. A TV has about 1 GB, and a
+          // long film at a high bitrate fills it; keep 30 s behind the playhead for skips back.
+          backBufferLength: 30,
           xhrSetup: (xhr, url) => {
             // Opening here lets the segment URL get its token back; hls.js skips its own open.
             if (!xhr.readyState) xhr.open("GET", /\.m3u8(?:\?|$)/i.test(url) ? url : withPlaylistToken(url, segmentToken), true);
