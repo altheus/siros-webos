@@ -67,7 +67,7 @@ Set from the first TV run below. They are in `BUDGETS` at the top of the script 
 | Play to first frame, direct play | 4.0 s | 1.4 to 4.1 s from the start of a file; 2.1 to 3.7 s resuming |
 | Play to first frame, HLS | 5.0 s | 7.2 to 11.8 s, **missed**, timed in the page for the only title that went over HLS (DTS audio converted, see below); since #352, 3.4 to 5.8 s through the TV's own player, timed the same way ("The TV's own HLS player") |
 | Seek, direct play | 3.5 s | 2.3 to 3.0 s (1.8 to 3.8 s; one 7.7 s), when each skip opened the file again; 0.5 to 0.7 s as seeks in place, not built yet (#355) |
-| Seek, HLS | not set | not measured: no Home card went over HLS |
+| Seek, HLS | 8.0 s | 4.8 s (1.8 to 7.4 s, 15 skips), through the TV's own player, measured later ("HLS seeks") |
 | Held Down on Home, dropped frames per second | 55 | 50.6 and 51.2 (48 to 52): about 10 frames a second |
 | Held Right along a row, dropped frames per second | 25 | 15.6 and 17.1 (15 to 18) |
 
@@ -80,6 +80,14 @@ LG 50UQ9000PSD (webOS 22), 2026-12-20, a development build of `main` after 1.2.6
 - **Skips forward in a direct-played file opened it again.** The plan says `can_seek_anywhere: false`, so each skip was a `seek_reanchor` replan, and the reopened file started from the keyframe before the target: one skip landed behind where it began ("+0 s" and "-2 s" in the runs). Android seeks in place within the file's seekable range; Hopper does not yet (#351, player fix in #355). The script also read the start of a skip too late, after the player had seeked, and now reads it at the key press.
 - **Holding Down on Home** drops about five of every six frames, with 1.0 to 1.7 s of long tasks over ten moves. Holding Right is smooth by comparison (#353).
 - **Held keys go inside the page on a TV.** Sent with the inspector's `Input.dispatchKeyEvent` every 80 ms, webOS 22 stopped answering after a few repeats and the connection stalled, so the script now dispatches held keys in the page there (single presses still go through `Input`). The held-key numbers above were taken that way.
+
+### HLS seeks
+
+LG 50UQ9000PSD (webOS 22), 2026-12-21, `main` after #364 and #366 (`74e08f0`), the same server. A film Silo streamed as `server_remux_hls` (audio converted), played through the TV's own HLS player from Continue Watching, with 15 skips forward over four runs (#365).
+
+- **Every skip forward was a `seek_reanchor` replan.** `decideSeek` (`src/core/seekPolicy.ts`) reads Silo's seek window, not what is buffered, and these plans don't give a complete one, so Silo starts the stream again at the target. Playback moved again after 1.8 to 7.4 s, median 4.8 s; the budget, 8.0 s, sits just above the slowest.
+- **The new stream's clock starts again near 0,** so the jump a replanned skip reports is read from the seek bar (`aria-valuenow`, the title's own time) rather than the video's clock. The skips landed 30 s on (+28 to +31 s).
+- The same skips through hls.js on a fixed 720p rung (`server_transcode_hls`, E-AC-3 copied) seeked in place: 0.9 s forward and 0.8 s for 10 s back, and 2.7 s for 70 s back, past the 30 s hls.js keeps (#362).
 
 ## Home navigation
 
