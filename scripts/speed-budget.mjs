@@ -517,7 +517,9 @@ async function playOnce(spec, run) {
       for (let i = 0; i < options.seeks; i++) {
         // Checked before each wait as well as each skip: nothing plays to the end, and a skip
         // towards the end would mark the title watched or open Up Next.
-        const left = await tv.evaluate("(function () { var v = document.querySelector('.player-shell video') || document.querySelector('video'); return v && isFinite(v.duration) ? v.duration - v.currentTime : null; })()");
+        // The seek bar first: it has the title's length from its details, where the TV's own HLS
+        // player reports Infinity for a playlist Silo is still writing (#365).
+        const left = await tv.evaluate("(function () { var s = document.querySelector('.player-shell [role=slider][aria-valuemax]'); var max = s ? Number(s.getAttribute('aria-valuemax')) : NaN; var now = s ? Number(s.getAttribute('aria-valuenow')) : NaN; if (isFinite(max) && max > 0 && isFinite(now)) return max - now; var v = document.querySelector('.player-shell video') || document.querySelector('video'); return v && isFinite(v.duration) ? v.duration - v.currentTime : null; })()");
         if (left == null || left < 180) { notes.push(`Card ${spec}: seeks skipped, ${left == null ? "the stream's length is unknown" : "under 3 minutes are left"}.`); break; }
         await sleep(3000);
         await arm();
