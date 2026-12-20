@@ -59,11 +59,6 @@ const MAX_OUTAGE_RESTARTS = 3;
 const STREAM_FAILURE_WINDOW_MS = 60000;
 
 /** `url` with one query parameter added (or replaced). */
-/** Whether a plan's stream is HLS (hls.js or the TV's own HLS player) rather than a file. */
-function isHls(plan: { stream: { protocol: string; mime_type?: string | null } }, streamUrl: string) {
-  return plan.stream.protocol.toLowerCase() === "hls" || /mpegurl/i.test(plan.stream.mime_type ?? "") || /\.m3u8(?:\?|$)/i.test(streamUrl);
-}
-
 function withQueryParam(url: string, name: string, value: string) {
   const parsed = new URL(url, window.location.href);
   parsed.searchParams.set(name, value);
@@ -646,14 +641,8 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     //   playlist's EXT-X-START (0.001 s) and seeks there.
     const requestedStart = next.plan.timeline.player_start_seconds;
     const startAt = requestedStart > playThroughSeconds ? requestedStart : 0;
-    // Direct play starts at the position with a media fragment (#350), so the TV opens the file
-    // there; a seek after loading cost seconds on webOS 22. Where the fragment was ignored the
-    // clock still reads 0 once the file has loaded, and the start falls back to a seek.
-    const fragmentStart = startAt > 0 && !isHls(next.plan, streamUrl);
     const beginNative = () => {
-      const opened = video.currentTime;
-      if (startAt > 0 && !(fragmentStart && opened > 0.5)) video.currentTime = startAt;
-      if (fragmentStart) clientDiagnostic("direct play start", { startAt, opened, seeked: !(opened > 0.5) });
+      if (startAt > 0) video.currentTime = startAt;
       // Direct play of a chosen track (#265): Silo sent the file as it is, so turn the track on here.
       if (isDirectPlay(next.plan) && !enableAudioTrack(video, next.plan.selected_tracks.audio?.index)) {
         const tracks = playingAudioTracks.current;
@@ -663,9 +652,9 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
       }
       void video.play().catch(() => setHud(true));
     };
-    const isHlsPlan = isHls(next.plan, streamUrl);
+    const isHls = next.plan.stream.protocol.toLowerCase() === "hls" || /mpegurl/i.test(next.plan.stream.mime_type ?? "") || /\.m3u8(?:\?|$)/i.test(streamUrl);
     const nativeHls = video.canPlayType("application/vnd.apple.mpegurl") !== "";
-    if (isHlsPlan) {
+    if (isHls) {
       const headers: Record<string, string> = {
         Authorization: `Bearer ${session.accessToken}`,
         ...(session.profileId ? { "X-Profile-Id": session.profileId } : {}),
@@ -747,8 +736,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
       // Direct play, and the progressive MP4 Silo makes of an audio-only file (#280): the TV's player
       // fetches the file itself and cannot send headers, so the access token goes in the server's
       // `token` parameter (see allowDirectPlay).
-      const src = session.accessToken ? withQueryParam(streamUrl, "token", session.accessToken) : streamUrl;
-      video.src = fragmentStart ? `${src}#t=${startAt.toFixed(3)}` : src;
+      video.src = session.accessToken ? withQueryParam(streamUrl, "token", session.accessToken) : streamUrl;
       video.load();
       video.onloadedmetadata = beginNative;
     }
