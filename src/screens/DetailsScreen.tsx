@@ -8,6 +8,8 @@ import { CastSection, FactsSection, TrailersSection, factsFor, useDetailExtras }
 import { PlaybackOptionsDialog, PlaybackSummary, useWatchDetail } from "../components/PlaybackOptions";
 import { ChaptersIcon, GearIcon, MoreIcon, PlayIcon, RestartIcon, WatchlistIcon } from "../components/icons";
 import { MediaRail } from "../components/MediaRail";
+import { HeroFacts } from "../components/HeroFacts";
+import { titleFacts } from "../core/heroMetadata";
 import { ExpandableOverview } from "../components/ExpandableOverview";
 import { useMetadataAiOnView } from "./useMetadataAiOnView";
 import { DefaultArtwork } from "../components/ArtworkImage";
@@ -52,20 +54,6 @@ function audiobookDuration(detail: SiloItem) {
   const hours = Math.floor(seconds / 3600);
   const minutes = Math.floor((seconds % 3600) / 60);
   return hours ? `${hours}h ${minutes}m` : `${minutes}m`;
-}
-
-function runtimeLabel(minutes?: number) {
-  if (!minutes || minutes <= 0) return "";
-  const hours = Math.floor(minutes / 60);
-  const rest = minutes % 60;
-  return hours ? (rest ? `${hours}h ${rest}m` : `${hours}h`) : `${rest}m`;
-}
-
-function typeLabel(type?: string) {
-  if (type === "Movie") return "Movie";
-  if (type === "AudioBook") return "Audiobook";
-  if (type === "Episode") return "Episode";
-  return type ?? "";
 }
 
 export function DetailsScreen({ session, item, onPlay, onOpenSimilar, onOpen, onOpenBoxSet, restoreCastIndex, onOpenPerson, onPlayExtra, onWatchParty }: Props) {
@@ -300,11 +288,8 @@ export function DetailsScreen({ session, item, onPlay, onOpenSimilar, onOpen, on
   const [logoFailed, setLogoFailed] = useState(false);
   const [activeButton, setActiveButton] = useState<string | null>(null);
   useEffect(() => setLogoFailed(false), [detail.LogoUrl]);
-  const rating = detail.ImdbRating ?? detail.TmdbRating;
-  const facts = [detail.ProductionYear ? String(detail.ProductionYear) : "", runtimeLabel(detail.RuntimeMinutes), rating ? `★ ${rating.toFixed(1)}` : ""].filter(Boolean);
   const directorCredit = extras?.crew.filter(member => member.role?.toLowerCase() === "director").slice(0, 2).map(member => member.name).filter(Boolean).join(", ") || "";
   const advisory = advisoryAgeShown() ? advisoryBadge(detail.AdvisoryAge, detail.AdvisorySource) : undefined;
-  const tokens = [typeLabel(detail.Type), ...(detail.Genres ?? []).slice(0, 2)].filter(Boolean);
   const relatedTitle = detail.Type === "Movie" ? "Related Movies" : "Related";
   const hideEpisodeOverview = hidesEpisodeOverview(detail, spoilerPreferences);
   const hideEpisodeBackdrop = hidesEpisodeImage(detail, spoilerPreferences, detail.BackdropIsEpisodeStill);
@@ -328,13 +313,11 @@ export function DetailsScreen({ session, item, onPlay, onOpenSimilar, onOpen, on
         {audiobook ? <h1>{detail.Name}</h1> : logo && !logoFailed ? (
           <img className="details-logo" src={logo} alt={detail.Name} onError={() => setLogoFailed(true)} />
         ) : <h1>{detail.Name}</h1>}
-        {!audiobook ? <div className="details-facts">
-          {detail.ContentRating ? <span className="details-rating-chip">{detail.ContentRating}</span> : null}
-          {advisory ? <span className="details-rating-chip">{advisory}</span> : null}
-          {tokens.map(token => <span key={token}>{token}</span>)}
-          {facts.map(fact => <span key={fact}>{fact}</span>)}
-          {canResume ? <ResumeProgress position={position} duration={duration} /> : null}
-        </div> : null}
+        {!audiobook ? (
+          <HeroFacts chips={[detail.ContentRating?.trim() ?? "", advisory ?? ""].filter(Boolean)} facts={titleFacts(detail)}>
+            {canResume ? <ResumeProgress position={position} duration={duration} /> : null}
+          </HeroFacts>
+        ) : null}
         {!audiobook && extras?.tagline ? <div className="details-tokens">{extras.tagline}</div> : null}
         {audiobook ? <div className="audiobook-detail-metadata">{[detail.AudiobookAuthorNames ?? detail.Author, (detail.AudiobookNarratorNames ?? detail.Narrator) ? `Narrated by ${detail.AudiobookNarratorNames ?? detail.Narrator}` : "", audiobookDuration(detail)].filter(Boolean).join(" · ")}</div> : null}
         {audiobook && detail.Publisher ? <div className="audiobook-detail-publisher">{detail.Publisher}</div> : null}

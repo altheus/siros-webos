@@ -11,8 +11,10 @@ import { CastSection, FactsSection, TrailersSection, factsFor, useDetailExtras }
 import { PlaybackOptionsDialog, PlaybackSummary, useWatchDetail } from "../components/PlaybackOptions";
 import { GearIcon, MoreIcon, PlayIcon, RestartIcon, WatchlistIcon, TranslateIcon } from "../components/icons";
 import { MediaRail } from "../components/MediaRail";
+import { HeroFacts } from "../components/HeroFacts";
+import { seriesEpisodeFacts, titleFacts, titleRatings } from "../core/heroMetadata";
 import { ExpandableOverview } from "../components/ExpandableOverview";
-import { anchorOf, combinedOverview, episodeCount, rangeEnd, rangeSuffix } from "../core/episodeRange";
+import { anchorOf, combinedOverview, episodeCount, rangeSuffix } from "../core/episodeRange";
 import { claimAutoTranslation, hasMachineTranslatedOverview, releaseAutoTranslation, runDescriptionTranslation } from "../core/descriptionTranslation";
 import { useMetadataAiOnView } from "./useMetadataAiOnView";
 import { ArtworkImage } from "../components/ArtworkImage";
@@ -29,7 +31,7 @@ import { RatingStars } from "../components/RatingStars";
 import { LoadingState } from "../components/LoadingState";
 import { ResumeProgress } from "../components/ResumeProgress";
 import { hidesEpisodeImage, hidesEpisodeOverview, useEpisodeSpoilerPreferences } from "../core/episodeSpoilers";
-import { airDateLabel, episodeLabel, labelsByAirDate } from "../core/episodeLabel";
+import { episodeLabel, labelsByAirDate } from "../core/episodeLabel";
 
 type Props = {
   session: Session;
@@ -349,7 +351,6 @@ export function SeriesScreen({ session, series, initialEpisode, onPlayEpisode, o
   const displayDetail = lastDetailRef.current;
   useEffect(() => setChoices({}), [target?.Id]);
   const logo = mediaLogoUrl(session, show);
-  const rating = show.ImdbRating ?? show.TmdbRating;
   const seasonCount = show.SeasonCount ?? seasons.filter(season => seasonNumber(season) > 0).length;
   /** The series' own description: Android TV's translateDescription, as on Details. */
   async function translateSeries() {
@@ -435,13 +436,7 @@ export function SeriesScreen({ session, series, initialEpisode, onPlayEpisode, o
     : hasMachineTranslatedOverview(show.MachineTranslatedFields) && translation !== "translating");
   const showTranslateButton = !focusedEpisode && Boolean(show.PendingTranslationLanguage) && (onView === "button" || translation !== "idle");
   const advisory = advisoryAgeShown() ? advisoryBadge(show.AdvisoryAge, show.AdvisorySource) : undefined;
-  const metaTokens = [
-    focusedEpisode
-      ? [focusedEpisode.ParentIndexNumber === 0 ? "Specials" : `Season ${focusedEpisode.ParentIndexNumber}`, airDateLabel(focusedEpisode.EpisodeLabels, focusedEpisode.AirDate) ? "" : rangeEnd(focusedEpisode) != null ? `Episodes ${focusedEpisode.IndexNumber}–${rangeEnd(focusedEpisode)}` : `Episode ${focusedEpisode.IndexNumber ?? ""}`].filter(Boolean).join(" · ")
-      : ["TV Show", ...(show.Genres ?? []).slice(0, 2)].filter(Boolean).join(" · "),
-    focusedEpisode ? [airDate(focusedEpisode), runtime(focusedEpisode.RuntimeMinutes)].filter(Boolean).join(" · ")
-      : [show.ProductionYear ? String(show.ProductionYear) : "", seasonCount ? `${seasonCount} ${seasonCount === 1 ? "Season" : "Seasons"}` : ""].filter(Boolean).join(" · ")
-  ].filter(Boolean);
+  const heroFacts = focusedEpisode ? seriesEpisodeFacts(focusedEpisode, titleRatings(show)) : titleFacts(show, seasonCount);
   const heroBackdrop = backdropUrl(session, show);
 
   function selectMode(next: string) {
@@ -511,13 +506,9 @@ export function SeriesScreen({ session, series, initialEpisode, onPlayEpisode, o
           {logo && !logoFailed ? (
             <img className="details-logo" src={logo} alt={show.Name} onError={() => setLogoFailed(true)} />
           ) : <h1>{show.Name}</h1>}
-          <div className="details-facts">
-            {show.ContentRating ? <span className="details-rating-chip">{show.ContentRating}</span> : null}
-            {advisory ? <span className="details-rating-chip">{advisory}</span> : null}
-            {metaTokens.map(token => <span key={token}>{token}</span>)}
-            {rating ? <span>{`★ ${rating.toFixed(1)}`}</span> : null}
+          <HeroFacts chips={[show.ContentRating?.trim() ?? "", advisory ?? ""].filter(Boolean)} facts={heroFacts}>
             {target && resume > 0 ? <ResumeProgress position={resume} duration={(target.RunTimeTicks ?? 0) / 10_000_000} /> : null}
-          </div>
+          </HeroFacts>
           {/* The slot keeps its height with no overview, so the buttons and the episode row never move. */}
           <div className="series-overview-slot">
             {synopsis ? <ExpandableOverview className="series-overview" preview={synopsis} text={overviewText} title={focusedEpisode?.Name ?? show.Name} /> : null}
