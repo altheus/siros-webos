@@ -4,9 +4,14 @@ export const LOCAL_SETTINGS_STORAGE = "silo-webos-local-settings";
 export type IntroSkipMode = "never" | "ask" | "always";
 export type MarkerAction = "ignore" | "offer" | "skip";
 
-export function markerAction(kind: "intro" | "credits" | "recap", introMode: IntroSkipMode, autoSkipCredits: boolean): MarkerAction {
+/**
+ * What the player does with a marker range. Auto-skip recaps (`playback.auto_skip_recap`, #334) skips
+ * a recap with no pill, as Android TV does; off, it is offered like credits.
+ */
+export function markerAction(kind: "intro" | "credits" | "recap", introMode: IntroSkipMode, autoSkipCredits: boolean, autoSkipRecap = false): MarkerAction {
   if (kind === "intro") return introMode === "never" ? "ignore" : introMode === "always" ? "skip" : "offer";
   if (kind === "credits" && autoSkipCredits) return "skip";
+  if (kind === "recap" && autoSkipRecap) return "skip";
   return "offer";
 }
 

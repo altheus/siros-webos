@@ -466,6 +466,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
   const [markers, setMarkers] = useState<FileMarkers | null>(null);
   const [introSkipMode, setIntroSkipMode] = useState<"never" | "ask" | "always">("ask");
   const [autoSkipCredits, setAutoSkipCredits] = useState(false);
+  const [autoSkipRecap, setAutoSkipRecap] = useState(false);
   const [autoPlayNext, setAutoPlayNext] = useState(true);
   const [nextUpSeconds, setNextUpSeconds] = useState(DEFAULT_NEXT_UP_PROMPT_SECONDS);
   // `playback.next_up_enabled` (server settings revision 33; silo-apple #1219): Off plays an episode to
@@ -1131,6 +1132,8 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     // Next Up Off is read on its own: a server older than the key refuses any read that names it (422),
     // which would lose every player setting. Refused or unanswered leaves Next Up on, as tvOS does.
     getEffectiveSettings(session, ["playback.next_up_enabled"]).then(settings => { if (alive) setNextUpSetting(settings.get("playback.next_up_enabled")?.value); }).catch(() => undefined);
+    // Auto-skip recaps (#334) is read on its own too, so a server without it can't lose the rest.
+    getEffectiveSettings(session, ["playback.auto_skip_recap"]).then(settings => { if (alive) setAutoSkipRecap(settings.get("playback.auto_skip_recap")?.value === true); }).catch(() => undefined);
     // Settings never block the stream: they apply whenever they land, while /playback/start
     // goes out as soon as /watch resolves (usually instantly, cached from Details).
     getEffectiveSettings(session, ["playback.buffering_quality_mode", "playback.intro_skip_mode", "playback.auto_skip_credits", "playback.auto_play_next", "playback.next_up_prompt_seconds", "playback.subtitle_appearance", "catalog.hide_unwatched_episode_overviews", "catalog.hide_unwatched_episode_images", "player.video_skip_back_seconds", "player.video_skip_forward_seconds"]).catch(() => new Map()).then((settings) => {
@@ -1550,7 +1553,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
       return;
     }
     const eligible = ranges.filter(candidate => candidate.kind !== "preview"
-      && markerAction(candidate.kind as PillKind, introSkipMode, autoSkipCredits) !== "ignore"
+      && markerAction(candidate.kind as PillKind, introSkipMode, autoSkipCredits, autoSkipRecap) !== "ignore"
       && !resolvedMarkers.current.has(rangeKey(candidate)));
     const offer = skipOfferAt(eligible, position, expiredMarkers.current);
     const key = offer?.key ?? null;
@@ -1570,7 +1573,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     const kind = offer.range.kind as PillKind;
     const bounds = { start: offer.range.start, end: offer.range.end };
     // A party never skips on its own: each member would seek alone. The pill asks the room instead.
-    const action = partyRef.current ? "offer" : markerAction(kind, introSkipMode, autoSkipCredits);
+    const action = partyRef.current ? "offer" : markerAction(kind, introSkipMode, autoSkipCredits, autoSkipRecap);
     if (action === "skip") {
       if (!autoSkippedMarkers.current.has(key)) {
         autoSkippedMarkers.current.add(key);
@@ -1584,7 +1587,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     const seconds = offer.returned ? null : heldPillSeconds.current.get(key) ?? SKIP_PROMPT_SECONDS;
     heldPillSeconds.current.delete(key);
     setPill({ kind, key, label, secondsRemaining: seconds, ...bounds });
-  }, [markers, position, scrubPreview, playerSettingsLoaded, introSkipMode, autoSkipCredits, seekToPosition, pill?.key, pill?.undo]);
+  }, [markers, position, scrubPreview, playerSettingsLoaded, introSkipMode, autoSkipCredits, autoSkipRecap, seekToPosition, pill?.key, pill?.undo]);
 
   function selectPill() {
     const current = ui.current.pill;
