@@ -326,6 +326,11 @@ function focusElement(element: HTMLElement) {
     return;
   }
   if (element.closest(".library-screen, .home-rails")) return;
+  // Settings rows slide into view above the caption bar (#334), as grids do.
+  if (element.closest(".settings-pane-body")) {
+    keepInViewVertically(element);
+    return;
+  }
   if (element.closest(".library-grid")) {
     keepInViewVertically(element);
     return;

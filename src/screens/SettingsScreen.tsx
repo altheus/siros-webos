@@ -1479,6 +1479,8 @@ export function SettingsScreen({
       case "playback.max_bitrate_kbps": return qualityDescription(settingValue("playback.preferred_quality"), settingValue("playback.max_bitrate_kbps"));
       case "playback.buffering_quality_mode":
       case "playback-learned-limit": return "What Silo does on Auto when playback keeps buffering. Silo always asks before lowering a quality you picked.";
+      case "playback-connection-speed": return "Measures how fast this TV reaches your server. Auto uses it to choose a quality.";
+      case "playback.audio_language": return "Used to pick a matching audio track when one is available.";
       case "playback.auto_play_next":
       case "playback.next_up_prompt_seconds": return "What happens when an episode ends.";
       case "player.resume_rewind_seconds": return "Skips back when you return to a partly watched title.";
