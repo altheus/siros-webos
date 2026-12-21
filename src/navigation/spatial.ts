@@ -979,11 +979,11 @@ export function installSpatialNavigation() {
     }
 
     // The hero's stops above the buttons, top to bottom (Android TV: Up from the action row): the
-    // overview, "Translate description" when the server offers it, and the profile's star rating
-    // (#180). Up and Down walk this chain; Up from the buttons enters it at the bottom.
+    // overview (only when its text is cut off, #325), "Translate description" when the server
+    // offers it, and the profile's star rating (#180). Up and Down walk this chain; Up from the buttons enters it at the bottom.
     const hero = current.closest<HTMLElement>(".details-shell, .series-screen");
     const heroStops = hero
-      ? [".overview-button", ".details-translate", ".rating-stars"]
+      ? [".overview-button[data-tv-focusable]", ".details-translate", ".rating-stars"]
         .map(selector => hero.querySelector<HTMLElement>(`.details-content ${selector}, .series-copy ${selector}`))
         .filter((stop): stop is HTMLElement => stop != null)
       : [];
