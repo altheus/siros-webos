@@ -4882,7 +4882,19 @@ body {
 
 /* #334: the pane scrolls above Android TV's caption bar, which reserves two lines. */
 .settings-pane { display: flex; flex-direction: column; min-width: 0; height: 100%; overflow: hidden; }
-.settings-pane-body { flex: 1; min-height: 0; overflow-y: auto; padding-bottom: 40px; scrollbar-width: none; }
+.settings-pane-split { display: flex; flex: 1; min-height: 0; }
+.settings-pane-body { flex: 1; min-width: 0; min-height: 0; overflow-y: auto; padding-bottom: 40px; scrollbar-width: none; }
+/* #334: Android TV's docked subtitle preview, beside the Subtitles rows and never scrolled with them. */
+.subtitle-preview-dock { flex: none; width: 400px; align-self: flex-start; margin: 52px 0 0 24px; padding: 18px; border-radius: 18px; background: rgba(255,255,255,.045); border: 1px solid rgba(255,255,255,.068); box-shadow: inset 0 1px 0 rgba(255,255,255,.09); }
+.subtitle-preview-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px; }
+.subtitle-preview-chips { display: flex; }
+.subtitle-preview-chips > span { margin-right: 6px; padding: 0 10px; border-radius: 9px; background: rgba(255,255,255,.08); font-size: 1.25rem; line-height: 32px; color: rgba(255,255,255,.62); }
+.subtitle-preview-chips > span.is-selected { background: rgba(255,255,255,.18); color: #F4F4F7; font-weight: calc(600 + var(--font-weight-boost)); }
+.subtitle-preview-head strong { font-size: 1.25rem; color: rgba(255,255,255,.62); font-weight: calc(600 + var(--font-weight-boost)); }
+.subtitle-preview-frame { display: flex; flex-direction: column; justify-content: flex-end; align-items: center; height: 198px; padding: 12px 12px 14px; border-radius: 14px; background: linear-gradient(135deg, #3E4452, #14161D 55%, #0A0B0F); text-align: center; }
+.subtitle-preview-frame.is-top { justify-content: flex-start; }
+.subtitle-preview-frame.is-lower-third { padding-bottom: 44px; }
+.subtitle-preview-frame > span { padding: 2px 8px; border-radius: 4px; line-height: 1.3; }
 .settings-pane-body::-webkit-scrollbar { display: none; }
 .settings-caption-bar { flex: none; max-width: 1080px; min-height: 89px; /* two 36px lines, the padding and the border */ margin: 0; padding-top: 16px; border-top: 1px solid rgba(255,255,255,.09); font-size: 1.75rem; line-height: 36px; color: rgba(255,255,255,.62); }
 .settings-pane-header { display: flex; align-items: center; gap: 24px; margin-bottom: 28px; }
@@ -4891,7 +4903,6 @@ body {
 .settings-pane-tile { display: grid; place-items: center; flex: none; width: 72px; height: 72px; border: 1px solid rgba(255,255,255,.09); border-radius: 18px; background: rgba(255,255,255,.045); }
 .settings-pane-tile .settings-glyph { width: 36px; height: 36px; }
 .settings-group { display: grid; gap: 8px; max-width: 1080px; margin-bottom: 28px; }
-.settings-nested { display: grid; gap: 12px; margin: 4px 0 0 28px; padding: 12px; border-radius: 20px; background: rgba(255,255,255,.025); border: 1px solid rgba(255,255,255,.07); }
 .settings-group h3 { margin: 16px 0 4px; padding-left: 24px; font-size: 1.75rem; line-height: 36px; font-weight: calc(600 + var(--font-weight-boost)); letter-spacing: 2px; text-transform: uppercase; color: rgba(255,255,255,.62); }
 
 .settings-pane .option-row,
@@ -5959,10 +5970,6 @@ html[data-poster-size="large"] .rail-track.wide-rail { grid-auto-columns: clamp(
   animation: app-notice-in 200ms ease-out;
 }
 @keyframes app-notice-in { from { opacity: 0; } to { opacity: 1; } }
-
-/* Subtitle brightness (#262): the preview names the range it stands for. */
-.subtitle-brightness-preview { position: relative; }
-.subtitle-preview-range { position: absolute; top: 14px; left: 18px; font-size: 1.25rem; color: rgba(255,255,255,.6); }
 
 /* Change Account (#181): servers on the left, the focused server's accounts on the right. */
 .change-account-card { width: min(1180px, 90vw); }
