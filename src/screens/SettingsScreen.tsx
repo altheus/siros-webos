@@ -1,6 +1,7 @@
 import { deviceCaptioningAppearance, getSubtitleMatchesDevice, setSubtitleMatchesDevice } from "../platform/captions";
 import { setTitleArtEnabled } from "../core/titleArt";
 import { setThemeMusicPreferences } from "../core/themeMusic";
+import { nextEpisodeMode, nextEpisodeWrites, segmentStep, themeMusicMode, themeMusicWrites, type NextEpisodeMode, type ThemeMusicMode } from "../core/settingsModes";
 import { ProfileAvatar } from "../components/TopNav";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { playbackSummaryLines } from "../core/playbackSummary";
@@ -108,8 +109,6 @@ function mirrorForPlayer(entries: Iterable<[string, unknown]>) {
 }
 
 const USE_PROFILE = "use_profile_setting";
-/** Show Next Up's Off choice: `playback.next_up_enabled` false, offered where the server has the key. */
-const NEXT_UP_OFF = "next_up_off";
 /**
  * Keys newer servers added. An older server refuses a read that names a key it doesn't know (422),
  * which would fail every setting in that read, so each is read on its own once the contract has it.
@@ -759,39 +758,6 @@ export function SettingsScreen({
     }
   }
 
-  /**
-   * Show Next Up with Off first, as on tvOS (silo-apple #1219), where the server has
-   * `playback.next_up_enabled`. Off writes that key; a time writes it on and the time, so a profile's
-   * Off can't hide this TV's choice. Use Profile Setting clears both. An older server keeps the
-   * plain list of times.
-   */
-  function openNextUpPicker() {
-    const seconds = definitions.get("playback.next_up_prompt_seconds")!;
-    const enabled = definitions.get("playback.next_up_enabled");
-    if (!enabled) { activate(seconds); return; }
-    const key = seconds.key;
-    const both = layered(key) && layered(enabled.key);
-    const lead: Choice[] = both ? [{ label: "Use profile setting", value: USE_PROFILE }] : [];
-    const choices: Choice[] = [...lead, { label: "Off", value: NEXT_UP_OFF, detail: "Episodes play to the end, then the player closes." }, ...choicesFor(seconds, contract!, values.get(key))];
-    const overridden = isDeviceOverridden(key) || isDeviceOverridden(enabled.key);
-    setPicker({
-      title: pickerTitle(key),
-      choices,
-      current: both && !overridden ? USE_PROFILE : values.get(enabled.key) === false ? NEXT_UP_OFF : values.get(key),
-      returnKey: key,
-      onPick: value => {
-        setPicker(null);
-        refocus(key);
-        // Each second write waits for the first, so a refused first write leaves both as they were.
-        if (value === USE_PROFILE) { void useProfileSetting(enabled.key).then(cleared => { if (cleared) void useProfileSetting(key); }); return; }
-        if (value === NEXT_UP_OFF) { void savePlaybackSetting(enabled, false); return; }
-        void savePlaybackSetting(enabled, true).then(async turnedOn => {
-          if (turnedOn && !(await savePlaybackSetting(seconds, value))) setError("Next Up is on, but the new time wasn't saved. Try again.");
-        });
-      }
-    });
-  }
-
   function openLocalPicker(key: string, title: string, choices: Choice[]) {
     setPicker({ title, choices, current: settingValue(key), returnKey: key, onPick: value => { setPicker(null); const definition = definitions.get(key); if (definition) void savePlaybackSetting(definition, value); refocus(key); } });
   }
@@ -895,6 +861,87 @@ export function SettingsScreen({
     return toggleRow(key, label, checked, () => { const definition = definitions.get(key); if (definition) void savePlaybackSetting(definition, !checked); else void savePlaybackSetting({ key, label, value_schema: { type: "boolean" } } as SettingDefinition, !checked); });
   }
 
+  /**
+   * Android TV's inline pill row (`TvSettingsSegmentedRow`, #334) for a choice of two to four.
+   * Left and Right change the choice and stop at the ends (Left on the first goes back to the
+   * rail); OK steps forward and wraps; the pointer picks a pill directly.
+   */
+  function segmentedRow<T extends string>(key: string, label: string, options: Array<{ label: string; value: T }>, selected: T, onSelect: (value: T) => void) {
+    const index = Math.max(0, options.findIndex(option => option.value === selected));
+    const pick = (to: number | null) => { if (to != null && to !== index) onSelect(options[to].value); };
+    return (
+      <button
+        key={key}
+        data-tv-focusable="true"
+        data-setting-key={key}
+        className="option-row settings-row settings-segmented"
+        aria-label={`${label}: ${options[index]?.label ?? ""}`}
+        onKeyDown={event => {
+          if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+          const to = segmentStep(index, options.length, event.key === "ArrowLeft" ? "left" : "right");
+          if (to == null) return;
+          event.preventDefault();
+          event.stopPropagation();
+          pick(to);
+        }}
+        onClick={event => {
+          const pill = (event.target as HTMLElement).closest<HTMLElement>("[data-segment]");
+          pick(pill ? Number(pill.dataset.segment) : segmentStep(index, options.length, "ok"));
+        }}
+      >
+        <span>{label}</span>
+        <span className="settings-segments" aria-hidden="true">
+          {options.map((option, at) => <span key={option.value} data-segment={at} className={at === index ? "is-selected" : undefined}>{option.label}</span>)}
+        </span>
+      </button>
+    );
+  }
+
+  /** Writes each key in turn; a refused write leaves the rest as they were. */
+  async function saveInTurn(writes: Array<[string, unknown]>) {
+    for (const [key, value] of writes) {
+      const definition = definitions.get(key) ?? ({ key, label: key, value_schema: { type: "boolean" } } as SettingDefinition);
+      if (!(await savePlaybackSetting(definition, value))) return;
+    }
+  }
+
+  /**
+   * Use Profile Setting for every layered key in `keys` this TV overrides; nothing when none is.
+   * The row goes once they are cleared, so focus moves to the control above it (`controlKey`) first.
+   */
+  function useProfileRow(rowKey: string, controlKey: string, keys: string[]) {
+    const overridden = keys.filter(key => layered(key) && isDeviceOverridden(key));
+    if (!overridden.length) return null;
+    return valueRow(rowKey, "Use Profile Setting", "", () => void (async () => {
+      document.querySelector<HTMLElement>(`[data-setting-key='${controlKey}']`)?.focus();
+      for (const key of overridden) if (!(await useProfileSetting(key))) return;
+    })());
+  }
+
+  /** An enum setting as pills, with Use Profile Setting under it while this TV overrides it. */
+  function enumPills(key: string, label: string) {
+    const definition = definitions.get(key);
+    if (!definition || !contract) return null;
+    const options = choicesFor(definition, contract, values.get(key)).map(choice => ({ label: choice.label, value: String(choice.value) }));
+    return <>
+      {segmentedRow(key, label, options, String(settingValue(key)), value => void savePlaybackSetting(definition, value))}
+      {useProfileRow(`use-profile-${key}`, key, [key])}
+    </>;
+  }
+
+  /** Next episode: Auto-play / Ask / Off, as Android TV. Off only where the server has next_up_enabled. */
+  function renderNextEpisode() {
+    const offSupported = definitions.has("playback.next_up_enabled");
+    const mode = nextEpisodeMode(settingValue("playback.next_up_enabled") !== false, Boolean(settingValue("playback.auto_play_next")), offSupported);
+    const options: Array<{ label: string; value: NextEpisodeMode }> = [{ label: "Auto-play", value: "autoplay" }, { label: "Ask", value: "ask" }];
+    if (offSupported) options.push({ label: "Off", value: "off" });
+    return <>
+      {segmentedRow("next-episode", "Next episode", options, mode, next => void saveInTurn(nextEpisodeWrites(next, offSupported)))}
+      {useProfileRow("use-profile-next-episode", "next-episode", ["playback.next_up_enabled", "playback.auto_play_next"])}
+      {mode !== "off" && definitions.has("playback.next_up_prompt_seconds") ? valueRow("playback.next_up_prompt_seconds", "Show Next Up", nextUpPromptLabel(settingValue("playback.next_up_prompt_seconds")), () => activate(definitions.get("playback.next_up_prompt_seconds")!)) : null}
+    </>;
+  }
+
   function renderSeekGroup(title: string, media: "video" | "audiobook") {
     const back = `player.${media}_skip_back_seconds`;
     const forward = `player.${media}_skip_forward_seconds`;
@@ -937,7 +984,7 @@ export function SettingsScreen({
           <h3>Video quality</h3>
           {definitions.has("playback.preferred_quality") ? valueRow("playback.preferred_quality", "Resolution", resolutionLabel(settingValue("playback.preferred_quality")), () => activate(definitions.get("playback.preferred_quality")!)) : null}
           {definitions.has("playback.max_bitrate_kbps") ? valueRow("playback.max_bitrate_kbps", "Maximum Bitrate", bitrateLabel(typeof settingValue("playback.max_bitrate_kbps") === "number" ? settingValue("playback.max_bitrate_kbps") as number : null), () => activate(definitions.get("playback.max_bitrate_kbps")!)) : null}
-          {buffering ? valueRow("playback.buffering_quality_mode", "Lower quality when buffering", describe(definitions.get("playback.buffering_quality_mode")!, settingValue("playback.buffering_quality_mode"), contract), () => activate(definitions.get("playback.buffering_quality_mode")!)) : null}
+          {buffering ? enumPills("playback.buffering_quality_mode", "Lower quality when buffering") : null}
           {limitShown ? valueRow("playback-learned-limit", `Limited to ${rateLabel(limit!.kbps)} after buffering${shortDate(limit!.observed_at) ? ` on ${shortDate(limit!.observed_at)}` : ""}`, "Reset", () => void resetLearnedLimitRow()) : null}
           {learnedResetFailed ? <p className="settings-footer">Couldn't reset the limit. Try again.</p> : null}
         </section>
@@ -953,12 +1000,8 @@ export function SettingsScreen({
         <section className="settings-group">
           <h3>Audio & episodes</h3>
           {definitions.has("playback.audio_language") ? valueRow("playback.audio_language", "Audio Language", describe(definitions.get("playback.audio_language")!, settingValue("playback.audio_language"), contract), () => activate(definitions.get("playback.audio_language")!)) : null}
-          {settingValue("playback.next_up_enabled") === false ? null : <>
-            {deviceToggle("playback.auto_play_next", "Auto-Play Next Episode")}
-            {layered("playback.auto_play_next") && isDeviceOverridden("playback.auto_play_next") ? valueRow("use-profile-auto-play-next", "Use Profile Setting", "", () => void useProfileSetting("playback.auto_play_next")) : null}
-          </>}
-          {definitions.has("playback.next_up_prompt_seconds") ? valueRow("playback.next_up_prompt_seconds", "Show Next Up", definitions.has("playback.next_up_enabled") && settingValue("playback.next_up_enabled") === false ? "Off" : nextUpPromptLabel(settingValue("playback.next_up_prompt_seconds")), openNextUpPicker) : null}
-          {definitions.has("playback.intro_skip_mode") ? valueRow("playback.intro_skip_mode", "Skip Intros", describe(definitions.get("playback.intro_skip_mode")!, settingValue("playback.intro_skip_mode"), contract), () => activate(definitions.get("playback.intro_skip_mode")!)) : null}
+          {renderNextEpisode()}
+          {enumPills("playback.intro_skip_mode", "Skip Intros")}
           {deviceToggle("playback.auto_skip_credits", "Skip Credits")}
           {layered("playback.auto_skip_credits") && isDeviceOverridden("playback.auto_skip_credits") ? valueRow("use-profile-auto-skip-credits", "Use Profile Setting", "", () => void useProfileSetting("playback.auto_skip_credits")) : null}
           {valueRow("player.resume_rewind_seconds", "Rewind on Resume", resumeRewindLabel(settingValue("player.resume_rewind_seconds")), () => openLocalPicker("player.resume_rewind_seconds", "Rewind on Resume", RESUME_REWIND_OPTIONS.map(seconds => ({ label: resumeRewindLabel(seconds), value: seconds }))))}
@@ -1141,7 +1184,7 @@ export function SettingsScreen({
         <h3>Cards</h3>
         {!definition ? <p className="settings-footer">Update your Silo server to customize media cards.</p> : (
           <>
-            <button data-tv-focusable="true" data-setting-key="poster-size" className="option-row settings-row" onClick={() => setPicker({ title: "Poster Size", choices: appearanceOptions.posterSize, current: posterSize, returnKey: "poster-size", onPick: value => { setPicker(null); void chooseAppearance("posterSize", value); } })}><span>Poster Size</span><strong>{posterSize[0].toUpperCase() + posterSize.slice(1)}</strong></button>
+            {segmentedRow("poster-size", "Poster Size", appearanceOptions.posterSize.map(option => ({ label: option.label, value: String(option.value) })), posterSize, value => void chooseAppearance("posterSize", value))}
             <button data-tv-focusable="true" data-setting-key="poster-device-only" className={`option-row settings-row settings-toggle${posterSource === "profile_device" ? " is-on" : ""}`} aria-pressed={posterSource === "profile_device"} onClick={() => void setPosterDeviceOnly(posterSource !== "profile_device")}><span>Only This Device</span><SettingsSwitch on={posterSource === "profile_device"} /></button>
             {posterSource === "profile_client" ? <button data-tv-focusable="true" className="option-row settings-row" onClick={() => void useProfilePosterDefault()}><span>Use Profile Default</span></button> : null}
             {definitions.has("ui.card_overlays_enabled") ? (
@@ -1182,32 +1225,36 @@ export function SettingsScreen({
     }
   }
 
-  function renderTitleArt() {
-    if (!definitions.has("ui.title_art")) return null;
+  /** Title Pages: title art and theme music, as Android TV groups them. */
+  function renderTitlePages() {
+    const art = definitions.has("ui.title_art");
+    const music = renderThemeMusic();
+    if (!art && !music) return null;
     const show = values.get("ui.title_art") !== false;
     const all = sources.get("ui.title_art") === "profile";
     return (
       <section className="settings-group">
         <h3>Title Pages</h3>
-        {toggleRow("ui.title_art", "Show title art", show, () => void writeTitleArt(!show, all, all))}
-        {toggleRow("ui.title_art.all", "Apply to all devices", all, () => void writeTitleArt(show, !all, all))}
+        {art ? <>
+          {toggleRow("ui.title_art", "Show title art", show, () => void writeTitleArt(!show, all, all))}
+          {toggleRow("ui.title_art.all", "Apply to all devices", all, () => void writeTitleArt(show, !all, all))}
+        </> : null}
+        {music}
       </section>
     );
   }
 
+  /** Theme music: Off / Once / Loop, as Android TV. Loop only where the server has it. */
   function renderThemeMusic() {
-    if (!definitions.has("ui.theme_music_enabled") && !definitions.has("ui.theme_music_loop")) return null;
-    const row = (key: string, label: string) => definitions.has(key) ? <>
-      {deviceToggle(key, label)}
-      {layered(key) && isDeviceOverridden(key) ? valueRow(`use-profile-${key}`, "Use Profile Setting", "", () => void useProfileSetting(key)) : null}
-    </> : null;
-    return (
-      <section className="settings-group">
-        <h3>Theme Music</h3>
-        {row("ui.theme_music_enabled", "Theme Music")}
-        {row("ui.theme_music_loop", "Loop Theme Music")}
-      </section>
-    );
+    if (!definitions.has("ui.theme_music_enabled")) return null;
+    const loopSupported = definitions.has("ui.theme_music_loop");
+    const mode = themeMusicMode(settingValue("ui.theme_music_enabled") === true, settingValue("ui.theme_music_loop") === true);
+    const options: Array<{ label: string; value: ThemeMusicMode }> = [{ label: "Off", value: "off" }, { label: "Once", value: "once" }];
+    if (loopSupported) options.push({ label: "Loop", value: "loop" });
+    return <>
+      {segmentedRow("theme-music", "Theme music", options, loopSupported ? mode : mode === "loop" ? "once" : mode, next => void saveInTurn(themeMusicWrites(next, loopSupported)))}
+      {useProfileRow("use-profile-theme-music", "theme-music", ["ui.theme_music_enabled", "ui.theme_music_loop"])}
+    </>;
   }
 
   function renderProfileLaunch() {
@@ -1472,8 +1519,7 @@ export function SettingsScreen({
       case "ui.card_overlays_enabled": return "Resolution, HDR, audio and rating badges on posters, as set up on your server. Applies on every device on this profile.";
       case "ui.title_art": return "Show logo artwork instead of plain text.";
       case "ui.title_art.all": return sources.get("ui.title_art") === "profile" ? "On: every device on this profile uses this choice." : "Off: only affects this TV. Your other devices keep their own setting.";
-      case "ui.theme_music_enabled":
-      case "ui.theme_music_loop": return "Play a title's theme music while its page is open. Loop repeats it until you leave the page.";
+      case "theme-music": return "Play a title's theme music while its page is open. Loop repeats it until you leave the page.";
       case "catalog.hide_unwatched_episode_images":
       case "catalog.hide_unwatched_episode_overviews": return "Hides spoilers until you start an episode, on every device on this profile.";
       case "playback.preferred_quality":
@@ -1482,8 +1528,9 @@ export function SettingsScreen({
       case "playback-learned-limit": return "What Silo does on Auto when playback keeps buffering. Silo always asks before lowering a quality you picked.";
       case "playback-connection-speed": return "Measures how fast this TV reaches your server. Auto uses it to choose a quality.";
       case "playback.audio_language": return "Used to pick a matching audio track when one is available.";
-      case "playback.auto_play_next":
-      case "playback.next_up_prompt_seconds": return "What happens when an episode ends.";
+      case "next-episode": return "What happens when an episode ends.";
+      case "playback.intro_skip_mode": return "Skip an intro by itself, offer a Skip Intro button, or neither.";
+      case "playback.next_up_prompt_seconds": return "How long before the end Next Up appears.";
       case "player.resume_rewind_seconds": return "Skips back when you return to a partly watched title.";
       case "player.passout_threshold": return "Episodes played in a row before Silo asks if you're still watching.";
       case "missing-episodes": return "Lists aired episodes that aren't in your library.";
@@ -1531,7 +1578,7 @@ export function SettingsScreen({
   } else if (category === "general") {
     pane = <>{renderProfileLaunch()}{renderGroups(keysByCategory.general)}{renderScreensaver()}</>;
   } else if (category === "appearance") {
-    pane = <>{renderHomeSections()}{renderAccent()}{renderCardPresentation()}{renderTitleArt()}{renderThemeMusic()}{renderSpoilers()}</>;
+    pane = <>{renderHomeSections()}{renderAccent()}{renderCardPresentation()}{renderTitlePages()}{renderSpoilers()}</>;
   } else {
     pane = renderPlaybackPane();
   }
