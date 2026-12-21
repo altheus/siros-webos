@@ -1380,7 +1380,9 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     const offer = qualityOfferRef.current;
     if (!offer) return;
     setQualityOfferDismissed(true);
-    void replan("quality_change", offer.label, plan?.selected_tracks.audio, plan?.selected_tracks.subtitle);
+    // The key handler keeps the first render's copy of this function, so the tracks come from the ref.
+    const tracks = stateRef.current?.plan.selected_tracks;
+    void replan("quality_change", offer.label, tracks?.audio, tracks?.subtitle);
   }
 
   /** A seek the viewer asked for: in a party, a request to the room; otherwise done here. */

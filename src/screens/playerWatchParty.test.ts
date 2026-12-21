@@ -108,6 +108,11 @@ describe("lowerQualityOption", () => {
     expect(lowerQualityOption(ladder, "auto", "4K")?.label).toBe("1080p");
   });
 
+  it("reads a picked Resolution that no rung's label matches exactly", () => {
+    const named = [rung("1080p-high", 1080), rung("720p-high", 720), rung("480p-medium", 480)];
+    expect(lowerQualityOption(named, "720p", "4K")?.label).toBe("480p-medium");
+  });
+
   it("offers the top rung when nothing says what plays, and nothing below the bottom", () => {
     expect(lowerQualityOption(ladder, "auto")?.label).toBe("Original");
     expect(lowerQualityOption(ladder, "480p")).toBeNull();

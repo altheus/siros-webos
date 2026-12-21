@@ -637,8 +637,8 @@ export class RoomPlaybackBinding {
       if (!this.stallReported && now - this.stallStartedAtMs >= this.timing.bufferingGraceMs) {
         this.stallReported = true;
         trace("stall", { local: round(obs.sourcePositionSeconds) });
-        this.room.buffering(sessionId, obs.sourcePositionSeconds, false);
-        this.recordSustainedStall(now);
+        // Only a stall the room heard about counts towards the lower-quality offer.
+        if (this.room.buffering(sessionId, obs.sourcePositionSeconds, false)) this.recordSustainedStall(now);
       }
     } else if (!stalled) {
       this.stallStartedAtMs = null;

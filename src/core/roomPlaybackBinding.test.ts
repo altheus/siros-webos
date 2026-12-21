@@ -46,7 +46,7 @@ function harness(start: Partial<RoomSnapshot> = {}, rateCorrects?: boolean) {
       attachSession: sessionId => { sent.push({ type: "attach_session", sessionId }); return true; },
       stateReport: (_sessionId, position, isPaused, commandId, isReady) => { sent.push({ type: "state_report", position, isPaused, commandId, isReady }); return true; },
       ready: (_sessionId, position, isPaused, commandId) => { sent.push({ type: "ready", position, isPaused, commandId }); return true; },
-      buffering: (_sessionId, position) => { sent.push({ type: "buffering", position }); return true; },
+      buffering: (_sessionId, position) => { if (!state.writable) return false; sent.push({ type: "buffering", position }); return true; },
       transportRequest: (action, position, isPaused) => { sent.push({ type: "transport_request", action, position, isPaused }); return true; },
       partyStarted: sessionId => { sent.push({ type: "party_started", sessionId }); return true; }
     },
@@ -245,6 +245,15 @@ describe("RoomPlaybackBinding", () => {
       stall(h);
       expect(h.binding.lowerQualityOffered).toBe(false);
       h.advance(5 * 60_000 + 1_000);
+      stall(h);
+      expect(h.binding.lowerQualityOffered).toBe(false);
+    });
+
+    it("counts only stalls the room heard about", () => {
+      const h = playing();
+      h.state.writable = false;
+      stall(h);
+      h.state.writable = true;
       stall(h);
       expect(h.binding.lowerQualityOffered).toBe(false);
     });

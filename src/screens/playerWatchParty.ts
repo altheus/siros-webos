@@ -35,7 +35,8 @@ export function qualityHeight(label: string | undefined, height?: number): numbe
 
 /**
  * The lower-quality offer's rung (Android's tvLowerQualityOption): the highest rung below the one
- * playing, read from the picked quality, else from the file's resolution (on Auto). With neither
+ * playing, read from the picked quality's rung, else from its label, else from the file's resolution
+ * (on Auto). With neither
  * known, the top rung. Null when no lower rung remains.
  */
 export function lowerQualityOption(qualities: Quality[], picked: string, fileResolution?: string): Quality | null {
@@ -45,7 +46,8 @@ export function lowerQualityOption(qualities: Quality[], picked: string, fileRes
     .sort((a, b) => b.height - a.height);
   if (!rungs.length) return null;
   const selected = qualities.find(quality => quality.label === picked);
-  const current = (selected ? qualityHeight(selected.label, selected.height) : null) ?? qualityHeight(fileResolution);
+  // A start at the profile's Resolution ("720p") may not match a rung's label ("720p-high") exactly.
+  const current = (selected ? qualityHeight(selected.label, selected.height) : null) ?? qualityHeight(picked) ?? qualityHeight(fileResolution);
   if (current == null) return rungs[0].quality;
   return rungs.find(rung => rung.height < current)?.quality ?? null;
 }
