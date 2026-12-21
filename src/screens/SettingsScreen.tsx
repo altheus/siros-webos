@@ -922,6 +922,7 @@ export function SettingsScreen({
           <h3>Streaming</h3>
           {definitions.has("playback.preferred_quality") ? valueRow("playback.preferred_quality", "Resolution", resolutionLabel(settingValue("playback.preferred_quality")), () => activate(definitions.get("playback.preferred_quality")!)) : null}
           {definitions.has("playback.max_bitrate_kbps") ? valueRow("playback.max_bitrate_kbps", "Maximum Bitrate", bitrateLabel(typeof settingValue("playback.max_bitrate_kbps") === "number" ? settingValue("playback.max_bitrate_kbps") as number : null), () => activate(definitions.get("playback.max_bitrate_kbps")!)) : null}
+          <p className="settings-footer">{qualityDescription(settingValue("playback.preferred_quality"), settingValue("playback.max_bitrate_kbps"))}</p>
           {buffering ? valueRow("playback.buffering_quality_mode", "Lower quality when buffering", describe(definitions.get("playback.buffering_quality_mode")!, settingValue("playback.buffering_quality_mode"), contract), () => activate(definitions.get("playback.buffering_quality_mode")!)) : null}
           {buffering ? <p className="settings-footer">What Silo does on Auto when playback keeps buffering. Silo always asks before lowering a quality you picked.</p> : null}
           {limitShown ? valueRow("playback-learned-limit", `Limited to ${rateLabel(limit!.kbps)} after buffering${shortDate(limit!.observed_at) ? ` on ${shortDate(limit!.observed_at)}` : ""}`, "Reset", () => void resetLearnedLimitRow()) : null}
@@ -929,10 +930,12 @@ export function SettingsScreen({
           {definitions.has("playback.audio_language") ? valueRow("playback.audio_language", "Audio Language", describe(definitions.get("playback.audio_language")!, settingValue("playback.audio_language"), contract), () => activate(definitions.get("playback.audio_language")!)) : null}
           {deviceToggle("player.hdr_enabled", "HDR")}
           {deviceToggle("player.dolby_vision_enabled", "Dolby Vision")}
+          <p className="settings-footer">Applies from the next title you start. With HDR off, Silo converts HDR titles to SDR.</p>
           {dolbyOn ? deviceToggle("player.dv_profile7_hdr10_fallback", "Profile 7 HDR10 Fallback") : null}
           {deviceToggle("player.force_hdr_passthrough", "Force HDR Passthrough")}
+          <p className="settings-footer">Sends HDR even when the TV doesn't report it. Turn on only if your TV shows HDR.</p>
           {deviceToggle("player.true_black_bars", "True Black Bars")}
-          <p className="settings-footer">{qualityDescription(settingValue("playback.preferred_quality"), settingValue("playback.max_bitrate_kbps"))} HDR and Dolby Vision apply from the next title you start. With HDR off, Hopper stops telling Silo that this screen shows HDR. Force HDR Passthrough tells Silo this screen shows HDR10 and HLG even when the TV doesn't say so, so HDR titles aren't converted to SDR. It does not force the TV into HDR; webOS may still convert the picture to SDR. Turn it on only if you know your TV shows HDR. Otherwise HDR titles may look dark or washed out. True Black Bars stops Silo from drawing the bars around the picture during playback. Try it if they look grey in HDR or Dolby Vision, and turn it off again if they get lighter or show a thin line.</p>
+          <p className="settings-footer">Silo stops drawing the bars around the picture. Try it if they look grey in HDR.</p>
         </section>
         {connectionVisible ? (
           <section className="settings-group">
@@ -954,9 +957,11 @@ export function SettingsScreen({
           {deviceToggle("playback.auto_skip_credits", "Skip Credits")}
           {layered("playback.auto_skip_credits") && isDeviceOverridden("playback.auto_skip_credits") ? valueRow("use-profile-auto-skip-credits", "Use Profile Setting", "", () => void useProfileSetting("playback.auto_skip_credits")) : null}
           {valueRow("player.resume_rewind_seconds", "Rewind on Resume", resumeRewindLabel(settingValue("player.resume_rewind_seconds")), () => openLocalPicker("player.resume_rewind_seconds", "Rewind on Resume", RESUME_REWIND_OPTIONS.map(seconds => ({ label: resumeRewindLabel(seconds), value: seconds }))))}
+          <p className="settings-footer">Skips back when you return to a partly watched title.</p>
           {valueRow("player.passout_threshold", "Still Watching Prompt", passOutThresholdLabel(settingValue("player.passout_threshold")), () => openLocalPicker("player.passout_threshold", "Still Watching Prompt", PASS_OUT_OPTIONS.map(count => ({ label: passOutThresholdLabel(count), value: count }))))}
+          <p className="settings-footer">Episodes played in a row before Silo asks if you're still watching.</p>
           {toggleRow("missing-episodes", "Show Missing Episodes", missingEpisodes, () => { const next = !missingEpisodes; setMissingEpisodes(next); setShowMissingEpisodes(next); })}
-          <p className="settings-footer">Rewind on Resume skips back when you return to a partly watched title. Still Watching Prompt sets how many episodes play in a row before Silo asks whether you're still watching. Show Missing Episodes adds episodes that aired but aren't in your library to a series' episode row, where the server lists them; upcoming episodes show either way. Kept on this TV.</p>
+          <p className="settings-footer">Lists aired episodes that aren't in your library.</p>
         </section>
         <section className="settings-group">
           <h3>Spoilers</h3>
