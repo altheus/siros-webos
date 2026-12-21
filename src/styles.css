@@ -5971,8 +5971,6 @@ html[data-poster-size="large"] .rail-track.wide-rail { grid-auto-columns: clamp(
 }
 @keyframes app-notice-in { from { opacity: 0; } to { opacity: 1; } }
 
-/* Subtitle brightness (#262): the preview names the range it stands for. */
-
 /* Change Account (#181): servers on the left, the focused server's accounts on the right. */
 .change-account-card { width: min(1180px, 90vw); }
 .change-account-columns { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 32px; align-items: start; }

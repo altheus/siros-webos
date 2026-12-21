@@ -1388,7 +1388,6 @@ export function SettingsScreen({
     } catch { setError("Couldn't save subtitle brightness. Try again."); }
   }
 
-  /** Brightness per dynamic range (#262), laid out as Android TV's: the preview follows the focused range. */
   /** Appearance and brightness on this TV only, or the profile's, as one switch (Android TV's This device only, #334). */
   async function setSubtitleDeviceOnlyBoth(next: boolean) {
     if (subtitleDeviceOnly !== next) {
