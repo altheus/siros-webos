@@ -2082,6 +2082,11 @@ function assetUrl(session: Session, value?: string) {
   return `${normalizeServerUrl(session.serverUrl)}${value.startsWith("/") ? "" : "/"}${value}`;
 }
 
+/** A server image path (a Watch Party suggestion's poster) as a URL on the signed-in server. */
+export function serverImageUrl(session: Session, path?: string): string {
+  return assetUrl(session, path);
+}
+
 export function imageUrl(session: Session, item: SiloItem | string): string {
   return typeof item === "string" ? "" : assetUrl(session, item.PosterUrl);
 }

@@ -4,7 +4,7 @@
  * (`WatchPartyLobbyPresentation.kt`, `WatchPartyEligibility.kt`), which follow tvOS's
  * `WatchPartyLobbyPolicy`, with Android's English wording. Layout stays in the screen.
  */
-import type { RoomMember, RoomSnapshot, WatchPartyCapabilities } from "../api/watchParty";
+import type { RoomMember, RoomSnapshot, Suggestion, WatchPartyCapabilities } from "../api/watchParty";
 
 /** Room codes are 8 characters from this alphabet: no 0, 1, I or O. */
 export const JOIN_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
@@ -105,19 +105,32 @@ export type PrimaryAction =
   | { kind: "return-to-playback" }
   | { kind: "none" };
 
+/** Suggestions in vote order: most votes, then the earliest, then by id (Android's rankSuggestions). */
+export function rankSuggestions(suggestions: Suggestion[]): Suggestion[] {
+  const time = (s: Suggestion) => { const t = Date.parse(s.createdAt); return Number.isNaN(t) ? Number.MAX_SAFE_INTEGER : t; };
+  return [...suggestions].sort((a, b) => b.voteCount - a.voteCount || time(a) - time(b) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+}
+
+/** The leading suggestion once somebody has voted; an unvoted list has no winner. */
+export function voteWinner(suggestions: Suggestion[]): Suggestion | null {
+  const first = rankSuggestions(suggestions)[0];
+  return first && first.voteCount > 0 ? first : null;
+}
+
 /** Whether the host could start now, whatever is in flight, so the buttons keep their place. */
-export function canStart(room: RoomSnapshot, caps: WatchPartyCapabilities | undefined): boolean {
+export function canStart(room: RoomSnapshot, caps: WatchPartyCapabilities | undefined, suggestions: Suggestion[] = []): boolean {
   if (!managedBySelf(room) || !confirmedLobby(room)) return false;
-  // Starting a voting room promotes its leader; voting arrives with the picker.
+  // Starting a voting room promotes its leader, which needs the promote route.
+  if (room.selectionMode === "vote") return !!caps?.voteHostOverride && !!voteWinner(suggestions);
   return room.selectionMode === "host_pick" && !!caps?.stagedSelection && !!room.selectedContentId;
 }
 
-export function primaryAction(room: RoomSnapshot, caps: WatchPartyCapabilities | undefined): PrimaryAction {
+export function primaryAction(room: RoomSnapshot, caps: WatchPartyCapabilities | undefined, suggestions: Suggestion[] = []): PrimaryAction {
   const manages = managedBySelf(room);
   if (room.phase === "playing") return { kind: "return-to-playback" };
   if (!confirmedLobby(room)) return { kind: "none" };
   if (manages) {
-    if (room.selectionMode === "vote") return { kind: "waiting-for-votes" };
+    if (room.selectionMode === "vote") return canStart(room, caps, suggestions) ? { kind: "start" } : { kind: "waiting-for-votes" };
     if (room.selectionMode === "host_pick") return canStart(room, caps) ? { kind: "start" } : { kind: "choose-title" };
     return { kind: "none" };
   }
@@ -148,11 +161,12 @@ export function waitingNames(members: RoomMember[]): string[] {
 }
 
 /** The quiet line under the lobby's buttons, or null. */
-export function lobbyHint(room: RoomSnapshot): string | null {
+export function lobbyHint(room: RoomSnapshot, suggestions: Suggestion[] = []): string | null {
   if (!confirmedLobby(room)) return null;
   const host = hostName(room);
+  const winner = voteWinner(suggestions);
   if (managedBySelf(room)) {
-    if (room.selectionMode === "vote") return null;
+    if (room.selectionMode === "vote" && !winner) return suggestions.length ? "Nobody has voted yet." : "Suggest a title to get the vote going.";
     if (room.selectionMode === "host_pick" && !room.selectedContentId) return null;
     const waiting = waitingNames(room.members);
     if (waiting.length === 0) return room.members.filter(member => member.connected).length > 1 ? "Everyone's ready." : null;
@@ -160,7 +174,7 @@ export function lobbyHint(room: RoomSnapshot): string | null {
     if (waiting.length === 2) return `${waiting[0]} and ${waiting[1]} haven't marked ready. You can still start.`;
     return `${waiting[0]} and ${waiting[1]} and others haven't marked ready. You can still start.`;
   }
-  if (room.selectionMode === "vote") return `${host} starts the winner when voting settles.`;
+  if (room.selectionMode === "vote") return winner ? `${host} starts ${winner.title} when voting settles.` : `${host} starts the winner when voting settles.`;
   return room.selectedContentId ? `${host} starts the movie when everyone's set.` : null;
 }
 
@@ -169,16 +183,19 @@ export type LobbyHero = {
   /** Null: use the staged title's own name. */
   title: string | null;
   supporting: string | null;
+  /** A voting lobby before playback: the question is the title and no title's artwork shows. */
+  voteQuestion?: boolean;
 };
 
-export function lobbyHero(room: RoomSnapshot): LobbyHero {
+export function lobbyHero(room: RoomSnapshot, suggestions: Suggestion[] = []): LobbyHero {
   const host = hostName(room);
   const manages = managedBySelf(room);
   if (room.selectionMode === "vote" && room.phase === "lobby") {
     return {
-      eyebrow: "Voting",
+      eyebrow: `Voting · ${suggestions.length} ${suggestions.length === 1 ? "title" : "titles"}`,
       title: "What are we watching?",
-      supporting: manages ? "Everyone votes. You start the leader." : `${host} starts the winner when voting settles.`
+      supporting: manages ? "Everyone votes. You start the leader." : `Tap a title to vote. ${host} starts the winner.`,
+      voteQuestion: true
     };
   }
   const eyebrow = room.phase === "playing" ? "Now watching · together" : "Up next · together";
@@ -243,4 +260,52 @@ export function partyErrorText(status: number | undefined, fallback: string): st
     case 503: return "Watch Party is unavailable on this server right now.";
     default: return fallback;
   }
+}
+
+/** The host, or the member who suggested it, may remove a suggestion. */
+export function canRemoveSuggestion(room: RoomSnapshot, suggestion: Suggestion): boolean {
+  if (managedBySelf(room)) return true;
+  const self = selfMember(room);
+  return !!self && !!self.userId && !!self.profileId
+    && suggestion.suggesterUserId === self.userId && suggestion.suggesterProfileId === self.profileId;
+}
+
+/**
+ * Whether a suggestion card can take focus: every card in a vote lobby (Select votes); in a
+ * host-pick lobby the host's (Select queues) and a guest's own (to remove it).
+ */
+export function suggestionFocusable(room: RoomSnapshot, suggestion: Suggestion): boolean {
+  if (!confirmedLobby(room)) return false;
+  if (room.selectionMode === "vote") return true;
+  if (room.selectionMode === "host_pick") return managedBySelf(room) || canRemoveSuggestion(room, suggestion);
+  return false;
+}
+
+/** What a member may do with suggestions now, as Android's watchPartyEligibility. */
+export function suggestionRights(room: RoomSnapshot, caps: WatchPartyCapabilities | undefined, votesKnown: boolean) {
+  const host = managedBySelf(room);
+  const known = room.selfRole !== "unknown";
+  const lobby = confirmedLobby(room);
+  const playing = room.phase === "playing";
+  const vote = room.selectionMode === "vote";
+  const hostPick = room.selectionMode === "host_pick";
+  return {
+    canSuggest: known && (lobby || playing) && (hostPick || vote),
+    canVote: known && vote && (lobby || playing) && votesKnown,
+    canPromote: host && vote && (lobby || playing) && !!caps?.voteHostOverride,
+    canQueue: host && lobby && hostPick && !!caps?.stagedSelection,
+    canSwitchMode: host && lobby && !!caps?.selectionModeSwitch && (hostPick || vote)
+  };
+}
+
+/** A suggestion card's menu rows for this member: Start this one, Queue, Remove suggestion. */
+export function suggestionMenuRows(room: RoomSnapshot, suggestion: Suggestion, caps: WatchPartyCapabilities | undefined): Array<"start" | "queue" | "remove"> {
+  const rows: Array<"start" | "queue" | "remove"> = [];
+  // Start and Queue only while the lobby is confirmed: a menu left open as the room starts
+  // playing (or prepares the next title) offers neither.
+  const manages = managedBySelf(room) && confirmedLobby(room);
+  if (manages && room.selectionMode === "vote" && caps?.voteHostOverride) rows.push("start");
+  if (manages && room.selectionMode === "host_pick" && caps?.stagedSelection && suggestion.contentId !== room.selectedContentId) rows.push("queue");
+  if (canRemoveSuggestion(room, suggestion)) rows.push("remove");
+  return rows;
 }

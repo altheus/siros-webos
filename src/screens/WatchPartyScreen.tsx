@@ -1,11 +1,14 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import QRCode from "qrcode";
 import { backdropUrl, getCatalogItem } from "../api/silo";
-import { errorStatus, watchPartyUsable, type RoomSnapshot, type WatchPartyCapabilities } from "../api/watchParty";
+import { errorStatus, watchPartyUsable, type RoomSnapshot, type SelectionMode, type Suggestion, type WatchPartyCapabilities } from "../api/watchParty";
 import { JoinCodeDialog } from "../components/JoinCodeDialog";
+import { placeRailItem } from "../navigation/spatial";
 import { WatchPartyPicker } from "../components/WatchPartyPicker";
+import { PartyBallot, PartySuggestionStrip, SuggestionMenu } from "../components/WatchPartySuggestions";
 import { episodeLabel } from "../core/episodeLabel";
 import {
+  chooseSelectionMode,
   currentParty,
   endParty,
   hostParty,
@@ -14,11 +17,15 @@ import {
   lastEnded,
   leaveParty,
   partyCapabilities,
+  queueSuggestion,
+  removeSuggestion,
   returnEveryoneToLobby,
   setGuestPolicy,
   setLobbyReady,
   startForEveryone,
+  startSuggestion,
   subscribeParty,
+  voteFor,
   type PartyEnded,
   type PartyState
 } from "../core/watchParty";
@@ -38,7 +45,9 @@ import {
   seatOrder,
   secondaryAction,
   seatState,
-  seatStatus
+  seatStatus,
+  suggestionRights,
+  voteWinner
 } from "../core/watchPartyLobby";
 import type { Session, SiloItem } from "../types";
 
@@ -182,7 +191,9 @@ function PartyLobby({ session, party }: { session: Session; party: PartyState })
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [modal, setModal] = useState<Modal>(null);
-  const [picking, setPicking] = useState(false);
+  /** The picker: "stage" for a host-pick host's pick, "suggest" for everyone else's suggestion. */
+  const [picking, setPicking] = useState<"stage" | "suggest" | null>(null);
+  const [menuFor, setMenuFor] = useState<string | null>(null);
   const opener = useRef<HTMLElement | null>(null);
   const primaryRef = useRef<HTMLButtonElement>(null);
 
@@ -203,7 +214,10 @@ function PartyLobby({ session, party }: { session: Session; party: PartyState })
     return () => { alive = false; };
   }, [session, room.selectedContentId, room.selectedLibraryId]);
 
-  const primary = primaryAction(room, caps);
+  const suggestions = party.suggestions;
+  const primary = primaryAction(room, caps, suggestions);
+  const rights = suggestionRights(room, caps, party.votesKnown);
+  const winner = room.selectionMode === "vote" ? voteWinner(suggestions) : null;
   const connected = party.connection === "open";
   const reconnecting = party.connection === "reconnecting";
   const manages = managedBySelf(room);
@@ -214,24 +228,28 @@ function PartyLobby({ session, party }: { session: Session; party: PartyState })
   // asks again a little later, until the viewer presses a key.
   const primaryKind = primary.kind;
   const moved = useRef(false);
+  /** The suggestion card focused last, by position, for the focus recovery when cards go. */
+  const lastIndex = useRef(-1);
   useEffect(() => {
     const onKey = () => { moved.current = true; };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
   }, []);
   useEffect(() => {
-    if (modal || picking) return;
+    if (modal || picking || menuFor) return;
     const claim = () => {
       const active = document.activeElement;
       const onPrimary = active instanceof HTMLElement && active.classList.contains("party-primary");
       const inLobby = active instanceof HTMLElement && !!active.closest(".party-lobby");
       if (moved.current && inLobby && !onPrimary) return;
+      // Focus lost with a card the viewer was on: the card recovery below puts it on a neighbour.
+      if (moved.current && !inLobby && lastIndex.current >= 0 && document.querySelector(".party-suggestions [data-tv-focusable='true']")) return;
       (primaryRef.current ?? document.querySelector<HTMLElement>(".party-lobby [data-tv-focusable='true']"))?.focus();
     };
     const frame = requestAnimationFrame(claim);
     const later = window.setTimeout(() => { if (!moved.current) claim(); }, 300);
     return () => { cancelAnimationFrame(frame); window.clearTimeout(later); };
-  }, [primaryKind, modal, picking]);
+  }, [primaryKind, modal, picking, menuFor]);
 
   const run = async (action: () => Promise<void>, fallback: string) => {
     if (busy) return;
@@ -248,8 +266,12 @@ function PartyLobby({ session, party }: { session: Session; party: PartyState })
 
   const onPrimary = () => {
     switch (primary.kind) {
-      case "start": void run(startForEveryone, "Couldn't start. Check the room and try again."); break;
-      case "choose-title": moved.current = false; setPicking(true); break;
+      case "start":
+        if (winner) void run(() => startSuggestion(winner), `Couldn't start ${winner.title}.`);
+        else void run(startForEveryone, "Couldn't start. Check the room and try again.");
+        break;
+      case "choose-title": openPicker("stage"); break;
+      case "waiting-for-votes": if (rights.canSuggest) openPicker("suggest"); break;
       case "ready": if (!setLobbyReady(!primary.isReady)) setError("Couldn't reach the party. Try again in a moment."); break;
       default: break;
     }
@@ -258,13 +280,82 @@ function PartyLobby({ session, party }: { session: Session; party: PartyState })
   // The remote's Play starts when Start is showing, as on Android TV.
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (modal || picking || !isPlayKey(event) || primary.kind !== "start") return;
+      if (modal || picking || menuFor || !isPlayKey(event) || primary.kind !== "start") return;
       event.preventDefault();
       onPrimary();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   });
+
+  function openPicker(kind: "stage" | "suggest") {
+    moved.current = false;
+    setPicking(kind);
+  }
+
+  const vote = (suggestion: Suggestion) => void run(() => voteFor(suggestion, !suggestion.votedByMe), "Couldn't vote.");
+  const queue = (suggestion: Suggestion) => void run(() => queueSuggestion(suggestion), `Couldn't queue ${suggestion.title}.`);
+  const openMenu = (suggestion: Suggestion) => {
+    opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    setMenuFor(suggestion.id);
+  };
+  const closeMenu = () => {
+    setMenuFor(null);
+    const back = opener.current;
+    requestAnimationFrame(() => {
+      if (back?.isConnected) back.focus();
+      else (primaryRef.current ?? document.querySelector<HTMLElement>(".party-lobby [data-tv-focusable='true']"))?.focus();
+    });
+  };
+  const menuSuggestion = menuFor ? suggestions.find(suggestion => suggestion.id === menuFor) ?? null : null;
+  // The suggestion went away (removed, promoted) while its menu was open.
+  useEffect(() => { if (menuFor && !menuSuggestion) closeMenu(); });
+
+  // Up from the lobby's buttons goes to the suggestions, which sit across the screen from them;
+  // the nearest control up there would be Party options. Focus lands on the card used last.
+  const lastCard = useRef<string | null>(null);
+  useEffect(() => {
+    const onFocus = (event: FocusEvent) => {
+      const card = event.target instanceof HTMLElement ? event.target.closest<HTMLElement>(".party-suggestion") : null;
+      if (card) lastCard.current = card.dataset.suggestionId ?? null;
+    };
+    document.addEventListener("focusin", onFocus);
+    return () => document.removeEventListener("focusin", onFocus);
+  }, []);
+  // A card that goes away under focus (removed here or by someone else, or promoted) leaves
+  // nothing focused: focus goes to the card now in its place, else the one before, else the
+  // lobby's main button.
+  useEffect(() => {
+    const active = document.activeElement;
+    const cards = Array.from(document.querySelectorAll<HTMLElement>(".party-suggestions [data-tv-focusable='true']"));
+    if (active instanceof HTMLElement && active.closest(".party-suggestions")) {
+      lastIndex.current = Math.max(0, cards.indexOf(active));
+      return;
+    }
+    // On anything else in the lobby, a lost focus is no card's to recover.
+    if (active instanceof HTMLElement && active !== document.body && active.closest(".party-lobby")) lastIndex.current = -1;
+    if (modal || picking || menuFor) return;
+    if (active && active !== document.body && (active as HTMLElement).isConnected) return;
+    const frame = requestAnimationFrame(() => {
+      if (document.activeElement && document.activeElement !== document.body) return;
+      const target = (lastIndex.current >= 0 ? cards[Math.min(lastIndex.current, cards.length - 1)] : undefined)
+        ?? primaryRef.current ?? document.querySelector<HTMLElement>(".party-lobby [data-tv-focusable='true']");
+      target?.focus({ preventScroll: true });
+      if (target?.closest(".party-suggestions")) placeRailItem(target);
+    });
+    return () => cancelAnimationFrame(frame);
+  });
+
+  const upToSuggestions = (event: React.KeyboardEvent) => {
+    if (event.key !== "ArrowUp") return;
+    const cards = Array.from(document.querySelectorAll<HTMLElement>(".party-suggestions [data-tv-focusable='true']"));
+    if (!cards.length) return;
+    const target = cards.find(card => card.dataset.suggestionId === lastCard.current) ?? cards[0];
+    event.preventDefault();
+    event.stopPropagation();
+    target.focus({ preventScroll: true });
+    placeRailItem(target);
+  };
 
   const openModal = (next: Modal) => {
     opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
@@ -278,16 +369,19 @@ function PartyLobby({ session, party }: { session: Session; party: PartyState })
 
   // The host's Choose a title: the picker takes the screen until a pick lands or Back leaves it.
   // Back returns focus to the lobby's one action.
-  const closePicker = () => { moved.current = false; setPicking(false); };
-  if (picking) return <WatchPartyPicker session={session} caps={caps} members={room.members} onClose={closePicker} onChosen={closePicker} />;
+  const closePicker = () => { moved.current = false; setPicking(null); };
+  if (picking) return <WatchPartyPicker session={session} caps={caps} members={room.members} suggest={picking === "suggest"} onClose={closePicker} onChosen={closePicker} />;
 
   const secondary = secondaryAction(room, primary);
-  const hero = lobbyHero(room);
-  const hint = lobbyHint(room);
+  const hero = lobbyHero(room, suggestions);
+  const hint = lobbyHint(room, suggestions);
+  const voting = room.selectionMode === "vote" && room.phase === "lobby";
+  // A vote lobby asks its question; the last title played stays out of it until a new one starts.
+  const showsTitle = !!room.selectedContentId && !hero.voteQuestion;
   const dot = connectionLabel(room, connected, reconnecting);
   const banner = error || party.notice || lobbyBanner(room, reconnecting);
   const title = hero.title ?? staged?.Name ?? "Loading title…";
-  const backdrop = staged ? backdropUrl(session, staged) : "";
+  const backdrop = staged && !hero.voteQuestion ? backdropUrl(session, staged) : "";
 
   return (
     <main className="watch-party-screen party-lobby">
@@ -304,13 +398,21 @@ function PartyLobby({ session, party }: { session: Session; party: PartyState })
       <section className="party-lobby-hero">
         <div className="party-eyebrow">{hero.eyebrow}</div>
         <h1 className={staged || hero.title ? "" : "loading"}>{title}</h1>
-        {room.selectedContentId && staged ? <div className="party-facts">{facts(staged)}</div> : null}
-        {room.selectedContentId && hero.supporting ? <div className="party-caption">{hero.supporting}</div> : null}
-        {!room.selectedContentId && hero.supporting ? <p className="party-caption">{hero.supporting}</p> : null}
-        {room.selectedContentId && staged?.Overview ? <p className="party-overview">{staged.Overview}</p> : null}
+        {showsTitle && staged ? <div className="party-facts">{facts(staged)}</div> : null}
+        {showsTitle && hero.supporting ? <div className="party-caption">{hero.supporting}</div> : null}
+        {!showsTitle && hero.supporting ? <p className="party-caption">{hero.supporting}</p> : null}
+        {showsTitle && staged?.Overview ? <p className="party-overview">{staged.Overview}</p> : null}
         {room.phase === "playing" ? <div className="party-banner">The party is playing. Playing together on this TV isn't ready yet.</div> : null}
         {banner ? <div className="party-banner warning" role="alert">{banner}</div> : null}
       </section>
+      {voting ? (
+        <PartyBallot session={session} room={room} suggestions={suggestions} votesKnown={party.votesKnown} caps={caps}
+          canVote={rights.canVote && connected && !busy} canSuggest={rights.canSuggest}
+          onVote={vote} onMenu={openMenu} onSuggest={() => openPicker("suggest")} />
+      ) : room.selectionMode === "host_pick" && room.phase === "lobby" && suggestions.length ? (
+        <PartySuggestionStrip session={session} room={room} suggestions={suggestions} caps={caps}
+          canQueue={rights.canQueue && !busy} onQueue={queue} onMenu={openMenu} />
+      ) : null}
       <footer className="party-lobby-footer">
         <div className="party-seats">
           <div className="party-seats-label">Here now <span>· {presenceSummary(room.members, room.phase)}</span></div>
@@ -332,24 +434,34 @@ function PartyLobby({ session, party }: { session: Session; party: PartyState })
             </button>
           </div>
         </div>
-        <div className="party-lobby-actions">
+        <div className="party-lobby-actions" onKeyDown={upToSuggestions}>
           <div className="party-lobby-buttons">
-            <PrimaryButton kind={primary.kind} isReady={primary.kind === "ready" && primary.isReady} hasSelection={!!room.selectedContentId}
+            <PrimaryButton kind={primary.kind} isReady={primary.kind === "ready" && primary.isReady} hasSelection={!!room.selectedContentId} winnerTitle={winner?.title}
               disabled={busy || (primary.kind === "start" && !connected)} buttonRef={primaryRef} onClick={onPrimary} />
             {secondary === "change-title" ? (
               <button type="button" data-tv-focusable="true" className="tv-button secondary" aria-disabled={busy}
-                onClick={() => { if (!busy) { moved.current = false; setPicking(true); } }}>Change title</button>
+                onClick={() => { if (!busy) openPicker("stage"); }}>Change title</button>
+            ) : secondary === "suggest" && rights.canSuggest ? (
+              <button type="button" data-tv-focusable="true" className="tv-button secondary"
+                onClick={() => openPicker("suggest")}>{primary.kind === "start" ? "Suggest" : "Suggest a title"}</button>
             ) : null}
           </div>
           {hint ? <div className="party-hint">{hint}</div> : null}
         </div>
       </footer>
       {modal === "options" ? (
-        <OptionsDialog room={room} caps={caps} busy={busy} onClose={closeModal}
+        <OptionsDialog room={room} caps={caps} busy={busy} canSwitchMode={rights.canSwitchMode} onClose={closeModal}
+          onMode={(mode) => void run(() => chooseSelectionMode(mode), "Couldn't change who chooses.")}
           onPolicy={(policy) => void run(() => setGuestPolicy(policy, policy === "guest_play_pause" ? room.guestsCanSeek : undefined), "Couldn't change who can play and pause.")}
           onReturnToLobby={() => { setModal(null); void run(returnEveryoneToLobby, "Couldn't return everyone to the lobby."); }}
           onEnd={() => setModal("confirm-end")}
           onLeave={() => { if (manages) setModal("confirm-leave"); else leaveParty(); }} />
+      ) : null}
+      {menuSuggestion ? (
+        <SuggestionMenu room={room} suggestion={menuSuggestion} caps={caps} busy={busy} onClose={closeMenu}
+          onStart={() => { setMenuFor(null); void run(() => startSuggestion(menuSuggestion), `Couldn't start ${menuSuggestion.title}.`); }}
+          onQueue={() => { closeMenu(); queue(menuSuggestion); }}
+          onRemove={() => { setMenuFor(null); void run(() => removeSuggestion(menuSuggestion), "Couldn't remove the suggestion."); }} />
       ) : null}
       {modal === "invite" ? <InviteDialog session={session} room={room} canShareLink={manages} onClose={closeModal} /> : null}
       {modal === "confirm-end" ? (
@@ -364,23 +476,26 @@ function PartyLobby({ session, party }: { session: Session; party: PartyState })
   );
 }
 
-function PrimaryButton({ kind, isReady, hasSelection, disabled, buttonRef, onClick }: {
+function PrimaryButton({ kind, isReady, hasSelection, winnerTitle, disabled, buttonRef, onClick }: {
   kind: ReturnType<typeof primaryAction>["kind"];
   isReady: boolean;
   hasSelection: boolean;
+  /** A vote room's leader: Start names it. */
+  winnerTitle?: string;
   disabled: boolean;
   buttonRef: React.RefObject<HTMLButtonElement | null>;
   onClick: () => void;
 }) {
   let label: string | null = null;
-  if (kind === "start") label = "Start for everyone";
+  if (kind === "start") label = winnerTitle ? `Start ${winnerTitle}` : "Start for everyone";
   else if (kind === "choose-title") label = hasSelection ? "Change title" : "Choose a title";
   else if (kind === "ready") label = isReady ? "Ready ✓" : "I'm ready";
-  else if (kind === "waiting-for-votes") label = "Waiting for votes";
+  // A vote room's host with no leader yet gets the way to put a title forward.
+  else if (kind === "waiting-for-votes") label = "Suggest a title";
   if (!label) return null;
   return (
     <button ref={buttonRef} type="button" data-tv-focusable="true" className={`tv-button party-primary ${kind === "ready" && isReady ? "secondary" : ""}`}
-      aria-disabled={disabled || kind === "waiting-for-votes"} onClick={() => { if (!disabled) onClick(); }}>{label}</button>
+      aria-disabled={disabled} onClick={() => { if (!disabled) onClick(); }}>{label}</button>
   );
 }
 
@@ -417,11 +532,13 @@ function useFirstFocus(ref: React.RefObject<HTMLElement | null>) {
   }, [ref]);
 }
 
-function OptionsDialog({ room, caps, busy, onClose, onPolicy, onReturnToLobby, onEnd, onLeave }: {
+function OptionsDialog({ room, caps, busy, canSwitchMode, onClose, onMode, onPolicy, onReturnToLobby, onEnd, onLeave }: {
   room: RoomSnapshot;
   caps: WatchPartyCapabilities | undefined;
   busy: boolean;
+  canSwitchMode: boolean;
   onClose: () => void;
+  onMode: (mode: SelectionMode) => void;
   onPolicy: (policy: RoomSnapshot["guestControlPolicy"]) => void;
   onReturnToLobby: () => void;
   onEnd: () => void;
@@ -432,14 +549,25 @@ function OptionsDialog({ room, caps, busy, onClose, onPolicy, onReturnToLobby, o
   useFirstFocus(first);
   const manages = managedBySelf(room);
   const policyRows: Array<[RoomSnapshot["guestControlPolicy"], string]> = [["host_only", "Host only"], ["guest_play_pause", "Host and guests"]];
+  const modeRows: Array<[SelectionMode, string]> = [["host_pick", "Host chooses"], ["vote", "Everyone votes"]];
   return (
     <div className="details-more-scrim" data-modal="true" onClick={onClose}>
       <div className="details-more party-options" role="dialog" aria-label="Party options" onClick={event => event.stopPropagation()}>
         <h2>Party options</h2>
         {manages ? <>
+          {canSwitchMode ? <>
+            <div className="party-options-label">Who chooses</div>
+            {modeRows.map(([mode, label], index) => (
+              <button key={mode} ref={index === 0 ? first : undefined} type="button" data-tv-focusable="true" aria-pressed={room.selectionMode === mode}
+                className={`browse-panel-row ${room.selectionMode === mode ? "selected" : ""}`} aria-disabled={busy}
+                onClick={() => { if (!busy && room.selectionMode !== mode) onMode(mode); }}>
+                <span>{label}</span>{room.selectionMode === mode ? <span className="browse-panel-check" aria-hidden="true">✓</span> : null}
+              </button>
+            ))}
+          </> : null}
           <div className="party-options-label">Play &amp; pause</div>
           {policyRows.map(([policy, label], index) => (
-            <button key={policy} ref={index === 0 ? first : undefined} type="button" data-tv-focusable="true" aria-pressed={room.guestControlPolicy === policy}
+            <button key={policy} ref={index === 0 && !canSwitchMode ? first : undefined} type="button" data-tv-focusable="true" aria-pressed={room.guestControlPolicy === policy}
               className={`browse-panel-row ${room.guestControlPolicy === policy ? "selected" : ""}`} aria-disabled={busy}
               onClick={() => { if (!busy && room.guestControlPolicy !== policy) onPolicy(policy); }}>
               <span>{label}</span>{room.guestControlPolicy === policy ? <span className="browse-panel-check" aria-hidden="true">✓</span> : null}

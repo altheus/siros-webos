@@ -1,7 +1,13 @@
 import { describe, expect, it } from "vitest";
-import type { RoomMember, RoomSnapshot, WatchPartyCapabilities } from "../api/watchParty";
+import type { RoomMember, RoomSnapshot, Suggestion, WatchPartyCapabilities } from "../api/watchParty";
 import {
   avatarIndex,
+  canRemoveSuggestion,
+  rankSuggestions,
+  suggestionFocusable,
+  suggestionMenuRows,
+  suggestionRights,
+  voteWinner,
   connectionLabel,
   displayCode,
   inviteUrl,
@@ -156,5 +162,63 @@ describe("seats", () => {
     const expected = Number((hash < 0n ? -hash : hash) % 6n);
     expect(avatarIndex({ userId: "42", profileId: "p7" }, 6)).toBe(expected);
     expect(avatarIndex({ userId: "42", profileId: "p7" }, 0)).toBe(0);
+  });
+});
+
+const suggestion = (id: string, voteCount: number, extra: Partial<Suggestion> = {}): Suggestion => ({
+  id, roomId: "r", suggesterUserId: "2", suggesterProfileId: "q", contentId: `c-${id}`, contentType: "movie",
+  title: id.toUpperCase(), subtitle: "", posterUrl: "", note: "", voteCount, votedByMe: false, createdAt: "2026-12-21T00:00:00Z", ...extra
+});
+
+describe("voting", () => {
+  it("ranks by votes, then the earliest, then id, and has no winner before a vote", () => {
+    const list = [suggestion("b", 1, { createdAt: "2026-12-21T00:00:05Z" }), suggestion("a", 1, { createdAt: "2026-12-21T00:00:01Z" }), suggestion("c", 2)];
+    expect(rankSuggestions(list).map(s => s.id)).toEqual(["c", "a", "b"]);
+    expect(voteWinner(list)?.id).toBe("c");
+    expect(voteWinner([suggestion("a", 0)])).toBeNull();
+    expect(voteWinner([])).toBeNull();
+  });
+
+  it("lets a vote room's host start the leader once someone has voted, where the server can promote", () => {
+    const vote = room({ selectionMode: "vote" });
+    const withOverride = { ...caps, voteHostOverride: true } as WatchPartyCapabilities;
+    expect(primaryAction(vote, withOverride, [suggestion("a", 0)])).toEqual({ kind: "waiting-for-votes" });
+    expect(primaryAction(vote, withOverride, [suggestion("a", 1)])).toEqual({ kind: "start" });
+    expect(primaryAction(vote, caps, [suggestion("a", 1)])).toEqual({ kind: "waiting-for-votes" });
+  });
+
+  it("words the vote lobby as Android does", () => {
+    const vote = room({ selectionMode: "vote" });
+    expect(lobbyHero(vote, [suggestion("a", 0)])).toMatchObject({ eyebrow: "Voting · 1 title", title: "What are we watching?", supporting: "Everyone votes. You start the leader.", voteQuestion: true });
+    expect(lobbyHint(vote, [])).toBe("Suggest a title to get the vote going.");
+    expect(lobbyHint(vote, [suggestion("a", 0)])).toBe("Nobody has voted yet.");
+    const guest = room({ selectionMode: "vote", selfRole: "guest", selfCanManageRoom: false, members: [member({ isHost: true, displayName: "Ana" }), member({ userId: "2", isSelf: true })] });
+    expect(lobbyHero(guest, [suggestion("a", 0), suggestion("b", 0)])).toMatchObject({ eyebrow: "Voting · 2 titles", supporting: "Tap a title to vote. Ana starts the winner." });
+    expect(lobbyHint(guest, [suggestion("a", 2)])).toBe("Ana starts A when voting settles.");
+  });
+
+  it("lets the host or the suggester remove a suggestion", () => {
+    const host = room();
+    const guest = room({ selfRole: "guest", selfCanManageRoom: false, members: [member({ userId: "2", profileId: "q", isSelf: true })] });
+    expect(canRemoveSuggestion(host, suggestion("a", 0))).toBe(true);
+    expect(canRemoveSuggestion(guest, suggestion("a", 0))).toBe(true);
+    expect(canRemoveSuggestion(guest, suggestion("a", 0, { suggesterUserId: "3" }))).toBe(false);
+    expect(suggestionFocusable(guest, suggestion("a", 0, { suggesterUserId: "3" }))).toBe(false);
+    expect(suggestionFocusable(room({ selectionMode: "vote", selfRole: "guest", selfCanManageRoom: false }), suggestion("a", 0, { suggesterUserId: "3" }))).toBe(true);
+  });
+
+  it("offers the menu rows Android's lobby does", () => {
+    const withAll = { ...caps, voteHostOverride: true } as WatchPartyCapabilities;
+    expect(suggestionMenuRows(room({ selectionMode: "vote" }), suggestion("a", 0), withAll)).toEqual(["start", "remove"]);
+    expect(suggestionMenuRows(room({ selectedContentId: "c-b" }), suggestion("a", 0), withAll)).toEqual(["queue", "remove"]);
+    expect(suggestionMenuRows(room({ selectedContentId: "c-a" }), suggestion("a", 0), withAll)).toEqual(["remove"]);
+    expect(suggestionMenuRows(room({ selectionMode: "vote", phase: "playing" }), suggestion("a", 0), withAll)).toEqual(["remove"]);
+    expect(suggestionMenuRows(room({ preparationPending: true }), suggestion("a", 0), withAll)).toEqual(["remove"]);
+  });
+
+  it("holds votes until this profile's own are known", () => {
+    const vote = room({ selectionMode: "vote" });
+    expect(suggestionRights(vote, caps, false).canVote).toBe(false);
+    expect(suggestionRights(vote, caps, true)).toMatchObject({ canVote: true, canSuggest: true, canPromote: false });
   });
 });

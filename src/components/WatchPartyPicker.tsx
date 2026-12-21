@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { backdropUrl, getCatalogItem, getContinueWatchingCards, getEpisodes, getSeasons, imageUrl, searchItems } from "../api/silo";
-import { errorStatus, type MemberStates, type RoomMember, type RoomPicker, type WatchPartyCapabilities } from "../api/watchParty";
+import { errorStatus, newSuggestionDraft, type MemberStates, type RoomMember, type RoomPicker, type SuggestionDraft, type WatchPartyCapabilities } from "../api/watchParty";
 import { resolveNextUp } from "../core/episodeNavigation";
 import { episodeLabel } from "../core/episodeLabel";
 import { hidesEpisodeOverview, useEpisodeSpoilerPreferences } from "../core/episodeSpoilers";
-import { currentRoomId, readMemberStates, readPickerRows, stageTitle } from "../core/watchParty";
+import { currentRoomId, readMemberStates, readPickerRows, stageTitle, suggestionDraftFor, suggestTitle } from "../core/watchParty";
 import { memberName, partyErrorText } from "../core/watchPartyLobby";
 import { historyLabel, pickerShelves, sharedEpisode, togetherEntries } from "../core/watchPartyPicker";
 import { virtualKeyboardVisible } from "../platform/keyboard";
@@ -25,12 +25,14 @@ const SEARCH_DELAY_MS = 300;
  * offers the episode the room is up to, else the one its Play would start. Back leaves the
  * confirmation, then the picker.
  */
-export function WatchPartyPicker({ session, caps, members, onClose, onChosen }: {
+export function WatchPartyPicker({ session, caps, members, suggest, onClose, onChosen }: {
   session: Session;
   caps: WatchPartyCapabilities | undefined;
   members: RoomMember[];
+  /** Everyone but a host-pick host suggests the title rather than staging it. */
+  suggest: boolean;
   onClose: () => void;
-  /** The pick is staged; the lobby shows it. */
+  /** The pick is staged or suggested; the lobby shows it. */
   onChosen: () => void;
 }) {
   const roomId = useRef(currentRoomId());
@@ -168,7 +170,7 @@ export function WatchPartyPicker({ session, caps, members, onClose, onChosen }: 
   return (
     <main className="watch-party-screen party-picker" aria-hidden={choice ? true : undefined}>
       <header className="party-picker-strip">
-        <span className="party-picker-name">Choose a title</span>
+        <span className="party-picker-name">{suggest ? "Suggest a title" : "Choose a title"}</span>
         <span className="party-header-spacer" />
         <input
           ref={searchRef}
@@ -202,17 +204,18 @@ export function WatchPartyPicker({ session, caps, members, onClose, onChosen }: 
             session={session} onOpen={item => void open(item)} slide />
         ))}
       </div>
-      {choice ? <PickerConfirmation session={session} item={choice} caps={caps} members={members} onClose={closeChoice} onChosen={onChosen} /> : null}
+      {choice ? <PickerConfirmation session={session} item={choice} caps={caps} members={members} suggest={suggest} onClose={closeChoice} onChosen={onChosen} /> : null}
     </main>
   );
 }
 
 /** The confirmation page: the title's artwork and facts, who in the room has seen it, and one action. */
-function PickerConfirmation({ session, item, caps, members, onClose, onChosen }: {
+function PickerConfirmation({ session, item, caps, members, suggest, onClose, onChosen }: {
   session: Session;
   item: SiloItem;
   caps: WatchPartyCapabilities | undefined;
   members: RoomMember[];
+  suggest: boolean;
   onClose: () => void;
   onChosen: () => void;
 }) {
@@ -262,10 +265,15 @@ function PickerConfirmation({ session, item, caps, members, onClose, onChosen }:
     setBusy(true);
     setError("");
     try {
-      await stageTitle({ contentId: detail.Id, libraryId: detail.LibraryId });
+      if (suggest) {
+        // A suggestion whose outcome was unknown is sent again with the same id, so it never lands twice.
+        await suggestTitle(suggestionDraftFor(detail.Id, () => suggestionDraft(detail, series)));
+      } else {
+        await stageTitle({ contentId: detail.Id, libraryId: detail.LibraryId });
+      }
       onChosen();
     } catch (cause) {
-      setError(partyErrorText(errorStatus(cause), "Couldn't choose this title. Try again."));
+      setError(partyErrorText(errorStatus(cause), suggest ? `Couldn't suggest ${detail.Name}.` : "Couldn't choose this title. Try again."));
       setBusy(false);
     }
   };
@@ -297,7 +305,7 @@ function PickerConfirmation({ session, item, caps, members, onClose, onChosen }:
         <div className="party-confirm-head">
           {poster ? <img className="party-confirm-poster" src={poster} alt="" /> : null}
           <div>
-            <div className="party-eyebrow">Watch together</div>
+            <div className="party-eyebrow">{suggest ? "Suggest to the party" : "Watch together"}</div>
             <h1>{title}</h1>
             {facts ? <div className="party-facts">{facts}</div> : null}
           </div>
@@ -306,7 +314,7 @@ function PickerConfirmation({ session, item, caps, members, onClose, onChosen }:
         {error ? <div className="party-banner warning" role="alert">{error}</div> : null}
         <div className="party-confirm-buttons">
           <button ref={chooseRef} type="button" data-tv-focusable="true" className="tv-button party-primary" aria-disabled={busy} onClick={() => void choose()}>
-            Choose for the party
+            {suggest ? "Add suggestion" : "Choose for the party"}
           </button>
           <button type="button" data-tv-focusable="true" className="tv-button secondary" onClick={onClose}>Back</button>
         </div>
@@ -327,4 +335,28 @@ function PickerConfirmation({ session, item, caps, members, onClose, onChosen }:
       </div>
     </div>
   );
+}
+
+/**
+ * What a suggestion carries for every member's list: the title, and for an episode the
+ * series and its code. An episode shows its series' poster, which can't give the episode away.
+ */
+export function suggestionDraft(item: SiloItem, series: SiloItem | null): SuggestionDraft {
+  if (item.Type === "Episode") {
+    const code = item.ParentIndexNumber != null && item.IndexNumber != null ? `S${item.ParentIndexNumber}E${item.IndexNumber}` : "";
+    return newSuggestionDraft({
+      contentId: item.Id,
+      contentType: "episode",
+      title: item.Name || (item.IndexNumber != null ? `Episode ${item.IndexNumber}` : "Episode"),
+      subtitle: [item.SeriesName ?? series?.Name ?? "", code].filter(Boolean).join(" · ") || undefined,
+      posterUrl: series?.PosterUrl ?? undefined
+    });
+  }
+  return newSuggestionDraft({
+    contentId: item.Id,
+    contentType: "movie",
+    title: item.Name,
+    subtitle: item.ProductionYear ? String(item.ProductionYear) : undefined,
+    posterUrl: item.PosterUrl ?? undefined
+  });
 }

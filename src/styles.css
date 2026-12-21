@@ -6064,3 +6064,26 @@ html[data-poster-size="large"] .rail-track.wide-rail { grid-auto-columns: clamp(
 .party-picker::-webkit-scrollbar { display: none; }
 .party-lobby-buttons { display: flex; gap: 16px; }
 .party-lobby-buttons .tv-button { margin-top: 0; }
+
+/* Watch Party suggestions (#329): the vote room's ballot and the host-pick strip. */
+.party-suggestions { position: relative; margin-bottom: 30px; }
+.party-suggestions-head { display: flex; align-items: baseline; gap: 18px; }
+.party-suggestions > .party-caption { margin: 0 0 6px; }
+.rail-track.party-ballot { grid-auto-columns: 150px; margin: -18px -22px -16px; padding: 26px 24px 20px; }
+.rail-track.party-ballot[data-slide] > .rail-strip { grid-auto-columns: 150px; }
+.rail-track.party-ballot.small, .rail-track.party-ballot.small[data-slide] > .rail-strip { grid-auto-columns: 112px; }
+.party-suggestion { display: grid; gap: 6px; width: 100%; margin: 0; padding: 0; border: 0; background: none; color: var(--foreground); text-align: left; }
+.party-suggestion-poster { position: relative; display: grid; place-items: center; height: 225px; border: 1px solid rgba(255,255,255,.16); border-radius: 8px; background: rgba(255,255,255,.06); font-size: 2.5rem; color: rgba(255,255,255,.5); }
+.party-ballot.small .party-suggestion-poster { height: 168px; }
+.party-suggestion-poster img { position: absolute; inset: 0; width: 100%; height: 100%; border-radius: 7px; object-fit: cover; }
+.party-suggestion:focus { outline: none; }
+.party-suggestion:focus .party-suggestion-poster { border: 3px solid #fff; transform: scale(1.05); }
+.party-suggestion[aria-disabled="true"] { opacity: .7; }
+.party-suggestion.add .party-suggestion-poster { border-style: dashed; }
+.party-suggestion-title { font-size: 1.25rem; font-weight: calc(600 + var(--font-weight-boost)); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.party-suggestion-subtitle { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.party-suggestion-badge { position: absolute; top: 6px; left: 6px; }
+.party-vote-badge { white-space: nowrap; display: inline-flex; align-items: baseline; gap: 4px; padding: 2px 8px; border: 1px solid rgba(255,255,255,.2); border-radius: 999px; background: rgba(0,0,0,.72); color: #fff; font-size: 1.25rem; font-weight: calc(700 + var(--font-weight-boost)); letter-spacing: .06em; }
+.party-vote-badge b { font: calc(700 + var(--font-weight-boost)) 1.25rem/1 ui-monospace, Menlo, monospace; }
+.party-vote-badge.leader { border-color: transparent; background: #fff; color: #000; }
+.party-vote-mark { position: absolute; top: 6px; right: 6px; display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: var(--server-accent, #3ccf7a); color: #000; font-size: 1rem; font-weight: 800; }

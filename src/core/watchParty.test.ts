@@ -11,14 +11,19 @@ const api = {
   stageSelection: vi.fn(),
   closeRoom: vi.fn(),
   getRoom: vi.fn(),
-  getWatchPartyCapabilities: vi.fn()
+  getWatchPartyCapabilities: vi.fn(),
+  listSuggestions: vi.fn(),
+  setVote: vi.fn(),
+  deleteSuggestion: vi.fn(),
+  createSuggestion: vi.fn()
 };
 
 vi.mock("../api/watchParty", () => ({
   ...api,
   startPlayback: vi.fn(),
   stopPlayback: vi.fn(),
-  updatePolicy: vi.fn()
+  updatePolicy: vi.fn(),
+  errorStatus: (error: { status?: number }) => error?.status
 }));
 vi.mock("../api/watchPartySocket", () => ({
   connectRoomSocket: (_session: unknown, _proof: unknown, handler: (event: RoomEvent) => void) => {
@@ -40,6 +45,123 @@ beforeEach(() => {
   Object.values(api).forEach(fn => fn.mockReset());
   api.createRoom.mockResolvedValue({ room: snapshot(), proof: { roomId: "r1", token: "t" } });
   api.joinRoom.mockResolvedValue({ room: snapshot(), proof: { roomId: "r1", token: "t" } });
+  api.listSuggestions.mockResolvedValue([]);
+});
+
+const suggestion = (id: string, voteCount: number, extra: Record<string, unknown> = {}) => ({
+  id, roomId: "r1", suggesterUserId: "u", suggesterProfileId: "p", contentId: `c-${id}`, contentType: "movie",
+  title: id, subtitle: "", posterUrl: "", note: "", voteCount, votedByMe: false, createdAt: "2026-12-21T00:00:00Z", ...extra
+});
+const tick = () => new Promise(resolve => setTimeout(resolve, 0));
+
+describe("suggestions and votes", () => {
+  it("ranks the socket's suggestions and keeps this profile's votes from the HTTP read", async () => {
+    await party.joinParty(session, "ABCD2345");
+    api.listSuggestions.mockResolvedValue([suggestion("a", 1, { votedByMe: true }), suggestion("b", 0)]);
+    onEvent?.({ type: "opened" });
+    await tick();
+    expect(party.currentParty()?.votesKnown).toBe(true);
+    expect(party.currentParty()?.suggestions.map(s => [s.id, s.votedByMe])).toEqual([["a", true], ["b", false]]);
+    // A broadcast never carries personal votes; the vote read over HTTP stays.
+    onEvent?.({ type: "suggestions", suggestions: [suggestion("a", 1), suggestion("b", 3), suggestion("x", 9, { roomId: "other" })] as never });
+    expect(party.currentParty()?.suggestions.map(s => [s.id, s.voteCount, s.votedByMe])).toEqual([["b", 3, false], ["a", 1, true]]);
+  });
+
+  it("keeps a broadcast's newer tallies when it lands during the HTTP read", async () => {
+    await party.joinParty(session, "ABCD2345");
+    let answer: (list: unknown[]) => void = () => undefined;
+    api.listSuggestions.mockReturnValue(new Promise(resolve => { answer = resolve; }));
+    const read = party.refreshSuggestions();
+    onEvent?.({ type: "suggestions", suggestions: [suggestion("a", 5)] as never });
+    answer([suggestion("a", 2, { votedByMe: true })]);
+    await read;
+    expect(party.currentParty()?.suggestions.map(s => [s.voteCount, s.votedByMe])).toEqual([[5, true]]);
+  });
+
+  it("records a vote, and a vote taken back", async () => {
+    await party.joinParty(session, "ABCD2345");
+    onEvent?.({ type: "suggestions", suggestions: [suggestion("a", 0)] as never });
+    api.setVote.mockResolvedValue(undefined);
+    api.listSuggestions.mockRejectedValue(new Error("offline"));
+    await party.voteFor(party.currentParty()!.suggestions[0], true);
+    expect(api.setVote).toHaveBeenCalledWith(session, { roomId: "r1", token: "t" }, "a", true);
+    expect(party.currentParty()?.suggestions[0].votedByMe).toBe(true);
+    await party.voteFor(party.currentParty()!.suggestions[0], false);
+    expect(party.currentParty()?.suggestions[0].votedByMe).toBe(false);
+  });
+
+  it("tries the first vote read again when it fails, and holds voting until it lands", async () => {
+    vi.useFakeTimers();
+    try {
+      await party.joinParty(session, "ABCD2345");
+      api.listSuggestions.mockRejectedValueOnce(new Error("offline")).mockResolvedValueOnce([suggestion("a", 1, { votedByMe: true })]);
+      onEvent?.({ type: "opened" });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(party.currentParty()?.votesKnown).toBe(false);
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(party.currentParty()?.votesKnown).toBe(true);
+      expect(party.currentParty()?.suggestions[0].votedByMe).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("drops a read from an earlier membership of the same room", async () => {
+    await party.joinParty(session, "ABCD2345");
+    let answer: (list: unknown[]) => void = () => undefined;
+    api.listSuggestions.mockReturnValueOnce(new Promise(resolve => { answer = resolve; }));
+    const read = party.refreshSuggestions();
+    party.leaveParty();
+    api.joinRoom.mockResolvedValue({ room: snapshot(), proof: { roomId: "r1", token: "t2" } });
+    await party.joinParty(session, "ABCD2345");
+    answer([suggestion("a", 4, { votedByMe: true })]);
+    await read;
+    expect(party.currentParty()?.suggestions).toEqual([]);
+    expect(party.currentParty()?.votesKnown).toBe(false);
+  });
+
+  it("keeps a vote when an older read lands after it", async () => {
+    await party.joinParty(session, "ABCD2345");
+    onEvent?.({ type: "suggestions", suggestions: [suggestion("a", 0)] as never });
+    let answer: (list: unknown[]) => void = () => undefined;
+    api.listSuggestions.mockReturnValueOnce(new Promise(resolve => { answer = resolve; }));
+    const old = party.refreshSuggestions();
+    api.setVote.mockResolvedValue(undefined);
+    api.listSuggestions.mockResolvedValueOnce([suggestion("a", 1, { votedByMe: true })]);
+    await party.voteFor(party.currentParty()!.suggestions[0], true);
+    await tick();
+    answer([suggestion("a", 0)]);
+    await old;
+    expect(party.currentParty()?.suggestions[0].votedByMe).toBe(true);
+  });
+
+  it("settles an action without waiting for the list read after it", async () => {
+    await party.joinParty(session, "ABCD2345");
+    api.createSuggestion.mockResolvedValue("s1");
+    api.listSuggestions.mockReturnValue(new Promise(() => undefined));
+    await expect(party.suggestTitle({ suggestionId: "s1", contentId: "c1", contentType: "movie", title: "Film" })).resolves.toBe("s1");
+  });
+
+  it("keeps an unconfirmed suggestion's id for the same title, and forgets it once settled", async () => {
+    await party.joinParty(session, "ABCD2345");
+    let made = 0;
+    const make = () => ({ suggestionId: `id${++made}`, contentId: "c9", contentType: "movie" as const, title: "Film" });
+    const first = party.suggestionDraftFor("c9", make);
+    api.createSuggestion.mockRejectedValueOnce({ status: 503 });
+    await expect(party.suggestTitle(first)).rejects.toEqual({ status: 503 });
+    expect(party.suggestionDraftFor("c9", make).suggestionId).toBe("id1");
+    api.createSuggestion.mockResolvedValueOnce("id1");
+    await party.suggestTitle(first);
+    expect(party.suggestionDraftFor("c9", make).suggestionId).toBe("id2");
+  });
+
+  it("counts a suggestion already gone as removed", async () => {
+    await party.joinParty(session, "ABCD2345");
+    api.deleteSuggestion.mockRejectedValue({ status: 404 });
+    await expect(party.removeSuggestion(suggestion("a", 0) as never)).resolves.toBeUndefined();
+    api.deleteSuggestion.mockRejectedValue({ status: 403 });
+    await expect(party.removeSuggestion(suggestion("a", 0) as never)).rejects.toEqual({ status: 403 });
+  });
 });
 
 describe("the party store", () => {
