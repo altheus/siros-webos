@@ -307,6 +307,14 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
   const [partyLobby, setPartyLobby] = useState(false);
   const partyLobbyRef = useRef(false);
   partyLobbyRef.current = partyLobby;
+  /** The key of a press that began while the lobby showed, so its key-up never reaches the player. */
+  const lobbyPress = useRef<string | null>(null);
+  useEffect(() => {
+    // Capture phase, ahead of spatial navigation, whose keydown may close the lobby.
+    const onKeyDown = (event: KeyboardEvent) => { if (partyLobbyRef.current && !event.repeat) lobbyPress.current = event.key; };
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, []);
   const [panel, setPanel] = useState<PanelName | null>(null);
   const [hudPicker, setHudPicker] = useState<{ title: string; choices: Array<{ label: string; value: string }>; selected: string; returnKey: string; onSelect: (value: string) => void } | null>(null);
   const hudPickerRef = useRef(hudPicker);
@@ -475,7 +483,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
   useEffect(() => {
     if (bufferingPillKind === "hidden") return;
     const frame = requestAnimationFrame(() => {
-      if (ui.current.panel || ui.current.scrubPreview != null || ui.current.cleanSeek) return;
+      if (ui.current.panel || ui.current.scrubPreview != null || ui.current.cleanSeek || partyLobbyRef.current) return;
       bufferingPillRef.current?.querySelector<HTMLButtonElement>("button.primary")?.focus();
     });
     return () => cancelAnimationFrame(frame);
@@ -1485,11 +1493,13 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
   // The timed pill takes focus when it appears, unless a scrub owns attention. The returned pill
   // never does; when the timer runs out on a focused pill, focus goes to the timeline.
   useEffect(() => {
+    // The Watch Party lobby over the player keeps focus; the pill takes it once the lobby closes.
+    if (partyLobby) return;
     const focusInPill = document.activeElement instanceof HTMLElement && pillRef.current?.contains(document.activeElement) === true;
     if (pill?.secondsRemaining != null && scrubPreview == null && document.activeElement !== pillRef.current) pillRef.current?.focus();
     else if (pill && pill.secondsRemaining == null && focusInPill) scrubberRef.current?.focus();
     if (!pill && focusInPill) focusTransport();
-  }, [pill?.key, pill?.secondsRemaining == null, focusTransport]);
+  }, [pill?.key, pill?.secondsRemaining == null, focusTransport, partyLobby]);
 
   // Which skip pill (if any) the position calls for. A resolved marker never shows again this
   // session; an expired offer comes back untimed until the position leaves the range.
@@ -1642,7 +1652,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
       } else {
         setPanel(null);
         revealHud();
-        focusTransport();
+        if (!partyLobbyRef.current) focusTransport();
       }
     } catch (reason) {
       if (pick) bufferQuality.controller.onQualityPickRefused();
@@ -2509,6 +2519,12 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     };
 
     const onKeyUp = (event: KeyboardEvent) => {
+      // A press that began in the Watch Party lobby ends there, even when its keydown closed it.
+      if (lobbyPress.current === event.key) {
+        lobbyPress.current = null;
+        event.preventDefault(); event.stopPropagation();
+        return;
+      }
       if (partyLobbyRef.current) return;
       const bufferingCard = bufferingPillRef.current;
       if (bufferingCard && document.activeElement instanceof HTMLElement && bufferingCard.contains(document.activeElement) && (event.key === "Enter" || event.key === "OK" || event.key === " ")) {
@@ -2881,7 +2897,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
         </div>
       </div> : null}
     </div> : null}
-    {pill && !panel && !upNextCard && (pill.secondsRemaining != null || hud) ? <div className="skip-pill" data-controls={hud}>
+    {pill && !panel && !upNextCard && !partyLobby && (pill.secondsRemaining != null || hud) ? <div className="skip-pill" data-controls={hud}>
       {pill.undo ? <small className="skip-pill-caption">Intro skipped</small> : null}
       <div ref={pillRef} className="skip-pill-capsule" tabIndex={-1} role="button" onClick={selectPill} data-prompt={pill.kind}>
         {pillFill != null ? <b className="skip-pill-fill" style={{ width: `${Math.max(0, Math.min(1, pillFill)) * 100}%` }} /> : null}
