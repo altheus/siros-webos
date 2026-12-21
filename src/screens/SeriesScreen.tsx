@@ -1,4 +1,5 @@
 import { AddToCollection } from "../components/AddToCollection";
+import { advisoryAgeShown, advisoryBadge } from "../core/advisoryAge";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { placeRailItem, resetSlidingRail } from "../navigation/spatial";
@@ -433,6 +434,7 @@ export function SeriesScreen({ session, series, initialEpisode, onPlayEpisode, o
     ? hasMachineTranslatedOverview(focusedEpisode.MachineTranslatedFields)
     : hasMachineTranslatedOverview(show.MachineTranslatedFields) && translation !== "translating");
   const showTranslateButton = !focusedEpisode && Boolean(show.PendingTranslationLanguage) && (onView === "button" || translation !== "idle");
+  const advisory = advisoryAgeShown() ? advisoryBadge(show.AdvisoryAge, show.AdvisorySource) : undefined;
   const metaTokens = [
     focusedEpisode
       ? [focusedEpisode.ParentIndexNumber === 0 ? "Specials" : `Season ${focusedEpisode.ParentIndexNumber}`, airDateLabel(focusedEpisode.EpisodeLabels, focusedEpisode.AirDate) ? "" : rangeEnd(focusedEpisode) != null ? `Episodes ${focusedEpisode.IndexNumber}–${rangeEnd(focusedEpisode)}` : `Episode ${focusedEpisode.IndexNumber ?? ""}`].filter(Boolean).join(" · ")
@@ -511,6 +513,7 @@ export function SeriesScreen({ session, series, initialEpisode, onPlayEpisode, o
           ) : <h1>{show.Name}</h1>}
           <div className="details-facts">
             {show.ContentRating ? <span className="details-rating-chip">{show.ContentRating}</span> : null}
+            {advisory ? <span className="details-rating-chip">{advisory}</span> : null}
             {metaTokens.map(token => <span key={token}>{token}</span>)}
             {rating ? <span>{`★ ${rating.toFixed(1)}`}</span> : null}
             {target && resume > 0 ? <ResumeProgress position={resume} duration={(target.RunTimeTicks ?? 0) / 10_000_000} /> : null}

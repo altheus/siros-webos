@@ -1,6 +1,7 @@
 import { getEffectiveSettings } from "./api/settings";
 import { showAppNotice } from "./core/appNotice";
 import { hydrateTitleArt } from "./core/titleArt";
+import { hydrateAdvisoryAge } from "./core/advisoryAge";
 import { setThemeMusicPreferences, setThemeMusicSession } from "./core/themeMusic";
 import { Screensaver } from "./components/Screensaver";
 import { screensaverMinutes, subscribeScreensaver } from "./core/screensaver";
@@ -484,6 +485,7 @@ export default function App() {
     if (!session?.profileId) return;
     let alive = true;
     void hydrateTitleArt(session);
+    void hydrateAdvisoryAge(session);
     getEffectiveSettings(session, ["ui.theme_music_enabled", "ui.theme_music_loop", "playback.preferred_quality"]).then(effective => {
       if (!alive) return;
       setThemeMusicPreferences(effective.get("ui.theme_music_enabled")?.value === true, effective.get("ui.theme_music_loop")?.value === true);

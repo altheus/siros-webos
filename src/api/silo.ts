@@ -281,6 +281,9 @@ type NativeItem = Record<string, unknown> & {
   };
   genres?: string[];
   content_rating?: string;
+  /** Suggested minimum viewer age and who suggested it (#334). */
+  advisory_age?: number;
+  advisory_source?: string;
   /** Technical badges of the best file (#175). */
   overlay_summary?: {
     resolution?: string; hdr?: string; audio?: string; audio_channels?: string; video_codec?: string; container?: string;
@@ -568,6 +571,8 @@ function toItem(item: NativeItem): SiloItem {
     MachineTranslatedFields: item.machine_translated_fields,
     Genres: item.genres,
     ContentRating: item.content_rating,
+    AdvisoryAge: item.advisory_age,
+    AdvisorySource: item.advisory_source,
     ImdbRating: item.rating_imdb,
     TmdbRating: item.rating_tmdb,
     // What a poster's badges show (#175, Android OverlayDataExtractor).

@@ -1,4 +1,5 @@
 import { AddToCollection } from "../components/AddToCollection";
+import { advisoryAgeShown, advisoryBadge } from "../core/advisoryAge";
 import { bookParts } from "../core/audiobookParts";
 import { checkSpeedBeforePlay } from "../core/bandwidthProbe";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -302,6 +303,7 @@ export function DetailsScreen({ session, item, onPlay, onOpenSimilar, onOpen, on
   const rating = detail.ImdbRating ?? detail.TmdbRating;
   const facts = [detail.ProductionYear ? String(detail.ProductionYear) : "", runtimeLabel(detail.RuntimeMinutes), rating ? `★ ${rating.toFixed(1)}` : ""].filter(Boolean);
   const directorCredit = extras?.crew.filter(member => member.role?.toLowerCase() === "director").slice(0, 2).map(member => member.name).filter(Boolean).join(", ") || "";
+  const advisory = advisoryAgeShown() ? advisoryBadge(detail.AdvisoryAge, detail.AdvisorySource) : undefined;
   const tokens = [typeLabel(detail.Type), ...(detail.Genres ?? []).slice(0, 2)].filter(Boolean);
   const relatedTitle = detail.Type === "Movie" ? "Related Movies" : "Related";
   const hideEpisodeOverview = hidesEpisodeOverview(detail, spoilerPreferences);
@@ -328,6 +330,7 @@ export function DetailsScreen({ session, item, onPlay, onOpenSimilar, onOpen, on
         ) : <h1>{detail.Name}</h1>}
         {!audiobook ? <div className="details-facts">
           {detail.ContentRating ? <span className="details-rating-chip">{detail.ContentRating}</span> : null}
+          {advisory ? <span className="details-rating-chip">{advisory}</span> : null}
           {tokens.map(token => <span key={token}>{token}</span>)}
           {facts.map(fact => <span key={fact}>{fact}</span>)}
           {canResume ? <ResumeProgress position={position} duration={duration} /> : null}
