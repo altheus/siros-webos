@@ -123,6 +123,20 @@ const profileLayeredKeys = [
   "playback.buffering_quality_mode", "playback.next_up_prompt_seconds", "playback.next_up_enabled", "playback.intro_skip_mode",
   "playback.auto_play_next", "playback.auto_skip_credits", "ui.theme_music_enabled", "ui.theme_music_loop"
 ];
+/**
+ * What Reset playback for this device clears (Android's `PlaybackResetDeviceSettings`, #334): playback
+ * keys only. Subtitles, theme music and the hardware settings under Advanced stay as they are.
+ */
+const PLAYBACK_RESET_KEYS = [
+  "playback.preferred_quality", "playback.max_bitrate_kbps", "playback.audio_language", "playback.intro_skip_mode",
+  "playback.auto_skip_intro", "playback.buffering_quality_mode", "playback.auto_skip_recap", "playback.auto_skip_credits",
+  "playback.auto_play_next", "playback.next_up_enabled", "playback.next_up_prompt_seconds"
+];
+/** Rows that write more than one key, for the Custom badge. */
+const ROW_KEYS: Record<string, string[]> = {
+  "next-episode": ["playback.next_up_enabled", "playback.auto_play_next"],
+  "theme-music": ["ui.theme_music_enabled", "ui.theme_music_loop"]
+};
 const BITRATE_CHOICES_KBPS = [200000, 100000, 60000, 40000, 20000, 15000, 10000, 6000, 4000, 2000, 1500];
 const SEEK_CHOICES = [5, 10, 15, 30, 45, 60, 90];
 const RESUME_REWIND_OPTIONS = [0, 3, 5, 7, 10, 15, 20, 30];
@@ -445,6 +459,8 @@ export function SettingsScreen({
   const [localSpeed, setLocalSpeed] = useState("");
   const [learnedResetFailed, setLearnedResetFailed] = useState(false);
   const [confirmReset, setConfirmReset] = useState(false);
+  /** Playback → Advanced is open in the pane (#334). */
+  const [playbackAdvanced, setPlaybackAdvanced] = useState(false);
   const [confirmSubtitleReset, setConfirmSubtitleReset] = useState(false);
   const [resetNotice, setResetNotice] = useState("");
   const [posterSource, setPosterSource] = useState("");
@@ -593,6 +609,19 @@ export function SettingsScreen({
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
   }, [confirmAccount]);
+
+  useEffect(() => {
+    if (!playbackAdvanced) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (!isBackKey(event) || document.querySelector('[data-modal="true"]')) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      setPlaybackAdvanced(false);
+      requestAnimationFrame(() => document.querySelector<HTMLElement>("[data-setting-key='playback-advanced']")?.focus());
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [playbackAdvanced]);
 
   useEffect(() => {
     if (!confirmSignOut) return;
@@ -789,7 +818,7 @@ export function SettingsScreen({
   }
 
   async function resetPlaybackOverrides() {
-    const scoped = contract ? contract.definitions.filter(definition => definition.allowed_scopes?.includes("profile_device") && (allKeys.includes(definition.key) || NEWER_KEYS.includes(definition.key))) : [];
+    const scoped = contract ? contract.definitions.filter(definition => definition.allowed_scopes?.includes("profile_device") && PLAYBACK_RESET_KEYS.includes(definition.key)) : [];
     try {
       for (const definition of scoped) {
         bumpWrite(definition.key);
@@ -798,9 +827,6 @@ export function SettingsScreen({
         const source = sources.has(definition.key) ? sources.get(definition.key) : (await getEffectiveSettings(session, [definition.key])).get(definition.key)?.source;
         if (source === "profile_device" || source === "device") await clearScopedSetting(session, definition.key, "profile_device");
       }
-      const local = readLocalSettings();
-      for (const key of ["player.force_hdr_passthrough", "player.true_black_bars", "player.resume_rewind_seconds", "player.passout_threshold"]) delete local[key];
-      writeLocalSettings(local);
       const effective = await getEffectiveSettings(session, allKeys);
       const resolved = new Map(Array.from(effective.entries()).map(([key, entry]) => [key, entry.value]));
       setSources(new Map(Array.from(effective.entries()).map(([key, entry]) => [key, entry.source ?? ""])));
@@ -840,10 +866,16 @@ export function SettingsScreen({
     return "Not measured yet";
   }
 
+  /** Android TV's Custom badge: this TV overrides the profile's value of the row's setting. */
+  function rowLabel(key: string, label: string) {
+    const custom = (ROW_KEYS[key] ?? [key]).some(setting => layered(setting) && isDeviceOverridden(setting));
+    return <span>{label}{custom ? <em className="settings-custom">Custom</em> : null}</span>;
+  }
+
   function valueRow(key: string, label: string, value: string, onClick: () => void) {
     return (
       <button key={key} data-tv-focusable="true" data-setting-key={key} className="option-row settings-row" onClick={onClick}>
-        <span>{label}</span><strong>{value}</strong>
+        {rowLabel(key, label)}<strong>{value}</strong>
       </button>
     );
   }
@@ -851,7 +883,7 @@ export function SettingsScreen({
   function toggleRow(key: string, label: string, checked: boolean, onToggle: () => void) {
     return (
       <button key={key} data-tv-focusable="true" data-setting-key={key} className={`option-row settings-row settings-toggle${checked ? " is-on" : ""}`} aria-pressed={checked} onClick={onToggle}>
-        <span>{label}</span><SettingsSwitch on={checked} />
+        {rowLabel(key, label)}<SettingsSwitch on={checked} />
       </button>
     );
   }
@@ -889,7 +921,7 @@ export function SettingsScreen({
           pick(pill ? Number(pill.dataset.segment) : segmentStep(index, options.length, "ok"));
         }}
       >
-        <span>{label}</span>
+        {rowLabel(key, label)}
         <span className="settings-segments" aria-hidden="true">
           {options.map((option, at) => <span key={option.value} data-segment={at} className={at === index ? "is-selected" : undefined}>{option.label}</span>)}
         </span>
@@ -970,6 +1002,11 @@ export function SettingsScreen({
     );
   }
 
+  function closePlaybackAdvanced() {
+    setPlaybackAdvanced(false);
+    refocus("playback-advanced");
+  }
+
   function renderPlaybackPane() {
     if (!contract) return null;
     const buffering = definitions.has("playback.buffering_quality_mode");
@@ -978,6 +1015,20 @@ export function SettingsScreen({
     const limitShown = limit != null && (!buffering || bufferingMode !== "never");
     const dolbyOn = Boolean(settingValue("player.dolby_vision_enabled"));
     const budgetHidden = (!buffering || bufferingMode === "never") && limit != null;
+    const playbackOverridden = PLAYBACK_RESET_KEYS.some(key => layered(key) && isDeviceOverridden(key));
+    if (playbackAdvanced) {
+      return (
+        <section className="settings-group">
+          <h3>Advanced</h3>
+          {valueRow("playback-advanced-back", "Playback", "", closePlaybackAdvanced)}
+          {deviceToggle("player.hdr_enabled", "HDR")}
+          {deviceToggle("player.dolby_vision_enabled", "Dolby Vision")}
+          {dolbyOn ? deviceToggle("player.dv_profile7_hdr10_fallback", "Profile 7 HDR10 Fallback") : null}
+          {deviceToggle("player.force_hdr_passthrough", "Force HDR Passthrough")}
+          {deviceToggle("player.true_black_bars", "True Black Bars")}
+        </section>
+      );
+    }
     return (
       <>
         <section className="settings-group">
@@ -1008,21 +1059,19 @@ export function SettingsScreen({
           {valueRow("player.passout_threshold", "Still Watching Prompt", passOutThresholdLabel(settingValue("player.passout_threshold")), () => openLocalPicker("player.passout_threshold", "Still Watching Prompt", PASS_OUT_OPTIONS.map(count => ({ label: passOutThresholdLabel(count), value: count }))))}
           {toggleRow("missing-episodes", "Show Missing Episodes", missingEpisodes, () => { const next = !missingEpisodes; setMissingEpisodes(next); setShowMissingEpisodes(next); })}
         </section>
-        <section className="settings-group">
-          <h3>Advanced</h3>
-          {deviceToggle("player.hdr_enabled", "HDR")}
-          {deviceToggle("player.dolby_vision_enabled", "Dolby Vision")}
-          {dolbyOn ? deviceToggle("player.dv_profile7_hdr10_fallback", "Profile 7 HDR10 Fallback") : null}
-          {deviceToggle("player.force_hdr_passthrough", "Force HDR Passthrough")}
-          {deviceToggle("player.true_black_bars", "True Black Bars")}
-        </section>
         {renderSeekGroup("Video", "video")}
         {renderSeekGroup("Audiobooks", "audiobook")}
         <section className="settings-group">
-          <h3>Reset</h3>
-          <button data-tv-focusable="true" data-setting-key="reset-playback" className="option-row settings-row settings-destructive" onClick={() => setConfirmReset(true)}><span>Use Profile Settings</span></button>
-          {resetNotice ? <p className="settings-footer">{resetNotice}</p> : null}
+          <h3>Advanced</h3>
+          {valueRow("playback-advanced", "Advanced", "", () => { setPlaybackAdvanced(true); refocus("playback-advanced-back"); })}
         </section>
+        {playbackOverridden || resetNotice ? (
+          <section className="settings-group">
+            <h3>Reset</h3>
+            {playbackOverridden ? <button data-tv-focusable="true" data-setting-key="reset-playback" className="option-row settings-row settings-destructive" onClick={() => setConfirmReset(true)}><span>Reset playback for this device</span></button> : null}
+            {resetNotice ? <p className="settings-footer">{resetNotice}</p> : null}
+          </section>
+        ) : null}
       </>
     );
   }
@@ -1539,7 +1588,9 @@ export function SettingsScreen({
       case "player.dv_profile7_hdr10_fallback": return "Applies from the next title you start. With HDR off, Silo converts HDR titles to SDR.";
       case "player.force_hdr_passthrough": return "Sends HDR even when the TV doesn't report it. Turn on only if your TV shows HDR.";
       case "player.true_black_bars": return "Silo stops drawing the bars around the picture. Try it if they look grey in HDR.";
-      case "reset-playback": return "Goes back to your profile's playback settings here. Settings only for this device return to their defaults.";
+      case "reset-playback": return "Use your profile's playback defaults here. Subtitles and the settings under Advanced stay as they are.";
+      case "playback-advanced": return "HDR, Dolby Vision and black bars.";
+      case "playback-advanced-back": return "Back to Playback. The Back button does the same.";
       case "report-problem": return "Opens Hopper's bug report form on your phone, with the version and TV model filled in. Nothing is sent from the TV.";
       case "diag-debug-logging":
       case "diag-view-logs":
@@ -1620,7 +1671,7 @@ export function SettingsScreen({
             data-settings-category={entry.id}
             aria-current={category === entry.id ? "true" : undefined}
             className="settings-category"
-            onFocus={() => { setCategory(entry.id); setFocusedKey(null); }}
+            onFocus={() => { setCategory(entry.id); setFocusedKey(null); setPlaybackAdvanced(false); }}
             onClick={() => document.querySelector<HTMLElement>(".settings-pane [data-tv-focusable='true']")?.focus()}
           >
             <SettingsGlyph name={entry.id} />
@@ -1733,12 +1784,13 @@ export function SettingsScreen({
 
       {confirmReset ? (
         <div className="details-more-scrim" data-modal="true" onClick={() => setConfirmReset(false)}>
-          <div className="details-more settings-confirm" role="alertdialog" aria-label="Use profile settings" onClick={event => event.stopPropagation()}>
-            <h2>Use your profile's settings on this device?</h2>
-            <p>This removes the settings changed on this device. Settings that only apply to this device go back to their defaults.</p>
+          <div className="details-more settings-confirm" role="alertdialog" aria-label="Reset playback for this device" onClick={event => event.stopPropagation()}>
+            <h2>Reset playback for this device?</h2>
+            <p>Clears this device's playback overrides. Subtitles and hardware settings stay as they are.</p>
             <div className="settings-confirm-actions">
               <TvButton className="secondary" onClick={() => { setConfirmReset(false); refocus("reset-playback"); }}>Cancel</TvButton>
-              <TvButton className="destructive" autoFocus onClick={() => { setConfirmReset(false); void resetPlaybackOverrides(); refocus("reset-playback"); }}>Use Profile Settings</TvButton>
+              {/* The row goes once nothing is overridden; its notice stays in the Reset group, so focus waits there on the Advanced row. */}
+              <TvButton className="destructive" autoFocus onClick={() => { setConfirmReset(false); refocus("reset-playback"); void resetPlaybackOverrides().then(() => refocus(document.querySelector("[data-setting-key='reset-playback']") ? "reset-playback" : "playback-advanced")); }}>Reset</TvButton>
             </div>
           </div>
         </div>
