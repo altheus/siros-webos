@@ -4,7 +4,7 @@ import { errorStatus, newSuggestionDraft, type MemberStates, type RoomMember, ty
 import { resolveNextUp } from "../core/episodeNavigation";
 import { episodeLabel } from "../core/episodeLabel";
 import { hidesEpisodeOverview, useEpisodeSpoilerPreferences } from "../core/episodeSpoilers";
-import { currentRoomId, readMemberStates, readPickerRows, stageTitle, suggestTitle } from "../core/watchParty";
+import { currentRoomId, readMemberStates, readPickerRows, stageTitle, suggestionDraftFor, suggestTitle } from "../core/watchParty";
 import { memberName, partyErrorText } from "../core/watchPartyLobby";
 import { historyLabel, pickerShelves, sharedEpisode, togetherEntries } from "../core/watchPartyPicker";
 import { virtualKeyboardVisible } from "../platform/keyboard";
@@ -226,8 +226,6 @@ function PickerConfirmation({ session, item, caps, members, suggest, onClose, on
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const chooseRef = useRef<HTMLButtonElement>(null);
-  /** A suggestion whose outcome was unknown is sent again with the same id, so it never lands twice. */
-  const draftRef = useRef<SuggestionDraft | null>(null);
 
   useEffect(() => {
     const frame = requestAnimationFrame(() => chooseRef.current?.focus({ preventScroll: true }));
@@ -268,17 +266,14 @@ function PickerConfirmation({ session, item, caps, members, suggest, onClose, on
     setError("");
     try {
       if (suggest) {
-        draftRef.current ??= suggestionDraft(detail, series);
-        await suggestTitle(draftRef.current);
+        // A suggestion whose outcome was unknown is sent again with the same id, so it never lands twice.
+        await suggestTitle(suggestionDraftFor(detail.Id, () => suggestionDraft(detail, series)));
       } else {
         await stageTitle({ contentId: detail.Id, libraryId: detail.LibraryId });
       }
       onChosen();
     } catch (cause) {
-      const status = errorStatus(cause);
-      // Refused outright: a new attempt is a new suggestion.
-      if (status && status < 500) draftRef.current = null;
-      setError(partyErrorText(status, suggest ? `Couldn't suggest ${detail.Name}.` : "Couldn't choose this title. Try again."));
+      setError(partyErrorText(errorStatus(cause), suggest ? `Couldn't suggest ${detail.Name}.` : "Couldn't choose this title. Try again."));
       setBusy(false);
     }
   };

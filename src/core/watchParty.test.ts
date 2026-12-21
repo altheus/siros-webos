@@ -90,6 +90,71 @@ describe("suggestions and votes", () => {
     expect(party.currentParty()?.suggestions[0].votedByMe).toBe(false);
   });
 
+  it("tries the first vote read again when it fails, and holds voting until it lands", async () => {
+    vi.useFakeTimers();
+    try {
+      await party.joinParty(session, "ABCD2345");
+      api.listSuggestions.mockRejectedValueOnce(new Error("offline")).mockResolvedValueOnce([suggestion("a", 1, { votedByMe: true })]);
+      onEvent?.({ type: "opened" });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(party.currentParty()?.votesKnown).toBe(false);
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(party.currentParty()?.votesKnown).toBe(true);
+      expect(party.currentParty()?.suggestions[0].votedByMe).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("drops a read from an earlier membership of the same room", async () => {
+    await party.joinParty(session, "ABCD2345");
+    let answer: (list: unknown[]) => void = () => undefined;
+    api.listSuggestions.mockReturnValueOnce(new Promise(resolve => { answer = resolve; }));
+    const read = party.refreshSuggestions();
+    party.leaveParty();
+    api.joinRoom.mockResolvedValue({ room: snapshot(), proof: { roomId: "r1", token: "t2" } });
+    await party.joinParty(session, "ABCD2345");
+    answer([suggestion("a", 4, { votedByMe: true })]);
+    await read;
+    expect(party.currentParty()?.suggestions).toEqual([]);
+    expect(party.currentParty()?.votesKnown).toBe(false);
+  });
+
+  it("keeps a vote when an older read lands after it", async () => {
+    await party.joinParty(session, "ABCD2345");
+    onEvent?.({ type: "suggestions", suggestions: [suggestion("a", 0)] as never });
+    let answer: (list: unknown[]) => void = () => undefined;
+    api.listSuggestions.mockReturnValueOnce(new Promise(resolve => { answer = resolve; }));
+    const old = party.refreshSuggestions();
+    api.setVote.mockResolvedValue(undefined);
+    api.listSuggestions.mockResolvedValueOnce([suggestion("a", 1, { votedByMe: true })]);
+    await party.voteFor(party.currentParty()!.suggestions[0], true);
+    await tick();
+    answer([suggestion("a", 0)]);
+    await old;
+    expect(party.currentParty()?.suggestions[0].votedByMe).toBe(true);
+  });
+
+  it("settles an action without waiting for the list read after it", async () => {
+    await party.joinParty(session, "ABCD2345");
+    api.createSuggestion.mockResolvedValue("s1");
+    api.listSuggestions.mockReturnValue(new Promise(() => undefined));
+    await expect(party.suggestTitle({ suggestionId: "s1", contentId: "c1", contentType: "movie", title: "Film" })).resolves.toBe("s1");
+  });
+
+  it("keeps an unconfirmed suggestion's id for the same title, and forgets it once settled", async () => {
+    await party.joinParty(session, "ABCD2345");
+    let made = 0;
+    const make = () => ({ suggestionId: `id${++made}`, contentId: "c9", contentType: "movie" as const, title: "Film" });
+    const first = party.suggestionDraftFor("c9", make);
+    api.createSuggestion.mockRejectedValueOnce({ status: 503 });
+    await expect(party.suggestTitle(first)).rejects.toEqual({ status: 503 });
+    expect(party.suggestionDraftFor("c9", make).suggestionId).toBe("id1");
+    api.createSuggestion.mockResolvedValueOnce("id1");
+    await party.suggestTitle(first);
+    expect(party.suggestionDraftFor("c9", make).suggestionId).toBe("id2");
+  });
+
   it("counts a suggestion already gone as removed", async () => {
     await party.joinParty(session, "ABCD2345");
     api.deleteSuggestion.mockRejectedValue({ status: 404 });

@@ -315,52 +315,122 @@ function merged(): Suggestion[] {
 }
 
 /**
+ * The membership an answer belongs to. Leaving and joining the same room again is a new
+ * membership with a new proof, so an answer for the old one is never applied to it.
+ */
+function sameMembership(proof: RoomProof): boolean {
+  return party?.proof === proof;
+}
+
+/** Reads started, the newest read applied, and the vote count when each read started. */
+let readsStarted = 0;
+let newestReadApplied = 0;
+let votesChanged = 0;
+/** How often the first read is tried again before the lobby waits for the next change. */
+const VOTE_READ_RETRIES = [2000, 5000, 10000];
+
+/**
  * Reads every suggestion over HTTP, which alone carries this profile's own votes. A socket
  * broadcast that arrived during the read has newer tallies, so then only the votes are taken.
+ * A read older than one already applied is dropped, and so are its votes if a vote changed
+ * while it was out. Until this profile's votes are known (voting waits for them), a failed
+ * read is tried again a few times.
  */
-export async function refreshSuggestions(): Promise<void> {
+export async function refreshSuggestions(attempt = 0): Promise<void> {
   const current = party;
   const session = partySession;
   if (!current || !session) return;
+  const proof = current.proof;
+  const read = ++readsStarted;
   const seqAtStart = socketSuggestionsSeq;
+  const votesAtStart = votesChanged;
   let list: Suggestion[];
   try {
-    list = await listSuggestions(session, current.proof);
+    list = await listSuggestions(session, proof);
   } catch {
+    if (sameMembership(proof) && !party?.votesKnown && attempt < VOTE_READ_RETRIES.length) {
+      setTimeout(() => { if (sameMembership(proof) && !party?.votesKnown) void refreshSuggestions(attempt + 1); }, VOTE_READ_RETRIES[attempt]);
+    }
     return;
   }
-  if (!party || party.proof.roomId !== current.proof.roomId) return;
-  votedIds = new Set(list.filter(suggestion => suggestion.votedByMe).map(suggestion => suggestion.id));
+  if (!party || !sameMembership(proof) || read < newestReadApplied) return;
+  newestReadApplied = read;
+  const votesCurrent = votesChanged === votesAtStart;
+  if (votesCurrent) votedIds = new Set(list.filter(suggestion => suggestion.votedByMe).map(suggestion => suggestion.id));
   if (socketSuggestionsSeq === seqAtStart) rawSuggestions = list;
-  party = { ...party, suggestions: merged(), votesKnown: true };
+  party = { ...party, suggestions: merged(), votesKnown: party.votesKnown || votesCurrent };
   publish();
 }
 
-/** Runs a suggestion call with this party's proof, then reads the list again whatever happened. */
+/**
+ * Runs a suggestion call with this party's proof. The list is read again afterwards whatever
+ * happened, without holding the call's answer for it: the socket's broadcast usually comes first.
+ */
 async function suggestionAction<T>(call: (session: Session, proof: RoomProof) => Promise<T>): Promise<T> {
   const current = party;
   const session = partySession;
   if (!current || !session) throw new Error("You're not in a Watch Party.");
+  const proof = current.proof;
   try {
-    return await call(session, current.proof);
+    return await call(session, proof);
   } finally {
-    if (party?.proof.roomId === current.proof.roomId) await refreshSuggestions();
+    if (sameMembership(proof)) void refreshSuggestions();
   }
 }
 
-/** Suggests a title. A retry of the same draft keeps its id, so it is never suggested twice. */
-export function suggestTitle(draft: SuggestionDraft): Promise<string> {
-  return suggestionAction((session, proof) => createSuggestion(session, proof, draft));
+/**
+ * A suggestion whose outcome is unknown keeps its id until it is confirmed or refused, so a
+ * retry (from the same confirmation, or the same title opened again) never suggests it twice.
+ */
+const unresolvedDrafts = new Map<string, SuggestionDraft>();
+
+/** The draft to send for a title: the unresolved one, else a new one from `make`. */
+export function suggestionDraftFor(contentId: string, make: () => SuggestionDraft): SuggestionDraft {
+  const key = `${party?.proof.roomId ?? ""}:${contentId}`;
+  let draft = unresolvedDrafts.get(key);
+  if (!draft) {
+    draft = make();
+    unresolvedDrafts.set(key, draft);
+  }
+  return draft;
 }
 
-/** Votes for a suggestion, or takes the vote back. */
+/**
+ * Suggests a title. The draft is forgotten once the server confirms it or refuses it outright
+ * (a 4xx); after no answer or a server error it is kept for the retry.
+ */
+export async function suggestTitle(draft: SuggestionDraft): Promise<string> {
+  const key = `${party?.proof.roomId ?? ""}:${draft.contentId}`;
+  try {
+    const id = await suggestionAction((session, proof) => createSuggestion(session, proof, draft));
+    unresolvedDrafts.delete(key);
+    return id;
+  } catch (cause) {
+    const status = errorStatus(cause);
+    if (status && status < 500) unresolvedDrafts.delete(key);
+    throw cause;
+  }
+}
+
+/**
+ * Votes for a suggestion, or takes the vote back. The vote shows as soon as the server takes
+ * it, before the list is read again, so that read already counts it.
+ */
 export async function voteFor(suggestion: Suggestion, voted: boolean): Promise<void> {
-  const roomId = party?.proof.roomId;
-  await suggestionAction((session, proof) => setVote(session, proof, suggestion.id, voted));
-  if (!party || party.proof.roomId !== roomId) return;
-  if (voted) votedIds.add(suggestion.id); else votedIds.delete(suggestion.id);
-  party = { ...party, suggestions: merged() };
-  publish();
+  const current = party;
+  const session = partySession;
+  if (!current || !session) throw new Error("You're not in a Watch Party.");
+  const proof = current.proof;
+  try {
+    await setVote(session, proof, suggestion.id, voted);
+    if (!party || !sameMembership(proof)) return;
+    votesChanged += 1;
+    if (voted) votedIds.add(suggestion.id); else votedIds.delete(suggestion.id);
+    party = { ...party, suggestions: merged() };
+    publish();
+  } finally {
+    if (sameMembership(proof)) void refreshSuggestions();
+  }
 }
 
 /** Removes a suggestion (the host, or its suggester). One already gone counts as removed. */

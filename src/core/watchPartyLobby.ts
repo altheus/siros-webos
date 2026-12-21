@@ -301,7 +301,9 @@ export function suggestionRights(room: RoomSnapshot, caps: WatchPartyCapabilitie
 /** A suggestion card's menu rows for this member: Start this one, Queue, Remove suggestion. */
 export function suggestionMenuRows(room: RoomSnapshot, suggestion: Suggestion, caps: WatchPartyCapabilities | undefined): Array<"start" | "queue" | "remove"> {
   const rows: Array<"start" | "queue" | "remove"> = [];
-  const manages = managedBySelf(room);
+  // Start and Queue only while the lobby is confirmed: a menu left open as the room starts
+  // playing (or prepares the next title) offers neither.
+  const manages = managedBySelf(room) && confirmedLobby(room);
   if (manages && room.selectionMode === "vote" && caps?.voteHostOverride) rows.push("start");
   if (manages && room.selectionMode === "host_pick" && caps?.stagedSelection && suggestion.contentId !== room.selectedContentId) rows.push("queue");
   if (canRemoveSuggestion(room, suggestion)) rows.push("remove");

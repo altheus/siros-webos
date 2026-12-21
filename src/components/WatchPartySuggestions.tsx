@@ -1,4 +1,5 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef } from "react";
+import { placeRailItem } from "../navigation/spatial";
 import { serverImageUrl } from "../api/silo";
 import type { RoomSnapshot, Suggestion, WatchPartyCapabilities } from "../api/watchParty";
 import { suggestionFocusable, suggestionMenuRows, voteWinner } from "../core/watchPartyLobby";
@@ -26,8 +27,9 @@ export function PartyBallot({ session, room, suggestions, votesKnown, canVote, c
   onSuggest: () => void;
 }) {
   const leader = voteWinner(suggestions);
+  const row = useKeepFocusedInView(suggestions);
   return (
-    <div className="party-suggestions">
+    <div className="party-suggestions" ref={row}>
       {suggestions.length === 0 ? <p className="party-caption">Nothing suggested yet. Anyone can add a title.</p> : null}
       <div className="rail-track party-ballot" data-slide="true">
         <div className="rail-strip">
@@ -74,8 +76,9 @@ export function PartySuggestionStrip({ session, room, suggestions, caps, canQueu
   onMenu: (suggestion: Suggestion) => void;
 }) {
   const manages = room.selfRole === "host" && room.selfCanManageRoom;
+  const row = useKeepFocusedInView(suggestions);
   return (
-    <div className="party-suggestions strip">
+    <div className="party-suggestions strip" ref={row}>
       <div className="party-suggestions-head">
         <span className="party-eyebrow">Suggestions · {suggestions.length}</span>
         <span className="party-caption">{manages ? "Queue one to put it up next." : "The host decides what plays."}</span>
@@ -98,6 +101,19 @@ export function PartySuggestionStrip({ session, room, suggestions, caps, canQueu
       </div>
     </div>
   );
+}
+
+/**
+ * Cards come, go and change places as votes move, which shifts the focused one inside its
+ * sliding row; the row moves only on a key press. Put the focused card back in view after.
+ */
+function useKeepFocusedInView(suggestions: Suggestion[]) {
+  const row = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const active = document.activeElement;
+    if (active instanceof HTMLElement && row.current?.contains(active)) placeRailItem(active);
+  }, [suggestions]);
+  return row;
 }
 
 function SuggestionCard({ session, suggestion, label, focusable, disabled, hasMenu, onSelect, onMenu, badge, mark }: {
@@ -140,10 +156,12 @@ function SuggestionCard({ session, suggestion, label, focusable, disabled, hasMe
 }
 
 /** A suggestion's menu: Start this one, Queue, Remove suggestion, Close. Back closes it. */
-export function SuggestionMenu({ room, suggestion, caps, onStart, onQueue, onRemove, onClose }: {
+export function SuggestionMenu({ room, suggestion, caps, busy, onStart, onQueue, onRemove, onClose }: {
   room: RoomSnapshot;
   suggestion: Suggestion;
   caps: WatchPartyCapabilities | undefined;
+  /** Another action is still running: the rows wait, and the menu stays open. */
+  busy: boolean;
   onStart: () => void;
   onQueue: () => void;
   onRemove: () => void;
@@ -172,7 +190,8 @@ export function SuggestionMenu({ room, suggestion, caps, onStart, onQueue, onRem
         <h2>{suggestion.title}</h2>
         {rows.map((row, index) => (
           <button key={row} ref={index === 0 ? first : undefined} type="button" data-tv-focusable="true"
-            className={`browse-panel-row ${row === "remove" ? "destructive" : ""}`} onClick={action[row]}><span>{words[row]}</span></button>
+            className={`browse-panel-row ${row === "remove" ? "destructive" : ""}`} aria-disabled={busy || undefined}
+            onClick={() => { if (!busy) action[row](); }}><span>{words[row]}</span></button>
         ))}
         <button ref={rows.length ? undefined : first} type="button" data-tv-focusable="true" className="browse-panel-row" onClick={onClose}><span>Close</span></button>
       </div>

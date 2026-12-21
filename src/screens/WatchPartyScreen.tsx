@@ -228,6 +228,8 @@ function PartyLobby({ session, party }: { session: Session; party: PartyState })
   // asks again a little later, until the viewer presses a key.
   const primaryKind = primary.kind;
   const moved = useRef(false);
+  /** The suggestion card focused last, by position, for the focus recovery when cards go. */
+  const lastIndex = useRef(-1);
   useEffect(() => {
     const onKey = () => { moved.current = true; };
     window.addEventListener("keydown", onKey, true);
@@ -240,6 +242,8 @@ function PartyLobby({ session, party }: { session: Session; party: PartyState })
       const onPrimary = active instanceof HTMLElement && active.classList.contains("party-primary");
       const inLobby = active instanceof HTMLElement && !!active.closest(".party-lobby");
       if (moved.current && inLobby && !onPrimary) return;
+      // Focus lost with a card the viewer was on: the card recovery below puts it on a neighbour.
+      if (moved.current && !inLobby && lastIndex.current >= 0 && document.querySelector(".party-suggestions [data-tv-focusable='true']")) return;
       (primaryRef.current ?? document.querySelector<HTMLElement>(".party-lobby [data-tv-focusable='true']"))?.focus();
     };
     const frame = requestAnimationFrame(claim);
@@ -318,6 +322,30 @@ function PartyLobby({ session, party }: { session: Session; party: PartyState })
     document.addEventListener("focusin", onFocus);
     return () => document.removeEventListener("focusin", onFocus);
   }, []);
+  // A card that goes away under focus (removed here or by someone else, or promoted) leaves
+  // nothing focused: focus goes to the card now in its place, else the one before, else the
+  // lobby's main button.
+  useEffect(() => {
+    const active = document.activeElement;
+    const cards = Array.from(document.querySelectorAll<HTMLElement>(".party-suggestions [data-tv-focusable='true']"));
+    if (active instanceof HTMLElement && active.closest(".party-suggestions")) {
+      lastIndex.current = Math.max(0, cards.indexOf(active));
+      return;
+    }
+    // On anything else in the lobby, a lost focus is no card's to recover.
+    if (active instanceof HTMLElement && active !== document.body && active.closest(".party-lobby")) lastIndex.current = -1;
+    if (modal || picking || menuFor) return;
+    if (active && active !== document.body && (active as HTMLElement).isConnected) return;
+    const frame = requestAnimationFrame(() => {
+      if (document.activeElement && document.activeElement !== document.body) return;
+      const target = (lastIndex.current >= 0 ? cards[Math.min(lastIndex.current, cards.length - 1)] : undefined)
+        ?? primaryRef.current ?? document.querySelector<HTMLElement>(".party-lobby [data-tv-focusable='true']");
+      target?.focus({ preventScroll: true });
+      if (target?.closest(".party-suggestions")) placeRailItem(target);
+    });
+    return () => cancelAnimationFrame(frame);
+  });
+
   const upToSuggestions = (event: React.KeyboardEvent) => {
     if (event.key !== "ArrowUp") return;
     const cards = Array.from(document.querySelectorAll<HTMLElement>(".party-suggestions [data-tv-focusable='true']"));
@@ -430,10 +458,10 @@ function PartyLobby({ session, party }: { session: Session; party: PartyState })
           onLeave={() => { if (manages) setModal("confirm-leave"); else leaveParty(); }} />
       ) : null}
       {menuSuggestion ? (
-        <SuggestionMenu room={room} suggestion={menuSuggestion} caps={caps} onClose={closeMenu}
+        <SuggestionMenu room={room} suggestion={menuSuggestion} caps={caps} busy={busy} onClose={closeMenu}
           onStart={() => { setMenuFor(null); void run(() => startSuggestion(menuSuggestion), `Couldn't start ${menuSuggestion.title}.`); }}
           onQueue={() => { closeMenu(); queue(menuSuggestion); }}
-          onRemove={() => { closeMenu(); void run(() => removeSuggestion(menuSuggestion), "Couldn't remove the suggestion."); }} />
+          onRemove={() => { setMenuFor(null); void run(() => removeSuggestion(menuSuggestion), "Couldn't remove the suggestion."); }} />
       ) : null}
       {modal === "invite" ? <InviteDialog session={session} room={room} canShareLink={manages} onClose={closeModal} /> : null}
       {modal === "confirm-end" ? (

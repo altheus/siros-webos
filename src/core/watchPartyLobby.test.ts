@@ -212,6 +212,8 @@ describe("voting", () => {
     expect(suggestionMenuRows(room({ selectionMode: "vote" }), suggestion("a", 0), withAll)).toEqual(["start", "remove"]);
     expect(suggestionMenuRows(room({ selectedContentId: "c-b" }), suggestion("a", 0), withAll)).toEqual(["queue", "remove"]);
     expect(suggestionMenuRows(room({ selectedContentId: "c-a" }), suggestion("a", 0), withAll)).toEqual(["remove"]);
+    expect(suggestionMenuRows(room({ selectionMode: "vote", phase: "playing" }), suggestion("a", 0), withAll)).toEqual(["remove"]);
+    expect(suggestionMenuRows(room({ preparationPending: true }), suggestion("a", 0), withAll)).toEqual(["remove"]);
   });
 
   it("holds votes until this profile's own are known", () => {
