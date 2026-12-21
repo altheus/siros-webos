@@ -5594,8 +5594,8 @@ html[data-poster-size="large"] .rail-track.wide-rail { grid-auto-columns: clamp(
 .webos #root,
 .webos .library-results { scroll-behavior: auto; }
 
-/* The overview on Details and Series: three lines, a focus stop above the buttons, and OK
-   opens the whole text (components/ExpandableOverview.tsx; Android TV's TvExpandableSynopsis). */
+/* The overview on Details and Series: three lines and, when the text is cut off, a focus stop
+   above the buttons where OK opens the whole text (components/ExpandableOverview.tsx; Android TV's TvExpandableSynopsis). */
 .overview-button {
   display: block;
   max-width: 984px;
