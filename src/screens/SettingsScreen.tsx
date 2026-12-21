@@ -297,6 +297,11 @@ function shortDate(iso: string): string {
   }
 }
 
+/** A toggle row's switch (#334): the row's aria-pressed says the state, so this is drawn only. */
+function SettingsSwitch({ on }: { on: boolean }) {
+  return <i className={`settings-switch${on ? " is-on" : ""}`} aria-hidden="true" />;
+}
+
 function isBackKey(event: KeyboardEvent) {
   return ["Escape", "Backspace", "Back", "GoBack", "BrowserBack"].includes(event.key) || event.keyCode === 461 || event.keyCode === 10009;
 }
@@ -876,7 +881,7 @@ export function SettingsScreen({
   function toggleRow(key: string, label: string, checked: boolean, onToggle: () => void) {
     return (
       <button key={key} data-tv-focusable="true" data-setting-key={key} className={`option-row settings-row settings-toggle${checked ? " is-on" : ""}`} aria-pressed={checked} onClick={onToggle}>
-        <span>{label}</span><strong aria-hidden="true">{checked ? "On" : "Off"}</strong>
+        <span>{label}</span><SettingsSwitch on={checked} />
       </button>
     );
   }
@@ -917,6 +922,7 @@ export function SettingsScreen({
           <h3>Streaming</h3>
           {definitions.has("playback.preferred_quality") ? valueRow("playback.preferred_quality", "Resolution", resolutionLabel(settingValue("playback.preferred_quality")), () => activate(definitions.get("playback.preferred_quality")!)) : null}
           {definitions.has("playback.max_bitrate_kbps") ? valueRow("playback.max_bitrate_kbps", "Maximum Bitrate", bitrateLabel(typeof settingValue("playback.max_bitrate_kbps") === "number" ? settingValue("playback.max_bitrate_kbps") as number : null), () => activate(definitions.get("playback.max_bitrate_kbps")!)) : null}
+          <p className="settings-footer">{qualityDescription(settingValue("playback.preferred_quality"), settingValue("playback.max_bitrate_kbps"))}</p>
           {buffering ? valueRow("playback.buffering_quality_mode", "Lower quality when buffering", describe(definitions.get("playback.buffering_quality_mode")!, settingValue("playback.buffering_quality_mode"), contract), () => activate(definitions.get("playback.buffering_quality_mode")!)) : null}
           {buffering ? <p className="settings-footer">What Silo does on Auto when playback keeps buffering. Silo always asks before lowering a quality you picked.</p> : null}
           {limitShown ? valueRow("playback-learned-limit", `Limited to ${rateLabel(limit!.kbps)} after buffering${shortDate(limit!.observed_at) ? ` on ${shortDate(limit!.observed_at)}` : ""}`, "Reset", () => void resetLearnedLimitRow()) : null}
@@ -924,10 +930,12 @@ export function SettingsScreen({
           {definitions.has("playback.audio_language") ? valueRow("playback.audio_language", "Audio Language", describe(definitions.get("playback.audio_language")!, settingValue("playback.audio_language"), contract), () => activate(definitions.get("playback.audio_language")!)) : null}
           {deviceToggle("player.hdr_enabled", "HDR")}
           {deviceToggle("player.dolby_vision_enabled", "Dolby Vision")}
+          <p className="settings-footer">Applies from the next title you start. With HDR off, Silo converts HDR titles to SDR.</p>
           {dolbyOn ? deviceToggle("player.dv_profile7_hdr10_fallback", "Profile 7 HDR10 Fallback") : null}
           {deviceToggle("player.force_hdr_passthrough", "Force HDR Passthrough")}
+          <p className="settings-footer">Sends HDR even when the TV doesn't report it. Turn on only if your TV shows HDR.</p>
           {deviceToggle("player.true_black_bars", "True Black Bars")}
-          <p className="settings-footer">{qualityDescription(settingValue("playback.preferred_quality"), settingValue("playback.max_bitrate_kbps"))} HDR and Dolby Vision apply from the next title you start. With HDR off, Hopper stops telling Silo that this screen shows HDR. Force HDR Passthrough tells Silo this screen shows HDR10 and HLG even when the TV doesn't say so, so HDR titles aren't converted to SDR. It does not force the TV into HDR; webOS may still convert the picture to SDR. Turn it on only if you know your TV shows HDR. Otherwise HDR titles may look dark or washed out. True Black Bars stops Silo from drawing the bars around the picture during playback. Try it if they look grey in HDR or Dolby Vision, and turn it off again if they get lighter or show a thin line.</p>
+          <p className="settings-footer">Silo stops drawing the bars around the picture. Try it if they look grey in HDR.</p>
         </section>
         {connectionVisible ? (
           <section className="settings-group">
@@ -949,9 +957,11 @@ export function SettingsScreen({
           {deviceToggle("playback.auto_skip_credits", "Skip Credits")}
           {layered("playback.auto_skip_credits") && isDeviceOverridden("playback.auto_skip_credits") ? valueRow("use-profile-auto-skip-credits", "Use Profile Setting", "", () => void useProfileSetting("playback.auto_skip_credits")) : null}
           {valueRow("player.resume_rewind_seconds", "Rewind on Resume", resumeRewindLabel(settingValue("player.resume_rewind_seconds")), () => openLocalPicker("player.resume_rewind_seconds", "Rewind on Resume", RESUME_REWIND_OPTIONS.map(seconds => ({ label: resumeRewindLabel(seconds), value: seconds }))))}
+          <p className="settings-footer">Skips back when you return to a partly watched title.</p>
           {valueRow("player.passout_threshold", "Still Watching Prompt", passOutThresholdLabel(settingValue("player.passout_threshold")), () => openLocalPicker("player.passout_threshold", "Still Watching Prompt", PASS_OUT_OPTIONS.map(count => ({ label: passOutThresholdLabel(count), value: count }))))}
+          <p className="settings-footer">Episodes played in a row before Silo asks if you're still watching.</p>
           {toggleRow("missing-episodes", "Show Missing Episodes", missingEpisodes, () => { const next = !missingEpisodes; setMissingEpisodes(next); setShowMissingEpisodes(next); })}
-          <p className="settings-footer">Rewind on Resume skips back when you return to a partly watched title. Still Watching Prompt sets how many episodes play in a row before Silo asks whether you're still watching. Show Missing Episodes adds episodes that aired but aren't in your library to a series' episode row, where the server lists them; upcoming episodes show either way. Kept on this TV.</p>
+          <p className="settings-footer">Lists aired episodes that aren't in your library.</p>
         </section>
         <section className="settings-group">
           <h3>Spoilers</h3>
@@ -988,7 +998,7 @@ export function SettingsScreen({
             onClick={() => activate(definition)}
           >
             <span>{group.labels?.[definition.key] ?? definition.label}</span>
-            <strong aria-hidden={definition.value_schema.type === "boolean" ? true : undefined}>{describe(definition, values.get(definition.key), contract!)}</strong>
+            {definition.value_schema.type === "boolean" ? <SettingsSwitch on={Boolean(values.get(definition.key))} /> : <strong>{describe(definition, values.get(definition.key), contract!)}</strong>}
           </button>
         ))}
         {group.footer ? <p className="settings-footer">{group.footer}</p> : null}
@@ -1132,7 +1142,7 @@ export function SettingsScreen({
         {!definition ? <p className="settings-footer">Update your Silo server to customize media cards.</p> : (
           <>
             <button data-tv-focusable="true" data-setting-key="poster-size" className="option-row settings-row" onClick={() => setPicker({ title: "Poster Size", choices: appearanceOptions.posterSize, current: posterSize, returnKey: "poster-size", onPick: value => { setPicker(null); void chooseAppearance("posterSize", value); } })}><span>Poster Size</span><strong>{posterSize[0].toUpperCase() + posterSize.slice(1)}</strong></button>
-            <button data-tv-focusable="true" data-setting-key="poster-device-only" className={`option-row settings-row settings-toggle${posterSource === "profile_device" ? " is-on" : ""}`} aria-pressed={posterSource === "profile_device"} onClick={() => void setPosterDeviceOnly(posterSource !== "profile_device")}><span>Only This Device</span><strong aria-hidden="true">{posterSource === "profile_device" ? "On" : "Off"}</strong></button>
+            <button data-tv-focusable="true" data-setting-key="poster-device-only" className={`option-row settings-row settings-toggle${posterSource === "profile_device" ? " is-on" : ""}`} aria-pressed={posterSource === "profile_device"} onClick={() => void setPosterDeviceOnly(posterSource !== "profile_device")}><span>Only This Device</span><SettingsSwitch on={posterSource === "profile_device"} /></button>
             {posterSource === "profile_client" ? <button data-tv-focusable="true" className="option-row settings-row" onClick={() => void useProfilePosterDefault()}><span>Use Profile Default</span></button> : null}
             <p className="settings-footer">Poster size syncs with other TVs on this profile unless Only This Device is on.</p>
             {definitions.has("ui.card_overlays_enabled") ? (
@@ -1293,7 +1303,7 @@ export function SettingsScreen({
     return <><section className="settings-group"><h3>Brightness</h3>
       <div className="subtitle-settings-preview subtitle-brightness-preview"><span className="subtitle-preview-range">{SUBTITLE_RANGE_LABELS[brightnessRange]}</span><span style={{ color: dimmedRgba(pv.fontColor, percent, pv.textOpacity), fontFamily: pv.fontFamily, fontSize: "1.5rem" }}>Subtitles will look like this</span></div>
       {SUBTITLE_RANGES.map(range => <button key={range} {...rowProps(`subtitle-brightness-${range}`)} onFocus={() => setBrightnessRange(range)} onClick={() => pickBrightness(range)}><span>{SUBTITLE_RANGE_LABELS[range]} Brightness</span><strong>{brightness.value[range]}%</strong></button>)}
-      <button {...rowProps("subtitle-brightness-device-only", ` settings-toggle${brightness.deviceOnly ? " is-on" : ""}`)} aria-pressed={brightness.deviceOnly} onClick={() => void toggleBrightnessDeviceOnly()}><span>Only on This Device</span><strong aria-hidden="true">{brightness.deviceOnly ? "On" : "Off"}</strong></button>
+      <button {...rowProps("subtitle-brightness-device-only", ` settings-toggle${brightness.deviceOnly ? " is-on" : ""}`)} aria-pressed={brightness.deviceOnly} onClick={() => void toggleBrightnessDeviceOnly()}><span>Only on This Device</span><SettingsSwitch on={brightness.deviceOnly} /></button>
       <button data-tv-focusable={canReset ? "true" : undefined} data-setting-key="subtitle-brightness-reset" disabled={!canReset} className={`option-row settings-row settings-destructive${canReset ? "" : " is-dim"}`} onClick={() => void saveBrightness(DEFAULT_SUBTITLE_BRIGHTNESS, `subtitle-brightness-${brightnessRange}`)}><span>Reset Brightness</span></button>
     </section>
     <p className="settings-footer">Dims subtitles without making them transparent. Subtitles the server draws into the picture aren't dimmed. {brightness.deviceOnly ? "Brightness is saved only on this device. Other devices use the profile’s settings." : "Brightness is saved for this profile on all devices."}</p></>;
@@ -1320,7 +1330,7 @@ export function SettingsScreen({
             setSubtitleAppearance(restored);
           }
         } catch (reason) { setSubtitleDeviceOnly(!next); setError(reason instanceof Error ? reason.message : "Could not change subtitle scope."); }
-      }}><span>Only on This Device</span><strong aria-hidden="true">{subtitleDeviceOnly ? "On" : "Off"}</strong></button>
+      }}><span>Only on This Device</span><SettingsSwitch on={subtitleDeviceOnly} /></button>
       <div className="settings-nested">
         {row("fontSize", "Font Size")}
         {row("fontFamily", "Font Family")}
