@@ -51,4 +51,20 @@ describe("the overview is a focus stop only when it is cut off (#325)", () => {
     await frame();
     expect(stop()).toBeNull();
   });
+
+  it("keeps focus when a translation leaves the popup with nothing more to say", async () => {
+    await show({ text: "One. Two.", preview: "Pilot · One." });
+    stop()!.focus();
+    await show({ text: "One.", preview: "Pilot · One." });
+    expect(document.activeElement).toBe(stop());
+  });
+
+  it("measures again when the text size or weight arrives", async () => {
+    await show({ text: "x".repeat(28) });
+    expect(stop()).toBeNull();
+    vi.spyOn(Element.prototype, "scrollHeight", "get").mockReturnValue(120);
+    await act(async () => { document.documentElement.dataset.textWeight = "strong"; await Promise.resolve(); });
+    expect(stop()).not.toBeNull();
+    delete document.documentElement.dataset.textWeight;
+  });
 });

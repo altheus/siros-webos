@@ -21,10 +21,8 @@ export function ExpandableOverview({ className, preview, text, title }: {
   title?: string;
 }) {
   const [open, setOpen] = useState(false);
-  const [clipped, setClipped] = useState(false);
+  const [expandable, setExpandable] = useState(false);
   const shown = preview ?? text;
-  // The popup can say more than the hero does: a file of several episodes lists each one's (#261).
-  const expandable = clipped || !shown.includes(text);
   const textRef = useRef<HTMLSpanElement>(null);
   const openRef = useRef(false);
   openRef.current = open;
@@ -34,20 +32,24 @@ export function ExpandableOverview({ className, preview, text, title }: {
   const measure = useCallback(() => {
     const element = textRef.current;
     if (!element) return;
-    const cut = element.scrollHeight > element.clientHeight + 1;
+    // The popup can also say more than the hero does: a file of several episodes lists each one's (#261).
+    const more = element.scrollHeight > element.clientHeight + 1 || !shown.includes(text);
     // A translation can shorten the text under focus, or under the popup, which gives focus back
     // to it: it stays a stop until focus leaves.
     const inUse = buttonRef.current != null && (openRef.current || document.activeElement === buttonRef.current);
-    if (cut || !inUse) setClipped(cut);
-  }, []);
-  useLayoutEffect(measure, [measure, shown, className, expandable]);
-  // The profile's text size and the fonts can arrive after the text.
+    if (more || !inUse) setExpandable(more);
+  }, [shown, text]);
+  useLayoutEffect(measure, [measure, className, expandable]);
+  // The profile's text size and weight, and the fonts, can arrive after the text. They can change how
+  // much is cut off without changing the box, so the attributes that carry them are watched too.
   useEffect(() => {
     let alive = true;
     void document.fonts?.ready.then(() => { if (alive) measure(); });
     const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(measure);
     if (textRef.current) observer?.observe(textRef.current);
-    return () => { alive = false; observer?.disconnect(); };
+    const appearance = new MutationObserver(measure);
+    appearance.observe(document.documentElement, { attributes: true, attributeFilter: ["data-text-scale", "data-text-weight"] });
+    return () => { alive = false; observer?.disconnect(); appearance.disconnect(); };
   }, [measure, expandable]);
 
   // A different title or episode under an open popup closes it, with focus back on the overview.
