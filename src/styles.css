@@ -6034,3 +6034,30 @@ html[data-poster-size="large"] .rail-track.wide-rail { grid-auto-columns: clamp(
 .party-invite-qr { width: 280px; height: 280px; border-radius: 16px; background: #fff; }
 .party-confirm { width: min(620px, 80vw); }
 .party-confirm-actions { display: flex; justify-content: flex-end; gap: 14px; margin-top: 14px; }
+
+/* Watch Party picker (#329): Android TV's TvWatchPartyPicker. The strip, then shelves that slide. */
+.party-picker { overflow-y: auto; background: var(--background); }
+.party-picker-strip { display: flex; align-items: center; gap: 16px; padding: 44px clamp(58px, 6vw, 112px) 8px; }
+.party-picker-strip .tv-button { margin-top: 0; }
+.party-picker-name { font-size: 1.75rem; font-weight: calc(650 + var(--font-weight-boost)); }
+.party-picker-search { width: 420px; height: 52px; margin: 0; padding: 0 20px; border: 1px solid rgba(255,255,255,.18); border-radius: 999px; background: rgba(255,255,255,.08); color: var(--foreground); font-size: 1.25rem; }
+.party-picker-search:focus { outline: none; border-color: rgba(255,255,255,.7); background: rgba(255,255,255,.14); transform: none; }
+.party-picker-shelves { position: relative; padding: 8px clamp(58px, 6vw, 112px) 70px; }
+.party-picker-status { padding: 24px 0; }
+.party-picker-empty { padding: 40px 0; }
+.party-picker-empty h2 { margin: 0 0 10px; font-size: 1.75rem; font-weight: calc(600 + var(--font-weight-boost)); }
+.party-picker-error { display: flex; align-items: center; gap: 18px; padding: 12px 0 18px; }
+.party-picker-error .party-banner { margin-top: 0; }
+.party-picker-error .tv-button { margin-top: 0; }
+
+.party-confirm-page { position: fixed; inset: 0; z-index: 40; overflow: hidden; background: var(--background); }
+.party-confirm-body { position: relative; display: flex; flex-direction: column; gap: 20px; width: 760px; padding: 90px 0 0 110px; }
+.party-confirm-head { display: flex; align-items: flex-end; gap: 24px; }
+.party-confirm-head h1 { margin: 8px 0 8px; font-size: 3rem; line-height: 1.08; font-weight: calc(700 + var(--font-weight-boost)); letter-spacing: -.01em; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.party-confirm-poster { flex: 0 0 auto; width: 140px; height: 210px; border-radius: 10px; object-fit: cover; background: rgba(255,255,255,.06); }
+.party-confirm-body .party-overview { margin: 0; -webkit-line-clamp: 4; }
+.party-confirm-body .party-banner { margin-top: 0; }
+.party-confirm-buttons { display: flex; gap: 16px; }
+.party-confirm-buttons .tv-button { margin-top: 0; }
+.party-seen { display: grid; gap: 8px; width: 520px; margin-top: 8px; }
+.party-seen-row { display: flex; justify-content: space-between; gap: 20px; font-size: 1.25rem; }

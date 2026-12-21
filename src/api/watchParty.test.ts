@@ -237,7 +237,8 @@ describe("member state and the picker", () => {
     expect(picker.continueTogether).toHaveLength(1);
     expect(picker.continueTogether[0].item.Id).toBe("s1");
     expect(picker.continueTogether[0].nextUp).toMatchObject({ contentId: "e5", episodeNumber: 5 });
-    expect(picker.sharedHistory).toEqual([]);
+    expect(picker.sharedHistory).toBeUndefined();
+    expect(wp.parsePicker({ shared_history: [] }).sharedHistory).toEqual([]);
   });
 });
 

@@ -20,6 +20,7 @@ import type { PlaybackChoices, WatchDetail } from "../api/playback";
 import type { DetailPerson, DetailTrailer, SeasonRequestState } from "../api/silo";
 import { localToday, seasonRail, type EpisodeGap, type RailEntry } from "../core/episodeGaps";
 import { showMissingEpisodes } from "../core/missingEpisodes";
+import { isWatched, resolveNextUp, resumePosition } from "../core/episodeNavigation";
 import { WatchPartyMoreRow } from "../components/WatchPartyMoreRow";
 import type { Session, SiloItem } from "../types";
 import { applyWatchedState, publishWatchState } from "../core/watchState";
@@ -87,25 +88,6 @@ function runtime(minutes?: number) {
   const hours = Math.floor(minutes / 60);
   const rest = minutes % 60;
   return hours ? (rest ? `${hours}h ${rest}m` : `${hours}h`) : `${rest} min`;
-}
-
-function resumePosition(episode?: SiloItem) {
-  if (!episode) return 0;
-  const position = (episode.UserData?.PlaybackPositionTicks ?? 0) / 10_000_000;
-  const duration = (episode.RunTimeTicks ?? 0) / 10_000_000;
-  return position > 30 && duration > 0 && position < duration - 5 ? position : 0;
-}
-
-function isInProgress(episode: SiloItem) {
-  return resumePosition(episode) > 0 || ((episode.UserData?.PlayedPercentage ?? 0) > 0 && episode.UserData?.Played !== true);
-}
-
-function isWatched(episode: SiloItem) {
-  return episode.UserData?.Played === true;
-}
-
-function resolveNextUp(episodes: SiloItem[]) {
-  return episodes.find(isInProgress) ?? episodes.find(episode => !isWatched(episode)) ?? episodes[0];
 }
 
 export function SeriesScreen({ session, series, initialEpisode, onPlayEpisode, onShuffle, onOpenSimilar, onOpenCollection, restoreCastIndex, onOpenPerson, onPlayExtra, onWatchParty }: Props) {

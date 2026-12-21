@@ -3,6 +3,7 @@ import QRCode from "qrcode";
 import { backdropUrl, getCatalogItem } from "../api/silo";
 import { errorStatus, watchPartyUsable, type RoomSnapshot, type WatchPartyCapabilities } from "../api/watchParty";
 import { JoinCodeDialog } from "../components/JoinCodeDialog";
+import { WatchPartyPicker } from "../components/WatchPartyPicker";
 import { episodeLabel } from "../core/episodeLabel";
 import {
   currentParty,
@@ -55,15 +56,11 @@ function useParty(): PartyState | null {
  * TvWatchPartyLobbyScreen, which follow tvOS. Leaving the screen keeps the party; the
  * profile menu's Watch Party comes back to it.
  */
-export function WatchPartyScreen({ session, onBrowse }: {
-  session: Session;
-  /** Back to browsing, to choose a title from its page (More → Add to party). */
-  onBrowse: () => void;
-}) {
+export function WatchPartyScreen({ session }: { session: Session }) {
   const party = useParty();
   const [ended, setEnded] = useState<PartyEnded | null>(lastEnded);
   useEffect(() => subscribeParty(() => setEnded(lastEnded())), []);
-  if (party) return <PartyLobby key={party.proof.roomId} session={session} party={party} onBrowse={onBrowse} />;
+  if (party) return <PartyLobby key={party.proof.roomId} session={session} party={party} />;
   return <PartyHub session={session} ended={ended} />;
 }
 
@@ -177,13 +174,14 @@ function endedText(ended: PartyEnded): string {
 
 type Modal = null | "options" | "invite" | "confirm-end" | "confirm-leave";
 
-function PartyLobby({ session, party, onBrowse }: { session: Session; party: PartyState; onBrowse: () => void }) {
+function PartyLobby({ session, party }: { session: Session; party: PartyState }) {
   const room = party.room;
   const caps = knownCapabilities(session);
   const [staged, setStaged] = useState<SiloItem | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [modal, setModal] = useState<Modal>(null);
+  const [picking, setPicking] = useState(false);
   const opener = useRef<HTMLElement | null>(null);
   const primaryRef = useRef<HTMLButtonElement>(null);
 
@@ -221,7 +219,7 @@ function PartyLobby({ session, party, onBrowse }: { session: Session; party: Par
     return () => window.removeEventListener("keydown", onKey, true);
   }, []);
   useEffect(() => {
-    if (modal) return;
+    if (modal || picking) return;
     const claim = () => {
       const active = document.activeElement;
       const onPrimary = active instanceof HTMLElement && active.classList.contains("party-primary");
@@ -232,7 +230,7 @@ function PartyLobby({ session, party, onBrowse }: { session: Session; party: Par
     const frame = requestAnimationFrame(claim);
     const later = window.setTimeout(() => { if (!moved.current) claim(); }, 300);
     return () => { cancelAnimationFrame(frame); window.clearTimeout(later); };
-  }, [primaryKind, modal]);
+  }, [primaryKind, modal, picking]);
 
   const run = async (action: () => Promise<void>, fallback: string) => {
     if (busy) return;
@@ -250,7 +248,7 @@ function PartyLobby({ session, party, onBrowse }: { session: Session; party: Par
   const onPrimary = () => {
     switch (primary.kind) {
       case "start": void run(startForEveryone, "Couldn't start. Check the room and try again."); break;
-      case "choose-title": onBrowse(); break;
+      case "choose-title": moved.current = false; setPicking(true); break;
       case "ready": if (!setLobbyReady(!primary.isReady)) setError("Couldn't reach the party. Try again in a moment."); break;
       default: break;
     }
@@ -259,7 +257,7 @@ function PartyLobby({ session, party, onBrowse }: { session: Session; party: Par
   // The remote's Play starts when Start is showing, as on Android TV.
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (modal || !isPlayKey(event) || primary.kind !== "start") return;
+      if (modal || picking || !isPlayKey(event) || primary.kind !== "start") return;
       event.preventDefault();
       onPrimary();
     };
@@ -276,6 +274,11 @@ function PartyLobby({ session, party, onBrowse }: { session: Session; party: Par
     const back = opener.current;
     requestAnimationFrame(() => back?.focus());
   };
+
+  // The host's Choose a title: the picker takes the screen until a pick lands or Back leaves it.
+  // Back returns focus to the lobby's one action.
+  const closePicker = () => { moved.current = false; setPicking(false); };
+  if (picking) return <WatchPartyPicker session={session} caps={caps} members={room.members} onClose={closePicker} onChosen={closePicker} />;
 
   const hero = lobbyHero(room);
   const hint = lobbyHint(room);
