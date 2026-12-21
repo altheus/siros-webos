@@ -4931,6 +4931,15 @@ body {
 .settings-switch.is-on { background: var(--server-accent, #30D158); }
 .settings-switch.is-on::after { left: 40px; }
 .option-row:focus .settings-switch:not(.is-on) { background: rgba(6,6,8,.24); }
+/* #334: Android TV's inline pills (TvSettingsSegmentedRow). The selected pill is light on a resting row and dark on the focused one. */
+.settings-segmented::after { display: none; }
+.settings-segments { display: flex; flex: none; padding: 4px; border-radius: 14px; background: rgba(255,255,255,.08); }
+.settings-segments > span { margin-left: 4px; padding: 4px 16px; border-radius: 10px; font-size: 1.5rem; line-height: 32px; white-space: nowrap; color: rgba(255,255,255,.62); font-weight: calc(500 + var(--font-weight-boost)); }
+.settings-segments > span:first-child { margin-left: 0; }
+.settings-segments > span.is-selected { background: rgba(255,255,255,.18); color: #F4F4F7; font-weight: calc(600 + var(--font-weight-boost)); }
+.option-row:focus .settings-segments { background: rgba(6,6,8,.09); }
+.option-row:focus .settings-segments > span { color: rgba(6,6,8,.72); }
+.option-row:focus .settings-segments > span.is-selected { background: #060608; color: #F4F4F7; }
 .settings-pane .option-row:focus,
 .settings-picker .option-row:focus { outline: none; box-shadow: none; border-color: transparent; background: #F4F4F7; color: #060608; }
 .settings-pane .option-row:focus strong,
