@@ -233,6 +233,11 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
   useEffect(() => { interruptThemeMusic(); }, []);
   // A Watch Party (#329): the room plays, pauses and seeks this player (see playerWatchParty).
   const partyRef = useRef(party);
+  /**
+   * Started to prepare the room's next episode (#329): it writes no progress, not even in its stop,
+   * until its first advancing frame after the room's release, as on Android TV.
+   */
+  const preparingParty = useRef(Boolean(party?.transitionId));
   partyRef.current = party;
   /** Counts the streams installed, so the room binding can tell new media from a seek within it. */
   const partyMount = useRef(0);
@@ -865,7 +870,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     if (current) void syncProgress(session, current.itemId, current.parts[current.index].start + currentPosition, current.length, keepalive).catch(() => undefined);
     // The stop carries the final position itself, as Android TV's does: one request, not a progress
     // report and then a stop (#255).
-    const final = { position: currentPosition, paused: true };
+    const final = preparingParty.current ? undefined : { position: currentPosition, paused: true };
     if (keepalive) {
       void stopPlaybackKeepalive(session, active.plan.session_id, final).catch(() => undefined);
     } else {
@@ -1154,8 +1159,9 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     allowDolbyAudio(true);
     allowDirectPlay(true);
     allowNativeHls(true);
-    // A party plays the room's file and nothing else: every start and recovery keeps it.
-    pinMediaFile(!!party);
+    // A party plays the room's file and nothing else: every start and recovery keeps it. A player
+    // opened during a next-episode transition prepares it, until its first frame after release.
+    pinMediaFile(!!party, party?.transitionId && preparingParty.current ? { roomId: party.roomId, transitionId: party.transitionId } : undefined);
     getWatchDetail(session, item).then(async (watch) => {
       if (!alive) return;
       // The same rule Details used to show this file (#197).
@@ -1211,7 +1217,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
       const video = videoRef.current;
       // Not while a stream is being started again: the old one is closed and the video is
       // empty, so the position would be reported as the start of the old stream.
-      if (active && video && !closedSessions.current.has(active.plan.session_id)) void reportProgress(session, active.plan.session_id, sourcePosition(), video.paused).catch(reason => { serverEnded.current(reason); });
+      if (active && video && !closedSessions.current.has(active.plan.session_id) && !preparingParty.current) void reportProgress(session, active.plan.session_id, sourcePosition(), video.paused).catch(reason => { serverEnded.current(reason); });
       // A book of several files saves its own position: the server only knows the playing file (#285).
       const current = book.current;
       if (current && active && video && !closedSessions.current.has(active.plan.session_id) && !video.paused) void syncProgress(session, current.itemId, savedPosition(), current.length).catch(() => undefined);
@@ -1329,7 +1335,8 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
       sampledAtMs: performance.now(),
       playbackSpeed: video.playbackRate,
       mountGeneration: partyMount.current,
-      bufferedAheadSeconds: null
+      bufferedAheadSeconds: bufferedAheadOf(video),
+      preparingParty: preparingParty.current
     };
   };
   const partyExit = useRef<(exit: PartyExit) => void>(() => undefined);
@@ -1340,6 +1347,13 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     setCorrectionRate: rate => { if (videoRef.current) videoRef.current.playbackRate = rate ?? 1; },
     // The TV's own player (direct play, its HLS) jumps back about a second on every rate change.
     rateCorrects: () => hlsRef.current != null,
+    confirmPartyPlayback: sessionId => {
+      if (stateRef.current?.plan.session_id !== sessionId) return false;
+      preparingParty.current = false;
+      // Later starts and recoveries are ordinary party starts.
+      pinMediaFile(true);
+      return true;
+    },
     isBuffered: seconds => {
       const video = videoRef.current;
       const offset = stateRef.current?.plan.timeline.timeline_offset_seconds ?? 0;
@@ -3041,4 +3055,13 @@ function sheetUrl(session: Session, itemId: string, url: string) {
   const root = session.serverUrl.replace(/\/+$/, "");
   if (url.startsWith("/")) return `${root}${url}`;
   return `${root}/api/v2/watch/${encodeURIComponent(itemId)}/trickplay/${url}`;
+}
+
+/** Seconds buffered ahead of the playhead in the range it is in, for the room's next-episode readiness. */
+function bufferedAheadOf(video: HTMLVideoElement): number {
+  const at = video.currentTime;
+  for (let i = 0; i < video.buffered.length; i += 1) {
+    if (at >= video.buffered.start(i) - 0.1 && at <= video.buffered.end(i)) return Math.max(0, video.buffered.end(i) - at);
+  }
+  return 0;
 }

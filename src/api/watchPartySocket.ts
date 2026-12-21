@@ -181,7 +181,9 @@ export type RoomClientFrame =
   | { type: "lobby_ready"; ready: boolean }
   | { type: "ping"; client_sent_at: string }
   /** Which party upgrades this TV takes part in. Sent after every connect when the server lists `party_upgrades`. */
-  | { type: "party_features"; preparation: boolean };
+  | { type: "party_features"; preparation: boolean }
+  /** A session prepared for the next episode showed its first advancing frame after the room released it. */
+  | { type: "party_started"; session_id: string };
 
 export type RoomConnection = {
   /** Sends on the open connection. False when there is none: the frame is dropped, not queued. */

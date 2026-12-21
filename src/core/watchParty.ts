@@ -151,8 +151,9 @@ function adopt(session: Session, proof: RoomProof, room: RoomSnapshot) {
   attachEcho = null;
   latestCommand = null;
   const caps = knownCapabilities(session);
-  // Hopper takes part in no party upgrades yet; next-episode preparation comes with the player.
-  socket = connectRoomSocket(session, proof, onEvent, caps?.partyUpgrades ? { partyFeatures: { preparation: false } } : {});
+  // Next-episode preparation: the player prepares the room's next episode paused and plays it on
+  // the room's release (#329). A host that declared false while a transition waits would cancel it.
+  socket = connectRoomSocket(session, proof, onEvent, caps?.partyUpgrades ? { partyFeatures: { preparation: true } } : {});
   publish();
 }
 
@@ -544,6 +545,7 @@ export const partyRoom: RoomPlaybackRoom = {
     ...(commandId ? { command_id: commandId } : {})
   }),
   buffering: (sessionId, positionSeconds, isPaused) => sendFrame({ type: "buffering", session_id: sessionId, position_seconds: Math.max(0, positionSeconds), is_paused: isPaused }),
+  partyStarted: sessionId => knownPartyUpgrades() && sendFrame({ type: "party_started", session_id: sessionId }),
   transportRequest: (action: TransportAction, positionSeconds, isPaused, intent) => sendFrame({
     type: "transport_request",
     action,
