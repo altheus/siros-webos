@@ -1780,6 +1780,20 @@ textarea:hover:not(:focus) {
 .skip-pill-capsule:focus .skip-pill-fill { background: rgba(255,255,255,.40); }
 .skip-pill-capsule span { position: relative; }
 .skip-pill-caption { margin: 0 24px 12px 0; color: rgba(255,255,255,.7); font-size: 24.08px; font-weight: 500; }
+/* Watch Party quality offer (Android TV): bottom left, opposite the skip pill; OK takes it, Back dismisses it. */
+.party-quality-offer {
+  position: absolute;
+  z-index: 12;
+  left: 64px;
+  bottom: 112px;
+  padding: 20px 40px;
+  border-radius: 56px;
+  background: rgba(0,0,0,.72);
+  color: #FFFFFF;
+  font-size: 24.08px;
+  font-weight: 500;
+  pointer-events: none;
+}
 
 /* TvSkipSeekIndicator / TvHoldSeekIndicator at 2x geometry, 1.72x text. */
 .skip-feedback {

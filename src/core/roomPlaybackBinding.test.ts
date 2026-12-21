@@ -215,6 +215,61 @@ describe("RoomPlaybackBinding", () => {
     expect(h.sent.filter(s => s.type === "state_report").length).toBe(reports);
   });
 
+  describe("lower-quality offer", () => {
+    const playing = () => {
+      const h = harness({ playbackState: "playing", isPaused: false });
+      h.attach();
+      h.binding.accept({ command: h.command({ positionSeconds: 100 }), connectionEpoch: 1 });
+      h.advance(600);
+      return h;
+    };
+    const stall = (h: ReturnType<typeof harness>, ms = 2_500) => {
+      h.state.obs = { ...h.state.obs, state: "buffering", isPlaying: false };
+      h.advance(ms);
+      h.state.obs = { ...h.state.obs, state: "ready", isPlaying: true };
+      h.advance(500);
+    };
+
+    it("comes after a second sustained stall within five minutes", () => {
+      const h = playing();
+      stall(h);
+      expect(h.binding.lowerQualityOffered).toBe(false);
+      h.advance(60_000);
+      stall(h);
+      expect(h.binding.lowerQualityOffered).toBe(true);
+    });
+
+    it("ignores short stalls and stalls more than five minutes apart", () => {
+      const h = playing();
+      stall(h, 1_000);
+      stall(h);
+      expect(h.binding.lowerQualityOffered).toBe(false);
+      h.advance(5 * 60_000 + 1_000);
+      stall(h);
+      expect(h.binding.lowerQualityOffered).toBe(false);
+    });
+
+    it("starts over when the viewer changes quality", () => {
+      const h = playing();
+      stall(h);
+      stall(h);
+      expect(h.binding.lowerQualityOffered).toBe(true);
+      h.binding.onQualityChanged();
+      expect(h.binding.lowerQualityOffered).toBe(false);
+      stall(h);
+      expect(h.binding.lowerQualityOffered).toBe(false);
+    });
+
+    it("starts over on a new selection", () => {
+      const h = playing();
+      stall(h);
+      stall(h);
+      h.state.snapshot = { ...h.state.snapshot!, selectionRevision: 4 };
+      h.advance(250);
+      expect(h.binding.lowerQualityOffered).toBe(false);
+    });
+  });
+
   it("holds a prepared episode's readiness until a few seconds are buffered", () => {
     const startsAt = new Date(1_000_000 + SERVER_AHEAD_MS + 10_000).toISOString();
     const h = harness({ playbackState: "waiting", upNext: { transitionId: "t1", startsAt, readyCount: 0, participantCount: 2 } });
