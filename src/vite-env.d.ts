@@ -11,3 +11,9 @@ declare const __APP_DEV_BUILD__: boolean;
 declare const __APP_BUILD__: string;
 /** Short commit hash of the build, with "+" when built from uncommitted changes. Empty without git. */
 declare const __APP_COMMIT__: string;
+
+/** The licences of the bundled third-party code, written by the build (scripts/licenses.mjs, #388). */
+declare module "virtual:licenses" {
+  const entries: Array<{ title: string; text: string }>;
+  export default entries;
+}
