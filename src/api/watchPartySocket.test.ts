@@ -174,6 +174,18 @@ describe("the room socket", () => {
     conn.close();
   });
 
+  it("stops even when the handler throws on a terminal frame", async () => {
+    const conn = connectRoomSocket(session, proof, (e) => { if (e.type === "room_closed") throw new Error("handler failed"); });
+    await flush();
+    FakeSocket.all[0].open();
+    expect(() => FakeSocket.all[0].receive({ type: "room_closed", reason: "host_left" })).toThrow();
+    FakeSocket.all[0].close(); // the server closes it after room_closed
+    vi.advanceTimersByTime(60_000);
+    await flush();
+    expect(FakeSocket.all).toHaveLength(1);
+    conn.close();
+  });
+
   it("stops when the ticket is refused for good, and retries other failures", async () => {
     ticketResult = async () => { throw new Error("/watch-together/rooms/r1/ws-ticket: 503 Service Unavailable"); };
     const events: unknown[] = [];

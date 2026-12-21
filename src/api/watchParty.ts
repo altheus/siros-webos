@@ -7,8 +7,8 @@
  *
  * Every room call after create or join carries the room proof in `X-Room-Token`.
  * Responses that return a room also return renewed proof, which replaces the
- * old one on the `RoomProof` the caller holds, so the socket always mints its
- * ticket with the newest proof.
+ * old one on the `RoomProof` the caller holds (unless a later request's answer
+ * already did), so the socket always mints its ticket with the newest proof.
  */
 import { catalogCard, requestV2 } from "./silo";
 export { roomSocketUrl } from "./silo";
@@ -229,13 +229,26 @@ function readRoomAnswer(raw: unknown, expectRoomId?: string): { room: RoomSnapsh
   return { room, token };
 }
 
+/**
+ * Per proof: the number of the last request sent, and of the request whose
+ * answer last renewed it. Answers can arrive out of order; an older request's
+ * proof never replaces a newer one's.
+ */
+const proofOrder = new WeakMap<RoomProof, { sent: number; applied: number }>();
+
 async function roomCall(session: Session, proof: RoomProof, rest: string, init: RequestInit = {}): Promise<RoomSnapshot> {
+  const order = proofOrder.get(proof) ?? { sent: 0, applied: 0 };
+  proofOrder.set(proof, order);
+  const sequence = ++order.sent;
   const raw = await requestV2<unknown>(session, roomPath(proof.roomId, rest), {
     ...init,
     headers: { ...(init.headers as Record<string, string> | undefined), ...proofHeaders(proof) }
   });
   const answer = readRoomAnswer(raw, proof.roomId);
-  proof.token = answer.token;
+  if (sequence > order.applied) {
+    order.applied = sequence;
+    proof.token = answer.token;
+  }
   return answer.room;
 }
 

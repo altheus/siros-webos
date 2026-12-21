@@ -215,8 +215,9 @@ export function connectRoomSocket(
   /** Ends the engagement after a terminal event: no reconnect, no ticket renewal. */
   const finish = (event: RoomEvent) => {
     if (stopped) return;
-    onEvent(event);
+    // Stop first, so a handler that throws can't leave the socket reconnecting.
     shutdown();
+    onEvent(event);
   };
 
   const clearTimers = () => {

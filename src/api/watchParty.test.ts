@@ -9,7 +9,7 @@ vi.mock("./silo", () => ({
   requestV2: async (_session: unknown, path: string, init: RequestInit = {}) => {
     calls.push({ path, init });
     if (failWith) throw failWith;
-    return typeof answer === "function" ? (answer as (p: string) => unknown)(path) : answer;
+    return typeof answer === "function" ? await (answer as (p: string) => unknown)(path) : answer;
   },
   catalogCard: (raw: Record<string, unknown>) => ({ Id: raw.id ? String(raw.id) : "", Name: String(raw.title ?? "") }),
   roomSocketUrl: () => "wss://silo.example.com/ws"
@@ -125,6 +125,23 @@ describe("room calls", () => {
     expect(calls[0].path).toBe("/watch-together/rooms/r1");
     expect((calls[0].init.headers as Record<string, string>)["X-Room-Token"]).toBe("old");
     expect(proof.token).toBe("new");
+  });
+
+  it("keeps the newest request's proof when answers arrive out of order", async () => {
+    const proof = { roomId: "r1", token: "old" };
+    const releases: Array<() => void> = [];
+    answer = (path: string) => new Promise((resolve) => {
+      const token = path.endsWith("/policy") ? "from-first" : "from-second";
+      releases.push(() => resolve({ room: room(), room_access_token: token }));
+    });
+    const first = wp.updatePolicy(session, proof, "host_only");
+    const second = wp.getRoom(session, proof);
+    await Promise.resolve();
+    releases[1]();
+    await second;
+    releases[0]();
+    await first;
+    expect(proof.token).toBe("from-second");
   });
 
   it("refuses an answer for another room and keeps the old proof", async () => {
