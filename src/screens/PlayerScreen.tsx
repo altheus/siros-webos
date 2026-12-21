@@ -1146,7 +1146,8 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     getWatchDetail(session, item).then(async (watch) => {
       if (!alive) return;
       // The same rule Details used to show this file (#197).
-      const selectedVersion = party ? watch.versions.find(candidate => candidate.file_id === party.fileId) : selectPlaybackVersion(watch, choices);
+      const selectedVersion = party ? watch.versions.find(candidate => Number(candidate.file_id) === party.fileId) : selectPlaybackVersion(watch, choices);
+      if (party && !selectedVersion) clientDiagnostic("watch party file not among the title's versions", { fileId: party.fileId, versions: watch.versions.map(candidate => candidate.file_id), contentId: watch.content_id, libraryId: item.LibraryId ?? null });
       if (!selectedVersion) throw new Error(party ? "The Watch Party's version of this title isn't available to this profile." : "Silo did not return a playable media file.");
       setDetail(watch);
       const resumePosition = startPosition ?? watch.user_data?.position_seconds;
