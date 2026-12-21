@@ -149,6 +149,14 @@ export function pinFocusedRailItem(element: HTMLElement) {
 const VERTICAL_SLIDE_MS = 140;
 /** True while the key being handled is a held key's repeat: moves then jump instead of easing. */
 let keyHeld = false;
+
+/**
+ * True while a held key's repeats are moving focus, until the key is let go. Home's rows mount
+ * no cards while it is (#353): focus passes over stand-ins and the row it stops on fills in.
+ */
+export function keyRepeating() {
+  return keyHeld;
+}
 const verticalSlides = new WeakMap<HTMLElement, { frame: number; goal: number }>();
 
 function slideScrollTop(container: HTMLElement, delta: number) {
@@ -1198,6 +1206,7 @@ export function installSpatialNavigation() {
     if (current.closest(".home-rails")) event.preventDefault();
   };
   const onKeyUp = (event: KeyboardEvent) => {
+    keyHeld = false;
     if ((event.key === "Enter" || event.key === "OK") && pendingPress.current) {
       const pending = pendingPress.current;
       window.clearTimeout(pending.timer);
