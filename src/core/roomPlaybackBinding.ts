@@ -87,6 +87,11 @@ export interface RoomPlayerPort {
   setCorrectionRate(rate: number | null): void;
   /** Whether `sourceSeconds` is buffered, so reaching it loads no new media. */
   isBuffered(sourceSeconds: number): boolean;
+  /**
+   * False when a correction rate costs this player more than it gains, so the binding corrects
+   * with seeks from the start. webOS's own player jumps back about a second on every rate change.
+   */
+  rateCorrects?(): boolean;
 }
 
 /** A command as it arrived, with the connection it came on. */
@@ -449,9 +454,10 @@ export class RoomPlaybackBinding {
       commandPlays,
       targetReachableInPlace: command.action !== "seek" && this.player.isBuffered(target),
       memberIntendsToPlay: obs.playWhenReady && !obs.suspended,
-      rateCapable: !this.rateUnsupported,
+      rateCapable: !this.seeksOnly(),
       host: snapshot.selfRole === "host"
     });
+    trace("command", { action: command.action, state: command.playbackState, target: round(target), local: round(obs.sourcePositionSeconds), drift: round(drift), decision: decision.kind });
     // Only a playing member keeps or starts a nudge; anything else runs at exactly 1x.
     const keepsRate = decision.kind === "nudge" || (decision.kind === "none" && memberPlaying && commandPlays);
     if (!keepsRate) this.setRate(null);
@@ -473,7 +479,7 @@ export class RoomPlaybackBinding {
       case "seek": {
         // A playing member's correction on a player that ignores the rate lands late by the seek
         // time, so it aims ahead. Room seeks are barriers and land exactly.
-        const fallback = this.rateUnsupported && memberPlaying && commandPlays && next.playing && command.action !== "seek";
+        const fallback = this.seeksOnly() && memberPlaying && commandPlays && next.playing && command.action !== "seek";
         if (fallback) this.fallbackSeek(referencePositionAt(next, serverNow), now);
         else this.player.seekTo(target);
         return;
@@ -586,6 +592,7 @@ export class RoomPlaybackBinding {
       if (this.stallStartedAtMs == null) this.stallStartedAtMs = now;
       if (!this.stallReported && now - this.stallStartedAtMs >= this.timing.bufferingGraceMs) {
         this.stallReported = true;
+        trace("stall", { local: round(obs.sourcePositionSeconds) });
         this.room.buffering(sessionId, obs.sourcePositionSeconds, false);
       }
     } else if (!stalled) {
@@ -667,15 +674,16 @@ export class RoomPlaybackBinding {
     const target = referencePositionAt(reference, this.clocks.wallNowMs() + offset);
     const drift = target - this.localPositionNow(obs, now);
     if (Math.abs(drift) <= DEADBAND_SECONDS) this.reloads.settle();
-    if (this.rateUnsupported && this.fallbackSeekToMeasure) {
+    if (this.seeksOnly() && this.fallbackSeekToMeasure) {
       // The last fallback seek has landed and settled; at 1x its shortfall stays put.
       this.fallbackSeekToMeasure = false;
       const step = fallbackAfterSeek(this.fallbackLeadSeconds, this.fallbackIntervalMs, drift);
       this.fallbackLeadSeconds = step.leadSeconds;
       this.fallbackIntervalMs = step.intervalMs;
     }
-    const reachable = this.rateUnsupported && (this.player.isBuffered(target) || (this.fallbackLeadSeconds > 0 && this.player.isBuffered(target + this.fallbackLeadSeconds)));
-    const decision = loopDecision(drift, this.rateApplied != null, !this.rateUnsupported, reachable);
+    const reachable = this.seeksOnly() && (this.player.isBuffered(target) || (this.fallbackLeadSeconds > 0 && this.player.isBuffered(target + this.fallbackLeadSeconds)));
+    const decision = loopDecision(drift, this.rateApplied != null, !this.seeksOnly(), reachable);
+    if (decision.kind !== "none" || this.rateApplied != null) trace("drift", { target: round(target), local: round(obs.sourcePositionSeconds), drift: round(drift), decision: decision.kind, rate: decision.kind === "nudge" ? decision.rate : null });
     if (decision.kind === "nudge") this.setRate(decision.rate);
     else if (decision.kind === "seek") {
       if (now - Math.max(this.lastBusyMs, this.lastLoopSeekMs) >= this.fallbackIntervalMs) this.fallbackSeek(target, now);
@@ -765,8 +773,14 @@ export class RoomPlaybackBinding {
     this.advanceExpectedGainSeconds = 0;
   }
 
+  /** Corrections by seek only: the player ignores the rate, or says a rate change costs too much. */
+  private seeksOnly(): boolean {
+    return this.rateUnsupported || this.player.rateCorrects?.() === false;
+  }
+
   private markRateUnsupported() {
     this.rateUnsupported = true;
+    trace("rate ignored", {});
     this.setRate(null);
   }
 
@@ -790,7 +804,7 @@ export class RoomPlaybackBinding {
       commandPlays: true,
       targetReachableInPlace: this.player.isBuffered(expected),
       memberIntendsToPlay: true,
-      rateCapable: !this.rateUnsupported,
+      rateCapable: !this.seeksOnly(),
       host: snapshot.selfRole === "host"
     });
     if (decision.kind !== "seek-or-reload" && decision.kind !== "seek") {
@@ -851,3 +865,10 @@ export class RoomPlaybackBinding {
     return now + (pending.executeAtServerMs - (this.clocks.wallNowMs() + offset));
   }
 }
+
+/** Binding decisions for the debug log (Settings → Diagnostics), for checking a party on a TV. */
+function trace(event: string, data: Record<string, unknown>) {
+  console.info(`[Hopper] party ${event}`, data);
+}
+
+function round(seconds: number) { return Math.round(seconds * 100) / 100; }

@@ -19,7 +19,7 @@ function room(overrides: Partial<RoomSnapshot> = {}): RoomSnapshot {
 
 type Sent = { type: string; [key: string]: unknown };
 
-function harness(start: Partial<RoomSnapshot> = {}) {
+function harness(start: Partial<RoomSnapshot> = {}, rateCorrects?: boolean) {
   let now = 1_000_000;
   const timers: Array<{ at: number; run: () => void; cancelled: boolean }> = [];
   const sent: Sent[] = [];
@@ -53,7 +53,8 @@ function harness(start: Partial<RoomSnapshot> = {}) {
       seekTo: seconds => { seeks.push(seconds); state.obs = { ...state.obs, sourcePositionSeconds: seconds, sampledAtMs: now }; },
       setPlaying: playing => { state.obs = { ...state.obs, playWhenReady: playing, isPlaying: playing && state.obs.state === "ready" }; },
       setCorrectionRate: rate => { rates.push(rate); state.rate = rate ?? 1; },
-      isBuffered: () => true
+      isBuffered: () => true,
+      ...(rateCorrects == null ? {} : { rateCorrects: () => rateCorrects })
     },
     {
       monotonicNowMs: () => now,
@@ -177,6 +178,20 @@ describe("RoomPlaybackBinding", () => {
     const landed = h.state.obs.sourcePositionSeconds;
     const roomAt = 100 + (h.now() - 1_000_500) / 1000;
     expect(Math.abs(roomAt - landed)).toBeLessThan(1);
+  });
+
+  it("corrects by seeking from the start where the player says a rate costs too much", () => {
+    const h = harness({ playbackState: "playing", isPaused: false }, false);
+    h.attach();
+    h.binding.accept({ command: h.command({ positionSeconds: 100 }), connectionEpoch: 1 });
+    h.advance(600);
+    const seeksBefore = h.seeks.length;
+    h.state.obs = { ...h.state.obs, sourcePositionSeconds: h.state.obs.sourcePositionSeconds - 2 };
+    h.advance(5_000);
+    expect(h.rates.every(rate => rate == null)).toBe(true);
+    expect(h.seeks.length).toBeGreaterThan(seeksBefore);
+    const roomAt = 100 + (h.now() - 1_000_500) / 1000;
+    expect(Math.abs(roomAt - h.state.obs.sourcePositionSeconds)).toBeLessThan(0.5);
   });
 
   it("reports a stall once, after two seconds", () => {

@@ -72,6 +72,37 @@ export function partyStatusLines(room: RoomSnapshot | null, connected: boolean, 
 }
 
 /** Why the player leaves a party, or the new selection it must play. */
+/** How long a playing video's position may stand still before it counts as buffering. */
+export const FROZEN_AFTER_MS = 500;
+const PROGRESS_SECONDS = 0.1;
+/** A move back this far is a new position, not a standing player's jitter. */
+const JUMP_SECONDS = 2;
+
+/**
+ * Whether a video that should be playing has stopped moving. The TV's own player reports
+ * readyState 4 for seconds after a seek while its position stands still, so the room is told
+ * from progress, as ExoPlayer's buffering state tells it on Android.
+ */
+export class ProgressWatch {
+  private time = Number.NaN;
+  private sinceMs = 0;
+
+  /**
+   * Notes the position, and returns true when a moving video hasn't gained PROGRESS_SECONDS
+   * for FROZEN_AFTER_MS. A standing TV player drifts back and forth by fractions of a second,
+   * so only forward progress counts.
+   */
+  frozen(currentTime: number, moving: boolean, nowMs: number): boolean {
+    // A paused or seeking video isn't expected to move; the wait starts again once it should.
+    if (!moving || !(currentTime < this.time + PROGRESS_SECONDS) || currentTime < this.time - JUMP_SECONDS) {
+      this.time = currentTime;
+      this.sinceMs = nowMs;
+      return false;
+    }
+    return nowMs - this.sinceMs > FROZEN_AFTER_MS;
+  }
+}
+
 export type PartyExit = { kind: "lobby" } | { kind: "ended" } | { kind: "selection"; room: RoomSnapshot };
 
 /** What the room's latest state means for a player opened for `playback`, or null to stay. */
@@ -106,7 +137,8 @@ export function usePartyBinding(playback: PartyPlayback | undefined, port: RoomP
       seekTo: seconds => portRef.current.seekTo(seconds),
       setPlaying: playing => portRef.current.setPlaying(playing),
       setCorrectionRate: rate => portRef.current.setCorrectionRate(rate),
-      isBuffered: seconds => portRef.current.isBuffered(seconds)
+      isBuffered: seconds => portRef.current.isBuffered(seconds),
+      rateCorrects: () => portRef.current.rateCorrects?.() !== false
     };
     const created = new RoomPlaybackBinding(partyRoom, proxy, {
       monotonicNowMs: () => performance.now(),

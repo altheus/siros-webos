@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { RoomMember, RoomSnapshot } from "../api/watchParty";
-import { leftBehind, nameList, partyExitFor, partyStatusLines, waitingFor } from "./playerWatchParty";
+import { FROZEN_AFTER_MS, leftBehind, nameList, partyExitFor, partyStatusLines, ProgressWatch, waitingFor } from "./playerWatchParty";
 
 const member = (name: string, overrides: Partial<RoomMember> = {}): RoomMember => ({
   userId: name, profileId: "p", displayName: name, isHost: false, isSelf: false, connected: true,
@@ -63,5 +63,32 @@ describe("partyExitFor", () => {
     expect(partyExitFor(playback, null)).toEqual({ kind: "ended" });
     expect(partyExitFor(playback, room({ selectionRevision: 3 }))?.kind).toBe("selection");
     expect(partyExitFor(playback, room({ selectedFileId: "8" }))?.kind).toBe("selection");
+  });
+});
+
+describe("ProgressWatch", () => {
+  it("calls a playing video frozen once its position stands still past the limit", () => {
+    const watch = new ProgressWatch();
+    expect(watch.frozen(10, true, 0)).toBe(false);
+    expect(watch.frozen(10, true, FROZEN_AFTER_MS)).toBe(false);
+    expect(watch.frozen(10, true, FROZEN_AFTER_MS + 1)).toBe(true);
+    expect(watch.frozen(10.2, true, FROZEN_AFTER_MS + 250)).toBe(false);
+  });
+
+  it("counts only forward progress, not a standing player's jitter", () => {
+    const watch = new ProgressWatch();
+    watch.frozen(38.9, true, 0);
+    expect(watch.frozen(38.23, true, 300)).toBe(false);
+    expect(watch.frozen(38.18, true, 600)).toBe(true);
+    expect(watch.frozen(38.95, true, 900)).toBe(true);
+    expect(watch.frozen(39.1, true, 1200)).toBe(false);
+  });
+
+  it("starts the wait again when a paused video is asked to play", () => {
+    const watch = new ProgressWatch();
+    watch.frozen(10, false, 0);
+    expect(watch.frozen(10, false, 5000)).toBe(false);
+    expect(watch.frozen(10, true, 5200)).toBe(false);
+    expect(watch.frozen(10, true, 5200 + FROZEN_AFTER_MS + 1)).toBe(true);
   });
 });

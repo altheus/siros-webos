@@ -9,7 +9,7 @@ import { frameRateLabel, nextCadence, NO_CADENCE, type Cadence } from "../core/f
 import { nextSeekStep, type SeekStep } from "../core/seekLanding";
 import { decideSeek, mountedFileRange } from "../core/seekPolicy";
 import { allowDirectPlay, pinMediaFile, PlaybackRefused, serverPlaybackFeatures, isAudioOnlyFile, pickedQualityCap, pickedQualityOf, startCapKbps, type PickedQuality, recoveryFeatureOn, planSummaryDiagnostics, reportPlanSummary, type ReportedPlan, degradationCodes, elementAudioTrack, playingFileId, playingVersion, syncProgress, isDirectPlay, allowDolbyAudio, playbackServerEnd, playbackServerEndNotice, setBufferingQualityMode, selectPlaybackVersion, getMarkers, isDolbyAudio, getTrickplay, getWatchDetail, prefetchWatchDetail, playbackUrl, replanPlaybackV3, reportProgress, saveAudioPreference, saveSubtitlePreference, startPlaybackV3, startQuality, stopPlayback, stopPlaybackKeepalive, type AudioTrack, type FileMarkers, subtitleUnplayable, type PlaybackChoices, type PlaybackFailure, type PlaybackPlan, type Quality, type SubtitleInventory, type Trickplay, type WatchDetail } from "../api/playback";
-import { usePartyBinding, type PartyExit, type PartyPlayback } from "./playerWatchParty";
+import { ProgressWatch, usePartyBinding, type PartyExit, type PartyPlayback } from "./playerWatchParty";
 import { IDLE_OBSERVATION, roomTransportAuthorized, type RoomPlayerObservation } from "../core/roomPlaybackBinding";
 import { currentParty, requestSourceFallback } from "../core/watchParty";
 import type { RoomSnapshot } from "../api/watchParty";
@@ -1146,7 +1146,8 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     getWatchDetail(session, item).then(async (watch) => {
       if (!alive) return;
       // The same rule Details used to show this file (#197).
-      const selectedVersion = party ? watch.versions.find(candidate => candidate.file_id === party.fileId) : selectPlaybackVersion(watch, choices);
+      const selectedVersion = party ? watch.versions.find(candidate => Number(candidate.file_id) === party.fileId) : selectPlaybackVersion(watch, choices);
+      if (party && !selectedVersion) clientDiagnostic("watch party file not among the title's versions", { fileId: party.fileId, versions: watch.versions.map(candidate => candidate.file_id), contentId: watch.content_id, libraryId: item.LibraryId ?? null });
       if (!selectedVersion) throw new Error(party ? "The Watch Party's version of this title isn't available to this profile." : "Silo did not return a playable media file.");
       setDetail(watch);
       const resumePosition = startPosition ?? watch.user_data?.position_seconds;
@@ -1280,13 +1281,16 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
   }, [clearPendingSeek, installPlan, session]);
 
   // The room's view of this player (core/roomPlaybackBinding): what it is really doing, never a seek target.
+  const partyProgress = useRef(new ProgressWatch());
   const partyObservation = (): RoomPlayerObservation => {
     const video = videoRef.current;
     const active = stateRef.current;
     const revision = partyRef.current?.revision ?? -1;
     if (!video || !active || closedSessions.current.has(active.plan.session_id)) return { ...IDLE_OBSERVATION, selectionRevision: revision };
-    const state = video.ended ? "ended" as const : video.readyState >= 3 ? "ready" as const : "buffering" as const;
     const playWhenReady = awaitingStart.current ? !pausedBeforeStart.current : !video.paused;
+    // The TV's own player reads readyState 4 while it stands still after a seek; progress says more.
+    const frozen = partyProgress.current.frozen(video.currentTime, playWhenReady && !video.paused && !video.seeking && video.playbackRate > 0, performance.now());
+    const state = video.ended ? "ended" as const : video.readyState >= 3 && !frozen ? "ready" as const : "buffering" as const;
     return {
       sessionId: active.plan.session_id,
       selectionRevision: revision,
@@ -1310,6 +1314,8 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     seekTo: seconds => seekToPosition(seconds),
     setPlaying: play => { if (play) playVideo(); else pauseVideo(); },
     setCorrectionRate: rate => { if (videoRef.current) videoRef.current.playbackRate = rate ?? 1; },
+    // The TV's own player (direct play, its HLS) jumps back about a second on every rate change.
+    rateCorrects: () => hlsRef.current != null,
     isBuffered: seconds => {
       const video = videoRef.current;
       const offset = stateRef.current?.plan.timeline.timeline_offset_seconds ?? 0;
