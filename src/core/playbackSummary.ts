@@ -98,6 +98,9 @@ function deliveredText(recipe: SummaryPlan["effective_recipe"]) {
 
 /** A plan the player installed. `warnings` are the codes of its degradation warnings. */
 export function notePlan(raw: SummaryPlan, rawWarnings: string[]) {
+  // The Frames line is the playing plan's: a new plan has none until it measures one, and the TV's
+  // own player never does (#252).
+  cadence = null;
   const source = raw.source;
   const recipe = raw.effective_recipe;
   const plan: SummaryPlan = {
