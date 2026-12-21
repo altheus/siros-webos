@@ -1799,15 +1799,18 @@ export function SettingsScreen({
         }}>
           <div className="details-more settings-acknowledgements" role="dialog" aria-label="Acknowledgements and open-source licenses" onClick={event => event.stopPropagation()}>
             <h2>Acknowledgements</h2>
-            <div className="settings-acknowledgements-body" data-tv-focusable="true" tabIndex={0}>
+            {/* Short enough to show whole, so Done is the only focus stop: nothing has to scroll. */}
+            <div className="settings-acknowledgements-body">
               <h3>Services</h3>
-              {SERVICE_CREDITS.map(credit => (
-                <div key={credit.name} className="settings-credit">
-                  <strong>{credit.name}</strong>
-                  <p>{credit.description}</p>
-                  {credit.notice ? <p className="settings-credit-notice">{credit.notice}</p> : null}
-                </div>
-              ))}
+              <div className="settings-credits">
+                {SERVICE_CREDITS.map(credit => (
+                  <div key={credit.name} className="settings-credit">
+                    <strong>{credit.name}</strong>
+                    <p>{credit.description}</p>
+                    {credit.notice ? <p className="settings-credit-notice">{credit.notice}</p> : null}
+                  </div>
+                ))}
+              </div>
               <p className="settings-credit-notice">These names and logos belong to their owners. Hopper is not affiliated with or endorsed by them.</p>
               <h3>Open Source</h3>
               <p>Hopper is free software under the GNU Affero General Public License. Its source code is at {SOURCE_CODE_URL}.</p>
