@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { isJellyfinAddress } from "../api/silo";
 import { serverRegistry } from "../core/serverRegistry";
 import { TvButton } from "../components/TvButton";
 
@@ -13,6 +14,10 @@ export function ServerSetupScreen({
   const [serverUrl, setServerUrl] = useState(import.meta.env.DEV ? "/__silo" : "");
   const [servers, setServers] = useState(() => serverRegistry.all());
   const [confirmRemove, setConfirmRemove] = useState<string | null>(null);
+  const [checking, setChecking] = useState(false);
+  const [error, setError] = useState("");
+  const mounted = useRef(true);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   const activeId = serverRegistry.active()?.id;
   const target = servers.find(server => server.id === confirmRemove);
 
@@ -49,9 +54,17 @@ export function ServerSetupScreen({
     setConfirmRemove(null);
   }
 
-  function submit() {
+  async function submit() {
     const normalized = serverUrl.trim().replace(/\/+$/, "");
-    if (normalized) onContinue(normalized);
+    if (!normalized || checking) return;
+    setError("");
+    setChecking(true);
+    const jellyfin = await isJellyfinAddress(normalized);
+    // Back, or a saved server chosen meanwhile, has left this screen.
+    if (!mounted.current) return;
+    setChecking(false);
+    if (jellyfin) setError("This address is for Jellyfin-compatible apps. Use your main Silo server address instead.");
+    else onContinue(normalized);
   }
 
   return (
@@ -95,13 +108,14 @@ export function ServerSetupScreen({
           <input
             data-tv-focusable="true"
             value={serverUrl}
-            onChange={(e) => setServerUrl(e.target.value)}
-            onKeyDown={(e) => { if (e.key === "Enter") submit(); }}
+            onChange={(e) => { setServerUrl(e.target.value); setError(""); }}
+            onKeyDown={(e) => { if (e.key === "Enter") void submit(); }}
             placeholder="https://silo.example.com"
             autoComplete="url"
           />
         </label>
-        <TvButton onClick={submit} disabled={!serverUrl.trim()}>Continue</TvButton>
+        {error ? <div className="error" role="alert">{error}</div> : null}
+        <TvButton onClick={() => void submit()} disabled={!serverUrl.trim()}>{checking ? "Checking..." : "Continue"}</TvButton>
       </section>
       {target ? (
         <div className="details-more-scrim" data-modal="true" onClick={() => setConfirmRemove(null)}>
