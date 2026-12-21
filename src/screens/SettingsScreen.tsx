@@ -57,7 +57,7 @@ const categories: Array<{ id: Category; label: string; blurb: string }> = [
   { id: "support", label: "Support & About", blurb: "Diagnostics, version, and legal" }
 ];
 
-type KeyGroup = { title: string; keys: string[]; footer?: string; labels?: Record<string, string> };
+type KeyGroup = { title: string; keys: string[]; footer?: string; labels?: Record<string, string>; pills?: string[] };
 
 const keysByCategory: Record<"general" | "subtitles", KeyGroup[]> = {
   general: [
@@ -65,7 +65,7 @@ const keysByCategory: Record<"general" | "subtitles", KeyGroup[]> = {
     { title: "Features", keys: ["nav.show_audiobooks"], labels: { "nav.show_audiobooks": "Audiobooks" }, footer: "Adds an Audiobooks tab to the top menu when your server has an audiobook library. Hidden by default." }
   ],
   subtitles: [
-    { title: "Tracks", keys: ["playback.subtitle_language", "playback.subtitle_mode", "playback.show_forced_subtitles"], labels: { "playback.subtitle_language": "Language", "playback.subtitle_mode": "Behavior", "playback.show_forced_subtitles": "Show Forced Subtitles" }, footer: "Used to pick a matching track when one is available. Forced subtitles cover foreign-language dialogue even when subtitles are off or set to auto." }
+    { title: "Tracks", pills: ["playback.subtitle_mode"], keys: ["playback.subtitle_language", "playback.subtitle_mode", "playback.show_forced_subtitles"], labels: { "playback.subtitle_language": "Language", "playback.subtitle_mode": "Behavior", "playback.show_forced_subtitles": "Show Forced Subtitles" }, footer: "Used to pick a matching track when one is available. Forced subtitles cover foreign-language dialogue even when subtitles are off or set to auto." }
   ]
 };
 
@@ -1083,7 +1083,13 @@ export function SettingsScreen({
     return (
       <section className="settings-group" key={group.title}>
         <h3>{group.title}</h3>
-        {rows.map(definition => (
+        {rows.map(definition => group.pills?.includes(definition.key) ? segmentedRow(
+          definition.key,
+          group.labels?.[definition.key] ?? definition.label,
+          choicesFor(definition, contract!, values.get(definition.key)).map(choice => ({ label: choice.label, value: String(choice.value) })),
+          String(values.get(definition.key)),
+          value => void save(definition, value)
+        ) : (
           <button
             key={definition.key}
             data-tv-focusable="true"
@@ -1342,12 +1348,14 @@ export function SettingsScreen({
     }
     requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-setting-key='subtitle-appearance-${key}']`)?.focus());
   }
+  /** Reset subtitle style: the appearance and, where the server has it, the brightness (Android TV, #334). */
   async function resetSubtitleAppearance() {
     setSubtitleAppearance(DEFAULT_SUBTITLE_APPEARANCE);
     try {
       if (subtitleDeviceOnly) await putDeviceSubtitleAppearance(session, DEFAULT_SUBTITLE_APPEARANCE);
       else await putProfileSubtitleAppearance(session, DEFAULT_SUBTITLE_APPEARANCE);
-    } catch (reason) { setError(reason instanceof Error ? reason.message : "Could not reset subtitle appearance."); }
+    } catch (reason) { setError(reason instanceof Error ? reason.message : "Could not reset subtitle appearance."); return; }
+    if (brightness && !isDefaultBrightness(brightness.value)) await saveBrightness(DEFAULT_SUBTITLE_BRIGHTNESS, "subtitle-appearance-reset");
   }
 
   async function saveBrightness(value: SubtitleBrightness, focusKey: string) {
@@ -1381,58 +1389,85 @@ export function SettingsScreen({
   }
 
   /** Brightness per dynamic range (#262), laid out as Android TV's: the preview follows the focused range. */
-  function renderSubtitleBrightness() {
-    if (!brightness) return null;
-    // "Use Device Settings" draws the TV's own caption style, at full brightness.
-    const enabled = !subtitleMatchesDevice;
-    const pv = previewAppearance ?? subtitleAppearance;
-    const percent = enabled ? brightness.value[brightnessRange] : 100;
-    const rowProps = (key: string, extra = "") => ({ "data-tv-focusable": enabled ? "true" : undefined, "data-setting-key": key, disabled: !enabled, className: `option-row settings-row${extra}${enabled ? "" : " is-dim"}` });
-    const canReset = enabled && !isDefaultBrightness(brightness.value);
-    return <><section className="settings-group"><h3>Brightness</h3>
-      <div className="subtitle-settings-preview subtitle-brightness-preview"><span className="subtitle-preview-range">{SUBTITLE_RANGE_LABELS[brightnessRange]}</span><span style={{ color: dimmedRgba(pv.fontColor, percent, pv.textOpacity), fontFamily: pv.fontFamily, fontSize: "1.5rem" }}>Subtitles will look like this</span></div>
-      {SUBTITLE_RANGES.map(range => <button key={range} {...rowProps(`subtitle-brightness-${range}`)} onFocus={() => setBrightnessRange(range)} onClick={() => pickBrightness(range)}><span>{SUBTITLE_RANGE_LABELS[range]} Brightness</span><strong>{brightness.value[range]}%</strong></button>)}
-      <button {...rowProps("subtitle-brightness-device-only", ` settings-toggle${brightness.deviceOnly ? " is-on" : ""}`)} aria-pressed={brightness.deviceOnly} onClick={() => void toggleBrightnessDeviceOnly()}><span>Only on This Device</span><SettingsSwitch on={brightness.deviceOnly} /></button>
-      <button data-tv-focusable={canReset ? "true" : undefined} data-setting-key="subtitle-brightness-reset" disabled={!canReset} className={`option-row settings-row settings-destructive${canReset ? "" : " is-dim"}`} onClick={() => void saveBrightness(DEFAULT_SUBTITLE_BRIGHTNESS, `subtitle-brightness-${brightnessRange}`)}><span>Reset Brightness</span></button>
-    </section></>;
+  /** Appearance and brightness on this TV only, or the profile's, as one switch (Android TV's This device only, #334). */
+  async function setSubtitleDeviceOnlyBoth(next: boolean) {
+    if (subtitleDeviceOnly !== next) {
+      setSubtitleDeviceOnly(next);
+      try {
+        if (next) await putDeviceSubtitleAppearance(session, subtitleAppearance);
+        else {
+          await clearDeviceSubtitleAppearance(session);
+          const effective = await getEffectiveSettings(session, ["playback.subtitle_appearance"]);
+          const value = effective.get("playback.subtitle_appearance")?.value;
+          setSubtitleAppearance(value && typeof value === "object" ? { ...DEFAULT_SUBTITLE_APPEARANCE, ...(value as Partial<SubtitleAppearance>) } : DEFAULT_SUBTITLE_APPEARANCE);
+        }
+      } catch (reason) {
+        setSubtitleDeviceOnly(!next);
+        setError(reason instanceof Error ? reason.message : "Could not change subtitle scope.");
+        return;
+      }
+    }
+    if (brightness && brightness.deviceOnly !== next) await toggleBrightnessDeviceOnly();
   }
 
+  /**
+   * Android TV's subtitle appearance group (#334): Use Device Settings and This device only, then,
+   * unless the TV's own caption style is in use, the style rows, the brightness for each range and
+   * one reset. Short choices are pills; the preview is docked beside the pane.
+   */
   function renderSubtitleAppearance() {
     if (!appearanceDefinition) return null;
     const a = subtitleAppearance;
-    const pv = previewAppearance ?? subtitleAppearance;
     const row = (key: keyof SubtitleAppearance, label: string) => <button key={key} data-tv-focusable="true" data-setting-key={`subtitle-appearance-${key}`} className="option-row settings-row" onClick={() => changeAppearance(key)}><span>{label}</span><strong>{subtitleChoiceLabel(key, a[key])}</strong></button>;
-    const sizePx: Record<string, string> = { small: "1rem", medium: "1.2rem", large: "1.5rem", xlarge: "1.8rem", xxlarge: "2rem" };
-    return <><section className="settings-group"><h3>Appearance</h3>
-      <div className="subtitle-settings-preview" style={{ color: pv.fontColor, opacity: pv.textOpacity / 100, fontFamily: pv.fontFamily, fontSize: sizePx[pv.fontSize] ?? "1.5rem", background: pv.backgroundStyle === "box" ? pv.backgroundColor : "transparent", textShadow: pv.backgroundStyle === "shadow" ? "0 2px 5px #000" : undefined, WebkitTextStroke: pv.textOutline || pv.backgroundStyle === "outline" ? `1px ${pv.backgroundStyle === "outline" && !pv.textOutline ? "#000" : pv.textOutlineColor}` : undefined }}>Subtitles will look like this</div>
+    const pills = (key: keyof SubtitleAppearance, label: string, options: Array<{ label: string; value: string }>) => segmentedRow(`subtitle-appearance-${key}`, label, options, String(a[key]), value => void chooseAppearance(key, value));
+    const deviceOnly = subtitleDeviceOnly || Boolean(brightness?.deviceOnly);
+    const box = a.backgroundStyle === "box";
+    return <section className="settings-group"><h3>Appearance</h3>
       {toggleRow("subtitle-match-device", "Use Device Settings", subtitleMatchesDevice, () => { const next = !subtitleMatchesDevice; setSubtitleMatchesDeviceState(next); setSubtitleMatchesDevice(session.profileId, next); })}
-      <button data-tv-focusable="true" data-setting-key="subtitle-device-only" className={`option-row settings-row settings-toggle${subtitleDeviceOnly ? " is-on" : ""}`} aria-pressed={subtitleDeviceOnly} onClick={async () => {
-        const next = !subtitleDeviceOnly; setSubtitleDeviceOnly(next);
-        try {
-          if (next) await putDeviceSubtitleAppearance(session, subtitleAppearance);
-          else {
-            await clearDeviceSubtitleAppearance(session);
-            const effective = await getEffectiveSettings(session, ["playback.subtitle_appearance"]);
-            const value = effective.get("playback.subtitle_appearance")?.value;
-            const restored = value && typeof value === "object" ? { ...DEFAULT_SUBTITLE_APPEARANCE, ...(value as Partial<SubtitleAppearance>) } : DEFAULT_SUBTITLE_APPEARANCE;
-            setSubtitleAppearance(restored);
-          }
-        } catch (reason) { setSubtitleDeviceOnly(!next); setError(reason instanceof Error ? reason.message : "Could not change subtitle scope."); }
-      }}><span>Only on This Device</span><SettingsSwitch on={subtitleDeviceOnly} /></button>
-      <div className="settings-nested">
-        {row("fontSize", "Font Size")}
+      {toggleRow("subtitle-device-only", "This device only", deviceOnly, () => void setSubtitleDeviceOnlyBoth(!deviceOnly))}
+      {subtitleMatchesDevice ? null : <>
+        {pills("fontSize", "Font Size", [["small", "S"], ["medium", "M"], ["large", "L"], ["xlarge", "XL"], ["xxlarge", "2XL"]].map(([value, label]) => ({ label, value })))}
         {row("fontFamily", "Font Family")}
         {row("fontColor", "Font Color")}
         {supportsTextOpacity() ? row("textOpacity", "Text Opacity") : null}
+        {pills("backgroundStyle", "Background", [["box", "Box"], ["shadow", "Shadow"], ["outline", "Outline"], ["none", "None"]].map(([value, label]) => ({ label, value })))}
+        {box ? row("backgroundOpacity", "Background Opacity") : null}
+        {box ? row("backgroundColor", "Background Color") : null}
         {toggleRow("subtitle-appearance-textOutline", "Text Outline", a.textOutline, () => void chooseAppearance("textOutline", !a.textOutline))}
-        {row("textOutlineColor", "Outline Color")}
-        {row("backgroundStyle", "Background Style")}
-        {row("backgroundOpacity", "Background Opacity")}
-        {row("backgroundColor", "Background Color")}
-        {row("position", "Position")}
-        <button data-tv-focusable="true" data-setting-key="subtitle-appearance-reset" className="option-row settings-row settings-destructive" onClick={() => setConfirmSubtitleReset(true)}><span>Reset Appearance</span></button>
-      </div>
-    </section></>;
+        {a.textOutline || a.backgroundStyle === "outline" ? row("textOutlineColor", "Outline Color") : null}
+        {pills("position", "Position", SUBTITLE_APPEARANCE_CHOICES.position.map(choice => ({ label: choice.label, value: String(choice.value) })))}
+        {brightness ? SUBTITLE_RANGES.map(range => <button key={range} data-tv-focusable="true" data-setting-key={`subtitle-brightness-${range}`} className="option-row settings-row" onFocus={() => setBrightnessRange(range)} onClick={() => pickBrightness(range)}><span>{SUBTITLE_RANGE_LABELS[range]} Brightness</span><strong>{brightness.value[range]}%</strong></button>) : null}
+        <button data-tv-focusable="true" data-setting-key="subtitle-appearance-reset" className="option-row settings-row settings-destructive" onClick={() => setConfirmSubtitleReset(true)}><span>Reset subtitle style</span></button>
+      </>}
+    </section>;
+  }
+
+  /** Android TV's docked preview: the style at the focused range's brightness, with SDR / HDR / Dolby Vision chips. */
+  function renderSubtitlePreviewDock() {
+    if (!appearanceDefinition) return null;
+    const pv = previewAppearance ?? subtitleAppearance;
+    const dims = Boolean(brightness) && !subtitleMatchesDevice;
+    const percent = dims ? brightness!.value[brightnessRange] : 100;
+    const sizePx: Record<string, string> = { small: "1.25rem", medium: "1.5rem", large: "1.75rem", xlarge: "2rem", xxlarge: "2.25rem" };
+    const outline = pv.textOutline || pv.backgroundStyle === "outline";
+    return (
+      <aside className="subtitle-preview-dock" aria-hidden="true">
+        <div className="subtitle-preview-head">
+          <span className="subtitle-preview-chips">{SUBTITLE_RANGES.map(range => <span key={range} className={range === brightnessRange ? "is-selected" : undefined}>{SUBTITLE_RANGE_LABELS[range]}</span>)}</span>
+          {dims ? <strong>{percent}%</strong> : null}
+        </div>
+        <div className={`subtitle-preview-frame is-${pv.position}`}>
+          <span style={{
+            color: dimmedRgba(pv.fontColor, percent, pv.textOpacity),
+            fontFamily: pv.fontFamily,
+            fontSize: sizePx[pv.fontSize] ?? "1.5rem",
+            background: pv.backgroundStyle === "box" ? dimmedRgba(pv.backgroundColor, percent, pv.backgroundOpacity) : "transparent",
+            textShadow: pv.backgroundStyle === "shadow" ? "0 2px 5px #000" : undefined,
+            WebkitTextStroke: outline ? `1px ${pv.backgroundStyle === "outline" && !pv.textOutline ? "#000" : dimmedRgba(pv.textOutlineColor, percent)}` : undefined
+          }}>Subtitles will look like this</span>
+        </div>
+      </aside>
+    );
   }
 
   function renderDiagnosticsPane() {
@@ -1548,12 +1583,10 @@ export function SettingsScreen({
     const group = [...keysByCategory.general, ...keysByCategory.subtitles].find(entry => entry.keys.includes(key));
     if (group?.footer) return group.footer;
     if (key === "subtitle-match-device") return "Uses this TV's own caption settings instead of the appearance below. Kept on this TV.";
-    if (key.startsWith("subtitle-appearance-") || key === "subtitle-device-only") {
-      return subtitleDeviceOnly ? "Subtitle appearance is saved only on this device." : "Subtitle appearance is saved for this profile on all devices.";
-    }
-    if (key.startsWith("subtitle-brightness-")) {
-      return `Dims subtitles without making them transparent; not ones drawn into the picture. ${brightness?.deviceOnly ? "Saved only on this device." : "Saved for this profile on all devices."}`;
-    }
+    if (key === "subtitle-device-only") return subtitleDeviceOnly || brightness?.deviceOnly ? "Style and brightness stay on this device." : "Shared across your devices.";
+    if (key === "subtitle-appearance-reset") return "Restores font, color, background, position, and brightness to defaults.";
+    if (key.startsWith("subtitle-appearance-")) return subtitleDeviceOnly ? "Saved only on this device." : "Shared across your devices.";
+    if (key.startsWith("subtitle-brightness-")) return "Dims subtitles without making them transparent; not ones drawn into the picture.";
     if (key.startsWith("phone-")) return "To add a phone, open Silo on a phone on this network and choose this TV. A phone you forget is asked about again.";
     if (key.startsWith("account-")) return "Servers and the accounts signed in to them on this TV.";
     if (key.startsWith("player.video_skip_")) return "Used by left and right presses and the on-screen skip buttons. Applies to every device on this profile.";
@@ -1625,7 +1658,7 @@ export function SettingsScreen({
       </section>
     ) : <LoadingState />;
   } else if (category === "subtitles") {
-    pane = <>{renderGroups(keysByCategory.subtitles)}{renderSubtitleAppearance()}{renderSubtitleBrightness()}</>;
+    pane = <>{renderGroups(keysByCategory.subtitles)}{renderSubtitleAppearance()}</>;
   } else if (category === "general") {
     pane = <>{renderProfileLaunch()}{renderGroups(keysByCategory.general)}{renderScreensaver()}</>;
   } else if (category === "appearance") {
@@ -1696,9 +1729,12 @@ export function SettingsScreen({
             <p>{categories.find(entry => entry.id === category)?.blurb}</p>
           </span>
         </header>
-        <div className="settings-pane-body">
-          {error && contract ? <p className="settings-error">{error}</p> : null}
-          {pane}
+        <div className="settings-pane-split">
+          <div className="settings-pane-body">
+            {error && contract ? <p className="settings-error">{error}</p> : null}
+            {pane}
+          </div>
+          {category === "subtitles" ? renderSubtitlePreviewDock() : null}
         </div>
         {/* Android TV's caption bar: the focused row's caption, else the category's description. */}
         <p className="settings-caption-bar">{captionFor(focusedKey) ?? categories.find(entry => entry.id === category)?.blurb}</p>
@@ -1799,9 +1835,9 @@ export function SettingsScreen({
 
       {confirmSubtitleReset ? (
         <div className="details-more-scrim" data-modal="true" onClick={() => setConfirmSubtitleReset(false)}>
-          <div className="details-more settings-confirm" role="alertdialog" aria-label="Reset subtitle appearance" onClick={event => event.stopPropagation()}>
-            <h2>Reset subtitle appearance?</h2>
-            <p>This restores every subtitle appearance option to its default.</p>
+          <div className="details-more settings-confirm" role="alertdialog" aria-label="Reset subtitle style" onClick={event => event.stopPropagation()}>
+            <h2>Reset subtitle style?</h2>
+            <p>Restores font, color, background, position, and brightness to defaults.</p>
             <div className="settings-confirm-actions">
               <TvButton className="secondary" onClick={() => { setConfirmSubtitleReset(false); refocus("subtitle-appearance-reset"); }}>Cancel</TvButton>
               <TvButton className="destructive" autoFocus onClick={() => { setConfirmSubtitleReset(false); void resetSubtitleAppearance(); refocus("subtitle-appearance-reset"); }}>Reset</TvButton>
