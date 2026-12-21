@@ -381,6 +381,8 @@ export function SettingsScreen({
   onSwitchProfile: () => void;
 }) {
   const [category, setCategory] = useState<Category>("general");
+  /** The focused row's `data-setting-key`, for the caption bar (#334, Android TV's TvSettingsBottomCaptionBar). */
+  const [focusedKey, setFocusedKey] = useState<string | null>(null);
   const [contract, setContract] = useState<SettingsContract | null>(null);
   const badges = useCardOverlays();
   const [values, setValues] = useState<Map<string, unknown>>(new Map());
@@ -904,7 +906,6 @@ export function SettingsScreen({
         {supported ? <>
           {valueRow(back, "Skip Back", seconds(back), () => openSettingPicker(definitions.get(back)!))}
           {valueRow(forward, "Skip Forward", seconds(forward), () => openSettingPicker(definitions.get(forward)!))}
-          <p className="settings-footer">{media === "video" ? "Used by left and right presses on the remote and the on-screen skip buttons. Applies to every device signed in to this profile." : "Used by the audiobook player's skip buttons. Applies to every device signed in to this profile."}</p>
         </> : <p className="settings-footer">{media === "video" ? "This server uses fixed skip intervals for video. Update the server to choose them for this profile." : "This server does not sync skip intervals. Set them from the audiobook player; they stay on this TV."}</p>}
       </section>
     );
@@ -918,7 +919,6 @@ export function SettingsScreen({
         <h3>Spoilers</h3>
         {definitions.has("catalog.hide_unwatched_episode_images") ? toggleRow("catalog.hide_unwatched_episode_images", "Blur unwatched episode images", Boolean(values.get("catalog.hide_unwatched_episode_images")), () => activate(definitions.get("catalog.hide_unwatched_episode_images")!)) : null}
         {definitions.has("catalog.hide_unwatched_episode_overviews") ? toggleRow("catalog.hide_unwatched_episode_overviews", "Hide unwatched episode descriptions", Boolean(values.get("catalog.hide_unwatched_episode_overviews")), () => activate(definitions.get("catalog.hide_unwatched_episode_overviews")!)) : null}
-        <p className="settings-footer">Applies to episodes you have not started, on every device that uses this profile.</p>
       </section>
     );
   }
@@ -937,9 +937,7 @@ export function SettingsScreen({
           <h3>Video quality</h3>
           {definitions.has("playback.preferred_quality") ? valueRow("playback.preferred_quality", "Resolution", resolutionLabel(settingValue("playback.preferred_quality")), () => activate(definitions.get("playback.preferred_quality")!)) : null}
           {definitions.has("playback.max_bitrate_kbps") ? valueRow("playback.max_bitrate_kbps", "Maximum Bitrate", bitrateLabel(typeof settingValue("playback.max_bitrate_kbps") === "number" ? settingValue("playback.max_bitrate_kbps") as number : null), () => activate(definitions.get("playback.max_bitrate_kbps")!)) : null}
-          <p className="settings-footer">{qualityDescription(settingValue("playback.preferred_quality"), settingValue("playback.max_bitrate_kbps"))}</p>
           {buffering ? valueRow("playback.buffering_quality_mode", "Lower quality when buffering", describe(definitions.get("playback.buffering_quality_mode")!, settingValue("playback.buffering_quality_mode"), contract), () => activate(definitions.get("playback.buffering_quality_mode")!)) : null}
-          {buffering ? <p className="settings-footer">What Silo does on Auto when playback keeps buffering. Silo always asks before lowering a quality you picked.</p> : null}
           {limitShown ? valueRow("playback-learned-limit", `Limited to ${rateLabel(limit!.kbps)} after buffering${shortDate(limit!.observed_at) ? ` on ${shortDate(limit!.observed_at)}` : ""}`, "Reset", () => void resetLearnedLimitRow()) : null}
           {learnedResetFailed ? <p className="settings-footer">Couldn't reset the limit. Try again.</p> : null}
         </section>
@@ -964,29 +962,22 @@ export function SettingsScreen({
           {deviceToggle("playback.auto_skip_credits", "Skip Credits")}
           {layered("playback.auto_skip_credits") && isDeviceOverridden("playback.auto_skip_credits") ? valueRow("use-profile-auto-skip-credits", "Use Profile Setting", "", () => void useProfileSetting("playback.auto_skip_credits")) : null}
           {valueRow("player.resume_rewind_seconds", "Rewind on Resume", resumeRewindLabel(settingValue("player.resume_rewind_seconds")), () => openLocalPicker("player.resume_rewind_seconds", "Rewind on Resume", RESUME_REWIND_OPTIONS.map(seconds => ({ label: resumeRewindLabel(seconds), value: seconds }))))}
-          <p className="settings-footer">Skips back when you return to a partly watched title.</p>
           {valueRow("player.passout_threshold", "Still Watching Prompt", passOutThresholdLabel(settingValue("player.passout_threshold")), () => openLocalPicker("player.passout_threshold", "Still Watching Prompt", PASS_OUT_OPTIONS.map(count => ({ label: passOutThresholdLabel(count), value: count }))))}
-          <p className="settings-footer">Episodes played in a row before Silo asks if you're still watching.</p>
           {toggleRow("missing-episodes", "Show Missing Episodes", missingEpisodes, () => { const next = !missingEpisodes; setMissingEpisodes(next); setShowMissingEpisodes(next); })}
-          <p className="settings-footer">Lists aired episodes that aren't in your library.</p>
         </section>
         <section className="settings-group">
           <h3>Advanced</h3>
           {deviceToggle("player.hdr_enabled", "HDR")}
           {deviceToggle("player.dolby_vision_enabled", "Dolby Vision")}
-          <p className="settings-footer">Applies from the next title you start. With HDR off, Silo converts HDR titles to SDR.</p>
           {dolbyOn ? deviceToggle("player.dv_profile7_hdr10_fallback", "Profile 7 HDR10 Fallback") : null}
           {deviceToggle("player.force_hdr_passthrough", "Force HDR Passthrough")}
-          <p className="settings-footer">Sends HDR even when the TV doesn't report it. Turn on only if your TV shows HDR.</p>
           {deviceToggle("player.true_black_bars", "True Black Bars")}
-          <p className="settings-footer">Silo stops drawing the bars around the picture. Try it if they look grey in HDR.</p>
         </section>
         {renderSeekGroup("Video", "video")}
         {renderSeekGroup("Audiobooks", "audiobook")}
         <section className="settings-group">
           <h3>Reset</h3>
           <button data-tv-focusable="true" data-setting-key="reset-playback" className="option-row settings-row settings-destructive" onClick={() => setConfirmReset(true)}><span>Use Profile Settings</span></button>
-          <p className="settings-footer">Goes back to your profile's playback settings on this device. Settings that only apply to this device go back to their defaults.</p>
           {resetNotice ? <p className="settings-footer">{resetNotice}</p> : null}
         </section>
       </>
@@ -1013,7 +1004,6 @@ export function SettingsScreen({
             {definition.value_schema.type === "boolean" ? <SettingsSwitch on={Boolean(values.get(definition.key))} /> : <strong>{describe(definition, values.get(definition.key), contract!)}</strong>}
           </button>
         ))}
-        {group.footer ? <p className="settings-footer">{group.footer}</p> : null}
       </section>
     );
   });
@@ -1108,7 +1098,6 @@ export function SettingsScreen({
             refocus("screensaver");
           }
         })}><span>Screensaver</span><strong>{screensaverLabel(screensaver)}</strong></button>
-        <p className="settings-footer">When nothing has been pressed for a while, shows artwork from your library, with each title's name a few seconds later. Any button returns you to where you were. Never during playback. Applies to this TV.</p>
       </section>
     );
   }
@@ -1141,7 +1130,6 @@ export function SettingsScreen({
             refocus("accent-colour");
           }
         })}><span>Accent Colour</span><strong>{label}</strong></button>
-        <p className="settings-footer">Colours progress bars, ticks and the glow behind the screens for this profile. It is kept on this TV only; Server Colour uses the colour your Silo server's admin chose.</p>
       </section>
     );
   }
@@ -1156,11 +1144,9 @@ export function SettingsScreen({
             <button data-tv-focusable="true" data-setting-key="poster-size" className="option-row settings-row" onClick={() => setPicker({ title: "Poster Size", choices: appearanceOptions.posterSize, current: posterSize, returnKey: "poster-size", onPick: value => { setPicker(null); void chooseAppearance("posterSize", value); } })}><span>Poster Size</span><strong>{posterSize[0].toUpperCase() + posterSize.slice(1)}</strong></button>
             <button data-tv-focusable="true" data-setting-key="poster-device-only" className={`option-row settings-row settings-toggle${posterSource === "profile_device" ? " is-on" : ""}`} aria-pressed={posterSource === "profile_device"} onClick={() => void setPosterDeviceOnly(posterSource !== "profile_device")}><span>Only This Device</span><SettingsSwitch on={posterSource === "profile_device"} /></button>
             {posterSource === "profile_client" ? <button data-tv-focusable="true" className="option-row settings-row" onClick={() => void useProfilePosterDefault()}><span>Use Profile Default</span></button> : null}
-            <p className="settings-footer">Poster size syncs with other TVs on this profile unless Only This Device is on.</p>
             {definitions.has("ui.card_overlays_enabled") ? (
               <>
                 {toggleRow("ui.card_overlays_enabled", "Poster Badges", badges.enabled, () => void toggleBadges(!badges.enabled))}
-                <p className="settings-footer">Resolution, HDR, audio and rating badges on posters, as set up on your Silo server. This applies on every device that uses this profile.</p>
               </>
             ) : null}
           </>
@@ -1204,9 +1190,7 @@ export function SettingsScreen({
       <section className="settings-group">
         <h3>Title Pages</h3>
         {toggleRow("ui.title_art", "Show title art", show, () => void writeTitleArt(!show, all, all))}
-        <p className="settings-footer">Use logo artwork as the title when available.</p>
         {toggleRow("ui.title_art.all", "Apply to all devices", all, () => void writeTitleArt(show, !all, all))}
-        <p className="settings-footer">{all ? `On: every device on this profile uses this choice. Title art is ${show ? "on" : "off"} on every device signed into this profile. Changing it here changes it everywhere. Turn off \u201CApply to all devices\u201D to choose for this TV only.` : "Off: only affects this TV. Your other devices keep their own setting."}</p>
       </section>
     );
   }
@@ -1222,7 +1206,6 @@ export function SettingsScreen({
         <h3>Theme Music</h3>
         {row("ui.theme_music_enabled", "Theme Music")}
         {row("ui.theme_music_loop", "Loop Theme Music")}
-        <p className="settings-footer">Play a title's theme music while its page is open, when the server has one. Loop repeats it until you leave the page.</p>
       </section>
     );
   }
@@ -1233,7 +1216,6 @@ export function SettingsScreen({
       <section className="settings-group">
         <h3>Startup</h3>
         <button data-tv-focusable="true" data-setting-key="profile-launch" className="option-row settings-row" onClick={() => setLaunchPicker(true)}><span>Profile Selection</span><strong>{active.label}</strong></button>
-        <p className="settings-footer">{active.detail}</p>
       </section>
     );
   }
@@ -1243,7 +1225,6 @@ export function SettingsScreen({
       <section className="settings-group">
         <h3>Home</h3>
         <button data-tv-focusable="true" data-setting-key="home-sections" className="option-row settings-row" onClick={() => setHomeEditor(true)}><span>Home Sections</span></button>
-        <p className="settings-footer">Choose which Home rows are visible and edit the order in which they appear on this TV.</p>
       </section>
     );
   }
@@ -1317,8 +1298,7 @@ export function SettingsScreen({
       {SUBTITLE_RANGES.map(range => <button key={range} {...rowProps(`subtitle-brightness-${range}`)} onFocus={() => setBrightnessRange(range)} onClick={() => pickBrightness(range)}><span>{SUBTITLE_RANGE_LABELS[range]} Brightness</span><strong>{brightness.value[range]}%</strong></button>)}
       <button {...rowProps("subtitle-brightness-device-only", ` settings-toggle${brightness.deviceOnly ? " is-on" : ""}`)} aria-pressed={brightness.deviceOnly} onClick={() => void toggleBrightnessDeviceOnly()}><span>Only on This Device</span><SettingsSwitch on={brightness.deviceOnly} /></button>
       <button data-tv-focusable={canReset ? "true" : undefined} data-setting-key="subtitle-brightness-reset" disabled={!canReset} className={`option-row settings-row settings-destructive${canReset ? "" : " is-dim"}`} onClick={() => void saveBrightness(DEFAULT_SUBTITLE_BRIGHTNESS, `subtitle-brightness-${brightnessRange}`)}><span>Reset Brightness</span></button>
-    </section>
-    <p className="settings-footer">Dims subtitles without making them transparent. Subtitles the server draws into the picture aren't dimmed. {brightness.deviceOnly ? "Brightness is saved only on this device. Other devices use the profile’s settings." : "Brightness is saved for this profile on all devices."}</p></>;
+    </section></>;
   }
 
   function renderSubtitleAppearance() {
@@ -1356,8 +1336,7 @@ export function SettingsScreen({
         {row("position", "Position")}
         <button data-tv-focusable="true" data-setting-key="subtitle-appearance-reset" className="option-row settings-row settings-destructive" onClick={() => setConfirmSubtitleReset(true)}><span>Reset Appearance</span></button>
       </div>
-    </section>
-    <p className="settings-footer">{subtitleDeviceOnly ? "Only on this device." : "Saved for this profile on all devices."}</p></>;
+    </section></>;
   }
 
   function renderDiagnosticsPane() {
@@ -1366,7 +1345,6 @@ export function SettingsScreen({
         <section className="settings-group">
           <h3>Report a Problem</h3>
           <button data-tv-focusable="true" data-setting-key="report-problem" className="option-row settings-row" onClick={() => setShowReport(true)}><span>Report a Problem</span><strong>Show QR Code</strong></button>
-          <p className="settings-footer">Opens Hopper's bug report form on your phone, with this app's version and the TV model filled in. Nothing is sent from the TV; you read the form and send it yourself. A free GitHub account is needed.</p>
         </section>
         <section className="settings-group">
           <h3>Local Debug Logs</h3>
@@ -1381,7 +1359,6 @@ export function SettingsScreen({
             if (!exportClientLogs()) return;
             setError("");
           }}><span>Export Logs (.zip)</span></button>
-          <p className="settings-footer">When enabled, new app logs and errors are recorded on this TV until cleared. Export creates a ZIP on-device and never sends it to Silo. Review it before sharing; URLs and sensitive fields are redacted. Exports require a browser or webOS version that supports file downloads.</p>
         </section>
         <section className="settings-group">
           <h3>Privacy</h3>
@@ -1414,7 +1391,7 @@ export function SettingsScreen({
             </button>
           ))
           : <div className="option-row settings-static"><span>No phones allowed yet</span></div>}
-        <p className="settings-footer">To control this TV from your phone, open Silo on a phone on this network and choose this TV. The first time, the TV asks whether to allow that phone. A phone you forget is asked about again next time.</p>
+        {phones.length ? null : <p className="settings-footer">To control this TV from your phone, open Silo on a phone on this network and choose this TV. The first time, the TV asks whether to allow that phone. A phone you forget is asked about again next time.</p>}
       </section>
     );
   }
@@ -1463,6 +1440,65 @@ export function SettingsScreen({
         ?? document.querySelector<HTMLElement>(`[data-settings-category="account"]`);
       next?.focus({ preventScroll: true });
     });
+  }
+
+  /**
+   * The caption bar's line for a row (#334): what the focused control does, as Android TV shows it under
+   * the pane. Rows without one show the category's description. Status lines (a failed reset, a speed
+   * test result) stay in the pane, where they show without focus.
+   */
+  function captionFor(key: string | null): string | undefined {
+    if (!key) return undefined;
+    const group = [...keysByCategory.general, ...keysByCategory.subtitles].find(entry => entry.keys.includes(key));
+    if (group?.footer) return group.footer;
+    if (key === "subtitle-match-device") return "Uses this TV's own caption settings instead of the appearance below. Kept on this TV.";
+    if (key.startsWith("subtitle-appearance-") || key === "subtitle-device-only") {
+      return subtitleDeviceOnly ? "Subtitle appearance is saved only on this device." : "Subtitle appearance is saved for this profile on all devices.";
+    }
+    if (key.startsWith("subtitle-brightness-")) {
+      return `Dims subtitles without making them transparent; not ones drawn into the picture. ${brightness?.deviceOnly ? "Saved only on this device." : "Saved for this profile on all devices."}`;
+    }
+    if (key.startsWith("phone-")) return "To add a phone, open Silo on a phone on this network and choose this TV. A phone you forget is asked about again.";
+    if (key.startsWith("account-")) return "Servers and the accounts signed in to them on this TV.";
+    if (key.startsWith("player.video_skip_")) return "Used by left and right presses and the on-screen skip buttons. Applies to every device on this profile.";
+    if (key.startsWith("player.audiobook_skip_")) return "Used by the audiobook player's skip buttons. Applies to every device on this profile.";
+    switch (key) {
+      case "profile-launch": return (profileLaunchChoices.find(choice => choice.value === launchBehavior) ?? profileLaunchChoices[0]).detail;
+      case "screensaver": return "Shows artwork from your library when nothing has been pressed for a while. Never during playback. Kept on this TV.";
+      case "home-sections": return "Choose which Home rows are visible and the order they appear in on this TV.";
+      case "accent-colour": return "Colours progress bars, ticks and the glow behind the screens. Kept on this TV; Server Colour is your admin's choice.";
+      case "poster-size":
+      case "poster-device-only": return "Poster size syncs with other TVs on this profile unless Only This Device is on.";
+      case "ui.card_overlays_enabled": return "Resolution, HDR, audio and rating badges on posters, as set up on your server. Applies on every device on this profile.";
+      case "ui.title_art": return "Show logo artwork instead of plain text.";
+      case "ui.title_art.all": return sources.get("ui.title_art") === "profile" ? "On: every device on this profile uses this choice." : "Off: only affects this TV. Your other devices keep their own setting.";
+      case "ui.theme_music_enabled":
+      case "ui.theme_music_loop": return "Play a title's theme music while its page is open. Loop repeats it until you leave the page.";
+      case "catalog.hide_unwatched_episode_images":
+      case "catalog.hide_unwatched_episode_overviews": return "Hides spoilers until you start an episode, on every device on this profile.";
+      case "playback.preferred_quality":
+      case "playback.max_bitrate_kbps": return qualityDescription(settingValue("playback.preferred_quality"), settingValue("playback.max_bitrate_kbps"));
+      case "playback.buffering_quality_mode":
+      case "playback-learned-limit": return "What Silo does on Auto when playback keeps buffering. Silo always asks before lowering a quality you picked.";
+      case "playback-connection-speed": return "Measures how fast this TV reaches your server. Auto uses it to choose a quality.";
+      case "playback.audio_language": return "Used to pick a matching audio track when one is available.";
+      case "playback.auto_play_next":
+      case "playback.next_up_prompt_seconds": return "What happens when an episode ends.";
+      case "player.resume_rewind_seconds": return "Skips back when you return to a partly watched title.";
+      case "player.passout_threshold": return "Episodes played in a row before Silo asks if you're still watching.";
+      case "missing-episodes": return "Lists aired episodes that aren't in your library.";
+      case "player.hdr_enabled":
+      case "player.dolby_vision_enabled":
+      case "player.dv_profile7_hdr10_fallback": return "Applies from the next title you start. With HDR off, Silo converts HDR titles to SDR.";
+      case "player.force_hdr_passthrough": return "Sends HDR even when the TV doesn't report it. Turn on only if your TV shows HDR.";
+      case "player.true_black_bars": return "Silo stops drawing the bars around the picture. Try it if they look grey in HDR.";
+      case "reset-playback": return "Goes back to your profile's playback settings here. Settings only for this device return to their defaults.";
+      case "report-problem": return "Opens Hopper's bug report form on your phone, with the version and TV model filled in. Nothing is sent from the TV.";
+      case "diag-debug-logging":
+      case "diag-view-logs":
+      case "diag-export-logs": return "Records app logs and errors on this TV until cleared. Exports are made on the TV, with URLs redacted, and never sent to Silo.";
+      default: return undefined;
+    }
   }
 
   let pane;
@@ -1537,7 +1573,7 @@ export function SettingsScreen({
             data-settings-category={entry.id}
             aria-current={category === entry.id ? "true" : undefined}
             className="settings-category"
-            onFocus={() => setCategory(entry.id)}
+            onFocus={() => { setCategory(entry.id); setFocusedKey(null); }}
             onClick={() => document.querySelector<HTMLElement>(".settings-pane [data-tv-focusable='true']")?.focus()}
           >
             <SettingsGlyph name={entry.id} />
@@ -1554,7 +1590,7 @@ export function SettingsScreen({
         <small className="settings-version">Hopper {clientIdentity.version}</small>
       </nav>
 
-      <section className="settings-pane" aria-label={categories.find(entry => entry.id === category)?.label}>
+      <section className="settings-pane" aria-label={categories.find(entry => entry.id === category)?.label} onFocus={event => setFocusedKey((event.target as HTMLElement).closest("[data-setting-key]")?.getAttribute("data-setting-key") ?? null)} onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setFocusedKey(null); }}>
         <header className="settings-pane-header">
           <span className="settings-pane-tile"><SettingsGlyph name={category} /></span>
           <span>
@@ -1562,8 +1598,12 @@ export function SettingsScreen({
             <p>{categories.find(entry => entry.id === category)?.blurb}</p>
           </span>
         </header>
-        {error && contract ? <p className="settings-error">{error}</p> : null}
-        {pane}
+        <div className="settings-pane-body">
+          {error && contract ? <p className="settings-error">{error}</p> : null}
+          {pane}
+        </div>
+        {/* Android TV's caption bar: the focused row's caption, else the category's description. */}
+        <p className="settings-caption-bar">{captionFor(focusedKey) ?? categories.find(entry => entry.id === category)?.blurb}</p>
       </section>
 
       {showPrivacyPolicy ? (
