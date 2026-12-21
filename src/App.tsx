@@ -51,6 +51,7 @@ import { DeviceLoginScreen } from "./screens/DeviceLoginScreen";
 import { ServerSetupScreen } from "./screens/ServerSetupScreen";
 import { ChangeAccountScreen } from "./screens/ChangeAccountScreen";
 import { lazyScreen } from "./core/lazyScreen";
+import { leavePartyUnlessOwnedBy, watchPartyEnabled } from "./core/watchParty";
 
 // Screens Home doesn't need load the first time they open (#208); see preloadScreens. The screens
 // a launch can open on stay in the main bundle: Home, the profile picker, phone setup, device
@@ -71,6 +72,7 @@ const SeriesScreen = lazyScreen(() => import("./screens/SeriesScreen"), "SeriesS
 const SignupScreen = lazyScreen(() => import("./screens/SignupScreen"), "SignupScreen");
 const FirstRunSetupScreen = lazyScreen(() => import("./screens/FirstRunSetupScreen"), "FirstRunSetupScreen");
 const SettingsScreen = lazyScreen(() => import("./screens/SettingsScreen"), "SettingsScreen");
+const WatchPartyScreen = lazyScreen(() => import("./screens/WatchPartyScreen"), "WatchPartyScreen");
 const LibraryScreen = lazyScreen(() => import("./screens/LibraryScreen"), "LibraryScreen");
 const SectionBrowseScreen = lazyScreen(() => import("./screens/SectionBrowseScreen"), "SectionBrowseScreen");
 
@@ -99,6 +101,8 @@ type DetailRoute =
   | { name: "boxset"; boxSetId: string; libraryId: string; title?: string; back: DetailRoute }
   | { name: "series"; item: SiloItem; selectedEpisode?: SiloItem; castIndex?: number; chainStart?: TitleRoute }
   | { name: "person"; personId?: string; personName: string; back: DetailRoute }
+  /** Watch Party (#329): the hub, or the lobby of the party this TV is in. */
+  | { name: "watch-party"; back: DetailRoute }
   | { name: "player"; item: SiloItem; startPosition?: number; autoAdvanceCount?: number; choices?: PlaybackChoices; returnTo?: { series: SiloItem; selectedEpisode: SiloItem }; back?: DetailRoute; shuffleId?: string; shuffleNext?: SiloItem; shuffleScope?: string; remoteLaunch?: number; borrowed?: BorrowedPlayback };
 
 /** A title's page. `chainStart`: the page a More Like This chain started from (#177). */
@@ -113,6 +117,8 @@ const DEV_SERVER_URL = "/__silo";
 type SavedNavigation = { serverUrl: string; profileId: string; section: AppSection; route: DetailRoute };
 
 function safeBrowsingRoute(route: DetailRoute): DetailRoute {
+  // A party is held in memory only, so a launch never reopens one.
+  if (route.name === "watch-party") return safeBrowsingRoute(route.back);
   if (route.name === "player" && route.back) return route.back;
   if (route.name === "player") {
     return route.returnTo
@@ -246,6 +252,8 @@ export default function App() {
 
   // The automatic speed test (core/bandwidthProbe), so playback starts at the right quality.
   useEffect(() => { if (session?.profileId) scheduleBandwidthProbe(session); }, [session?.serverUrl, session?.profileId]);
+  // A party belongs to one sign-in and profile: signing out or switching leaves it (#329).
+  useEffect(() => { leavePartyUnlessOwnedBy(session?.profileId ? session : null); }, [session?.serverUrl, session?.userId, session?.profileId]);
 
   useEffect(() => {
     if (!session) return;
@@ -694,7 +702,7 @@ export default function App() {
         event.preventDefault();
         return;
       }
-      if (route.name === "person") {
+      if (route.name === "person" || route.name === "watch-party") {
         setRoute(route.back);
         event.preventDefault();
       } else if (route.name !== "main") {
@@ -1268,6 +1276,23 @@ export default function App() {
     );
   }
 
+  if (route.name === "watch-party") {
+    return (
+      <>
+      <WatchPartyScreen
+        key={connectionEpoch}
+        session={session}
+        onBrowse={() => {
+          setSection("home");
+          setRoute({ name: "main" });
+          showAppNotice("Open a title, then choose More → Add to party.");
+        }}
+      />
+      {overlays}
+      </>
+    );
+  }
+
   if (route.name === "person") {
     return (
       <>
@@ -1298,6 +1323,7 @@ export default function App() {
         onShuffle={startShuffle}
         onOpenSimilar={item => openSimilar(route, item)}
         onOpenCollection={openItem}
+        onWatchParty={watchPartyEnabled() ? () => setRoute({ name: "watch-party", back: route }) : undefined}
       />
       {overlays}
       </>
@@ -1336,6 +1362,7 @@ export default function App() {
         onOpenSimilar={item => openSimilar(route, item)}
         onOpen={openItem}
         onOpenBoxSet={(boxSetId, libraryId, title) => openBoxSet(boxSetId, libraryId, title)}
+        onWatchParty={watchPartyEnabled() ? () => setRoute({ name: "watch-party", back: route }) : undefined}
       />
       {overlays}
       </>
@@ -1483,6 +1510,7 @@ export default function App() {
         onProfile={() => setSection("settings")}
         onRequests={() => { setSection("requests"); setRoute({ name: "main" }); }}
         onHistory={() => { setSection("history"); setRoute({ name: "main" }); }}
+        onWatchParty={watchPartyEnabled() ? () => setRoute({ name: "watch-party", back: { name: "main" } }) : undefined}
         onProfiles={() => { setAddingProfile(false); setSection("profiles"); setRoute({ name: "main" }); }}
         onAddProfile={() => { setAddingProfile(true); setSection("profiles"); setRoute({ name: "main" }); }}
         onSignOut={signOut}

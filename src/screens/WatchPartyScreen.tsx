@@ -1,0 +1,490 @@
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import QRCode from "qrcode";
+import { backdropUrl, getCatalogItem } from "../api/silo";
+import { errorStatus, watchPartyUsable, type RoomSnapshot, type WatchPartyCapabilities } from "../api/watchParty";
+import { JoinCodeDialog } from "../components/JoinCodeDialog";
+import { episodeLabel } from "../core/episodeLabel";
+import {
+  currentParty,
+  endParty,
+  hostParty,
+  joinParty,
+  knownCapabilities,
+  lastEnded,
+  leaveParty,
+  partyCapabilities,
+  returnEveryoneToLobby,
+  setGuestPolicy,
+  setLobbyReady,
+  startForEveryone,
+  subscribeParty,
+  type PartyEnded,
+  type PartyState
+} from "../core/watchParty";
+import {
+  avatarIndex,
+  connectionLabel,
+  displayCode,
+  inviteUrl,
+  lobbyBanner,
+  lobbyHero,
+  lobbyHint,
+  managedBySelf,
+  memberName,
+  partyErrorText,
+  presenceSummary,
+  primaryAction,
+  seatOrder,
+  seatState,
+  seatStatus
+} from "../core/watchPartyLobby";
+import type { Session, SiloItem } from "../types";
+
+const BACK_KEYS = ["Escape", "Backspace", "Back", "GoBack", "BrowserBack"];
+const isBack = (event: KeyboardEvent) => BACK_KEYS.includes(event.key) || event.keyCode === 461 || event.keyCode === 10009;
+/** LG remote Play and Play/Pause. */
+const isPlayKey = (event: KeyboardEvent) => event.keyCode === 415 || event.key === "MediaPlay" || event.key === "MediaPlayPause";
+
+function useParty(): PartyState | null {
+  return useSyncExternalStore(subscribeParty, currentParty);
+}
+
+/**
+ * Watch Party (#329): the hub when this TV isn't in a party (start one, or join with a code),
+ * else the party's lobby. Laid out as Android TV's TvWatchPartyHubScreen and
+ * TvWatchPartyLobbyScreen, which follow tvOS. Leaving the screen keeps the party; the
+ * profile menu's Watch Party comes back to it.
+ */
+export function WatchPartyScreen({ session, onBrowse }: {
+  session: Session;
+  /** Back to browsing, to choose a title from its page (More → Add to party). */
+  onBrowse: () => void;
+}) {
+  const party = useParty();
+  const [ended, setEnded] = useState<PartyEnded | null>(lastEnded);
+  useEffect(() => subscribeParty(() => setEnded(lastEnded())), []);
+  if (party) return <PartyLobby key={party.proof.roomId} session={session} party={party} onBrowse={onBrowse} />;
+  return <PartyHub session={session} ended={ended} />;
+}
+
+function PartyHub({ session, ended }: { session: Session; ended: PartyEnded | null }) {
+  const [caps, setCaps] = useState<WatchPartyCapabilities | undefined>(() => knownCapabilities(session));
+  const [checking, setChecking] = useState(!caps);
+  const [probeFailed, setProbeFailed] = useState(false);
+  const [busy, setBusy] = useState<"host" | "join" | null>(null);
+  const [error, setError] = useState("");
+  const [joinOpen, setJoinOpen] = useState(false);
+  const [joinError, setJoinError] = useState("");
+  const hostRef = useRef<HTMLButtonElement>(null);
+  const joinRef = useRef<HTMLButtonElement>(null);
+  const retryRef = useRef<HTMLButtonElement>(null);
+
+  const check = () => {
+    setChecking(true);
+    partyCapabilities(session, true)
+      .then(next => { setCaps(next); setProbeFailed(false); })
+      .catch(() => setProbeFailed(true))
+      .finally(() => setChecking(false));
+  };
+  // Every visit asks again, as Android and tvOS do: the server can turn Watch Party off at any time.
+  useEffect(check, [session]);
+
+  const available = !!caps && watchPartyUsable(caps);
+  const canHost = available && !!caps?.stagedSelection;
+
+  useEffect(() => {
+    if (joinOpen) return;
+    const frame = requestAnimationFrame(() => {
+      if (document.activeElement instanceof HTMLElement && document.activeElement.closest(".party-hub-actions")) return;
+      (canHost ? hostRef.current : available ? joinRef.current : retryRef.current)?.focus();
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [canHost, available, checking, joinOpen]);
+
+  const host = async () => {
+    if (busy || !canHost) return;
+    setBusy("host");
+    setError("");
+    try {
+      await hostParty(session);
+    } catch (cause) {
+      setError(partyErrorText(errorStatus(cause), "Couldn't create the party. Try again."));
+      setBusy(null);
+    }
+  };
+
+  const join = async (code: string) => {
+    if (busy) return;
+    setBusy("join");
+    setJoinError("");
+    try {
+      await joinParty(session, code);
+    } catch (cause) {
+      const status = errorStatus(cause);
+      setJoinError(status === 404 ? "No Watch Party uses that code." : status === 409 ? "That Watch Party has ended." : partyErrorText(status, "Couldn't join. Check the code and try again."));
+      setBusy(null);
+    }
+  };
+
+  let banner: { text: string; warning?: boolean } | null = null;
+  if (error) banner = { text: error, warning: true };
+  else if (checking && !caps) banner = { text: "Checking Watch Party support…" };
+  else if (probeFailed && !caps) banner = { text: "Couldn't check whether this server supports Watch Party.", warning: true };
+  else if (caps && caps.state !== "available") banner = { text: "This server doesn't support Watch Party yet." };
+  else if (caps && !caps.allowed) banner = { text: "Watch Party is not available for this profile on this server." };
+  else if (caps && !available) banner = { text: "This server doesn't support Watch Party yet." };
+
+  return (
+    <main className="watch-party-screen party-hub">
+      <div className="party-hub-pitch">
+        <div className="party-eyebrow">Watch Party</div>
+        <h1>Watch something<br />together</h1>
+        <p>Pick a title, share the code, and everyone's playback stays in step.</p>
+        {ended ? <div className="party-banner">{endedText(ended)}</div> : null}
+        {banner ? <div className={`party-banner ${banner.warning ? "warning" : ""}`} role={banner.warning ? "alert" : undefined}>{banner.text}</div> : null}
+      </div>
+      <div className="party-hub-actions">
+        <div className="party-hub-section">
+          <div className="party-eyebrow">Host</div>
+          {available && !canHost ? <p className="party-caption">This server can't host a Watch Party. You can still join one.</p> : (
+            <button ref={hostRef} type="button" data-tv-focusable="true" className="tv-button party-hub-button" aria-disabled={!canHost || !!busy} onClick={() => void host()}>
+              {busy === "host" ? "Starting your party…" : "Start a party"}
+            </button>
+          )}
+        </div>
+        <div className="party-hub-section">
+          <div className="party-eyebrow">Join</div>
+          <button ref={joinRef} type="button" data-tv-focusable="true" className="tv-button secondary party-hub-button" aria-disabled={!available || !!busy}
+            onClick={() => { if (available && !busy) { setJoinError(""); setJoinOpen(true); } }}>Join with a code</button>
+          {!available ? (
+            <button ref={retryRef} type="button" data-tv-focusable="true" className="tv-button secondary party-hub-button" aria-disabled={checking} onClick={() => { if (!checking) check(); }}>Check again</button>
+          ) : null}
+        </div>
+      </div>
+      {joinOpen ? (
+        <JoinCodeDialog busy={busy === "join"} error={joinError} onJoin={code => void join(code)}
+          onClose={() => { setJoinOpen(false); setJoinError(""); requestAnimationFrame(() => joinRef.current?.focus()); }} />
+      ) : null}
+    </main>
+  );
+}
+
+function endedText(ended: PartyEnded): string {
+  if (ended.reason === "replaced") return "This profile joined the Watch Party on another device.";
+  if (ended.reason === "lost") return "Lost connection to the party.";
+  return "The Watch Party has ended.";
+}
+
+type Modal = null | "options" | "invite" | "confirm-end" | "confirm-leave";
+
+function PartyLobby({ session, party, onBrowse }: { session: Session; party: PartyState; onBrowse: () => void }) {
+  const room = party.room;
+  const caps = knownCapabilities(session);
+  const [staged, setStaged] = useState<SiloItem | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [modal, setModal] = useState<Modal>(null);
+  const opener = useRef<HTMLElement | null>(null);
+  const primaryRef = useRef<HTMLButtonElement>(null);
+
+  // The capability document decides what the lobby offers; read it if this sign-in hasn't yet.
+  const [, setCapsLoaded] = useState(0);
+  useEffect(() => {
+    if (caps) return;
+    partyCapabilities(session).then(() => setCapsLoaded(count => count + 1)).catch(() => undefined);
+  }, [session, caps]);
+
+  useEffect(() => {
+    const id = room.selectedContentId;
+    if (!id) { setStaged(null); return; }
+    let alive = true;
+    getCatalogItem(session, id, room.selectedLibraryId)
+      .then(item => { if (alive) setStaged(item); })
+      .catch(() => { if (alive) setStaged(null); });
+    return () => { alive = false; };
+  }, [session, room.selectedContentId, room.selectedLibraryId]);
+
+  const primary = primaryAction(room, caps);
+  const connected = party.connection === "open";
+  const reconnecting = party.connection === "reconnecting";
+  const manages = managedBySelf(room);
+
+  // Entry focus goes to the one action that matters now, and follows it when it changes
+  // while the viewer is still on the old one (a pick lands, the capability read answers).
+  const primaryKind = primary.kind;
+  useEffect(() => {
+    if (modal) return;
+    const frame = requestAnimationFrame(() => {
+      const active = document.activeElement;
+      const inLobby = active instanceof HTMLElement && active.closest(".party-lobby") && active !== document.body;
+      if (inLobby && !active.classList.contains("party-primary")) return;
+      (primaryRef.current ?? document.querySelector<HTMLElement>(".party-lobby [data-tv-focusable='true']"))?.focus();
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [primaryKind, modal]);
+
+  const run = async (action: () => Promise<void>, fallback: string) => {
+    if (busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      await action();
+    } catch (cause) {
+      setError(partyErrorText(errorStatus(cause), fallback));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const onPrimary = () => {
+    switch (primary.kind) {
+      case "start": void run(startForEveryone, "Couldn't start. Check the room and try again."); break;
+      case "choose-title": onBrowse(); break;
+      case "ready": if (!setLobbyReady(!primary.isReady)) setError("Couldn't reach the party. Try again in a moment."); break;
+      default: break;
+    }
+  };
+
+  // The remote's Play starts when Start is showing, as on Android TV.
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (modal || !isPlayKey(event) || primary.kind !== "start") return;
+      event.preventDefault();
+      onPrimary();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  });
+
+  const openModal = (next: Modal) => {
+    opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    setModal(next);
+  };
+  const closeModal = () => {
+    setModal(null);
+    const back = opener.current;
+    requestAnimationFrame(() => back?.focus());
+  };
+
+  const hero = lobbyHero(room);
+  const hint = lobbyHint(room);
+  const dot = connectionLabel(room, connected, reconnecting);
+  const banner = error || party.notice || lobbyBanner(room, reconnecting);
+  const title = hero.title ?? staged?.Name ?? "Loading title…";
+  const backdrop = staged ? backdropUrl(session, staged) : "";
+
+  return (
+    <main className="watch-party-screen party-lobby">
+      {backdrop ? <img className="party-backdrop" src={backdrop} alt="" /> : null}
+      <div className="party-lobby-shade" />
+      <header className="party-lobby-header">
+        <span className="party-lobby-name">Watch Party</span>
+        <span className={`party-dot ${dot.tone}`}><i aria-hidden="true" />{dot.text}</span>
+        <span className="party-header-spacer" />
+        <button type="button" data-tv-focusable="true" className="party-code-pill" aria-label={`Party code ${displayCode(room.code)}. Invite friends`}
+          onClick={() => openModal("invite")}>{displayCode(room.code)}</button>
+        <button type="button" data-tv-focusable="true" className="party-options-button" aria-label="Party options" onClick={() => openModal("options")}>···</button>
+      </header>
+      <section className="party-lobby-hero">
+        <div className="party-eyebrow">{hero.eyebrow}</div>
+        <h1 className={staged || hero.title ? "" : "loading"}>{title}</h1>
+        {room.selectedContentId && staged ? <div className="party-facts">{facts(staged)}</div> : null}
+        {room.selectedContentId && hero.supporting ? <div className="party-caption">{hero.supporting}</div> : null}
+        {!room.selectedContentId && hero.supporting ? <p className="party-caption">{hero.supporting}</p> : null}
+        {room.selectedContentId && staged?.Overview ? <p className="party-overview">{staged.Overview}</p> : null}
+        {room.phase === "playing" ? <div className="party-banner">The party is playing. Playing together on this TV isn't ready yet.</div> : null}
+        {banner ? <div className="party-banner warning" role="alert">{banner}</div> : null}
+      </section>
+      <footer className="party-lobby-footer">
+        <div className="party-seats">
+          <div className="party-seats-label">Here now <span>· {presenceSummary(room.members, room.phase)}</span></div>
+          <div className="party-seat-row">
+            {seatOrder(room.members).map(member => {
+              const state = seatState(member, room.phase);
+              const status = seatStatus(state);
+              return (
+                <div key={`${member.userId}:${member.profileId}`} className={`party-seat ${state}`}>
+                  <span className={`party-avatar tone-${avatarIndex(member, 6)}`} aria-hidden="true">{memberName(member).slice(0, 1).toUpperCase()}</span>
+                  <span className="party-seat-name">{member.isSelf ? `${memberName(member)} (you)` : memberName(member)}</span>
+                  {member.isHost ? <span className="party-seat-tag">HOST</span> : status ? <span className="party-seat-status">{status}</span> : null}
+                </div>
+              );
+            })}
+            <button type="button" data-tv-focusable="true" className="party-seat invite" onClick={() => openModal("invite")}>
+              <span className="party-avatar" aria-hidden="true">+</span>
+              <span className="party-seat-name">Invite</span>
+            </button>
+          </div>
+        </div>
+        <div className="party-lobby-actions">
+          <PrimaryButton kind={primary.kind} isReady={primary.kind === "ready" && primary.isReady}
+            disabled={busy || (primary.kind === "start" && !connected)} buttonRef={primaryRef} onClick={onPrimary} />
+          {hint ? <div className="party-hint">{hint}</div> : null}
+        </div>
+      </footer>
+      {modal === "options" ? (
+        <OptionsDialog room={room} caps={caps} busy={busy} onClose={closeModal}
+          onPolicy={(policy) => void run(() => setGuestPolicy(policy, policy === "guest_play_pause" ? room.guestsCanSeek : undefined), "Couldn't change who can play and pause.")}
+          onReturnToLobby={() => { setModal(null); void run(returnEveryoneToLobby, "Couldn't return everyone to the lobby."); }}
+          onEnd={() => setModal("confirm-end")}
+          onLeave={() => { if (manages) setModal("confirm-leave"); else leaveParty(); }} />
+      ) : null}
+      {modal === "invite" ? <InviteDialog session={session} room={room} canShareLink={manages} onClose={closeModal} /> : null}
+      {modal === "confirm-end" ? (
+        <ConfirmDialog title="End this party for everyone?" body="Everyone leaves the party." confirm="End party" onCancel={closeModal}
+          onConfirm={() => { setModal(null); void endParty().catch(() => undefined); }} />
+      ) : null}
+      {modal === "confirm-leave" ? (
+        <ConfirmDialog title="Leave the party?" body="The party ends two minutes after you leave unless you rejoin." confirm="Leave party" onCancel={closeModal}
+          onConfirm={() => { setModal(null); leaveParty(); }} />
+      ) : null}
+    </main>
+  );
+}
+
+function PrimaryButton({ kind, isReady, disabled, buttonRef, onClick }: {
+  kind: ReturnType<typeof primaryAction>["kind"];
+  isReady: boolean;
+  disabled: boolean;
+  buttonRef: React.RefObject<HTMLButtonElement | null>;
+  onClick: () => void;
+}) {
+  let label: string | null = null;
+  if (kind === "start") label = "Start for everyone";
+  else if (kind === "choose-title") label = "Choose a title";
+  else if (kind === "ready") label = isReady ? "Ready ✓" : "I'm ready";
+  else if (kind === "waiting-for-votes") label = "Waiting for votes";
+  if (!label) return null;
+  return (
+    <button ref={buttonRef} type="button" data-tv-focusable="true" className={`tv-button party-primary ${kind === "ready" && isReady ? "secondary" : ""}`}
+      aria-disabled={disabled || kind === "waiting-for-votes"} onClick={() => { if (!disabled) onClick(); }}>{label}</button>
+  );
+}
+
+function facts(item: SiloItem): string {
+  const parts: string[] = [];
+  if (item.Type === "Episode" && item.SeriesName) parts.push(item.SeriesName);
+  if (item.Type === "Episode" && item.ParentIndexNumber != null && item.IndexNumber != null) parts.push(episodeLabel(item.EpisodeLabels, item.AirDate, `S${item.ParentIndexNumber}:E${item.IndexNumber}`));
+  if (item.ProductionYear) parts.push(String(item.ProductionYear));
+  const minutes = item.RunTimeTicks ? Math.round(item.RunTimeTicks / 600_000_000) : 0;
+  if (minutes) parts.push(minutes >= 60 ? `${Math.floor(minutes / 60)}h ${minutes % 60}m` : `${minutes}m`);
+  return parts.join(" · ");
+}
+
+/** A modal's Back: closes it, before the app's own Back handler sees the key. */
+function useModalBack(onBack: () => void) {
+  const latest = useRef(onBack);
+  latest.current = onBack;
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (!isBack(event)) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      latest.current();
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, []);
+}
+
+function useFirstFocus(ref: React.RefObject<HTMLElement | null>) {
+  useEffect(() => {
+    const frame = requestAnimationFrame(() => ref.current?.focus());
+    return () => cancelAnimationFrame(frame);
+  }, [ref]);
+}
+
+function OptionsDialog({ room, caps, busy, onClose, onPolicy, onReturnToLobby, onEnd, onLeave }: {
+  room: RoomSnapshot;
+  caps: WatchPartyCapabilities | undefined;
+  busy: boolean;
+  onClose: () => void;
+  onPolicy: (policy: RoomSnapshot["guestControlPolicy"]) => void;
+  onReturnToLobby: () => void;
+  onEnd: () => void;
+  onLeave: () => void;
+}) {
+  const first = useRef<HTMLButtonElement>(null);
+  useModalBack(onClose);
+  useFirstFocus(first);
+  const manages = managedBySelf(room);
+  const policyRows: Array<[RoomSnapshot["guestControlPolicy"], string]> = [["host_only", "Host only"], ["guest_play_pause", "Host and guests"]];
+  return (
+    <div className="details-more-scrim" data-modal="true" onClick={onClose}>
+      <div className="details-more party-options" role="dialog" aria-label="Party options" onClick={event => event.stopPropagation()}>
+        <h2>Party options</h2>
+        {manages ? <>
+          <div className="party-options-label">Play &amp; pause</div>
+          {policyRows.map(([policy, label], index) => (
+            <button key={policy} ref={index === 0 ? first : undefined} type="button" data-tv-focusable="true" aria-pressed={room.guestControlPolicy === policy}
+              className={`browse-panel-row ${room.guestControlPolicy === policy ? "selected" : ""}`} aria-disabled={busy}
+              onClick={() => { if (!busy && room.guestControlPolicy !== policy) onPolicy(policy); }}>
+              <span>{label}</span>{room.guestControlPolicy === policy ? <span className="browse-panel-check" aria-hidden="true">✓</span> : null}
+            </button>
+          ))}
+          {room.phase === "playing" && caps?.stopPlayback ? (
+            <button type="button" data-tv-focusable="true" className="browse-panel-row" aria-disabled={busy} onClick={() => { if (!busy) onReturnToLobby(); }}><span>Return everyone to lobby</span></button>
+          ) : null}
+          <button type="button" data-tv-focusable="true" className="browse-panel-row destructive" onClick={onEnd}><span>End party for everyone</span></button>
+        </> : null}
+        <button ref={manages ? undefined : first} type="button" data-tv-focusable="true" className="browse-panel-row destructive" onClick={onLeave}><span>Leave party</span></button>
+        <button type="button" data-tv-focusable="true" className="browse-panel-row" onClick={onClose}><span>Close</span></button>
+      </div>
+    </div>
+  );
+}
+
+function InviteDialog({ session, room, canShareLink, onClose }: { session: Session; room: RoomSnapshot; canShareLink: boolean; onClose: () => void }) {
+  const close = useRef<HTMLButtonElement>(null);
+  const [qr, setQr] = useState("");
+  useModalBack(onClose);
+  useFirstFocus(close);
+  const link = canShareLink ? inviteUrl(session.serverUrl, room.invitePath) : "";
+  useEffect(() => {
+    if (!link) return;
+    let alive = true;
+    QRCode.toDataURL(link, { width: 320, margin: 2, errorCorrectionLevel: "M" })
+      .then(url => { if (alive) setQr(url); })
+      .catch(() => undefined);
+    return () => { alive = false; };
+  }, [link]);
+  return (
+    <div className="details-more-scrim" data-modal="true" onClick={onClose}>
+      <div className="details-more party-invite" role="dialog" aria-label="Invite friends" onClick={event => event.stopPropagation()}>
+        <div className="party-invite-copy">
+          <div className="party-eyebrow">Invite friends</div>
+          <h2>Join with this code</h2>
+          <div className="party-invite-code">{displayCode(room.code)}</div>
+          <p className="party-caption">Anyone with a profile on this Silo server can enter it from Watch Party.</p>
+          {qr ? <p className="party-caption">Or scan to open the invitation on a phone.</p> : null}
+          <button ref={close} type="button" data-tv-focusable="true" className="tv-button secondary compact" onClick={onClose}>Close</button>
+        </div>
+        {qr ? <img className="party-invite-qr" src={qr} alt="Scan to join this party" /> : null}
+      </div>
+    </div>
+  );
+}
+
+function ConfirmDialog({ title, body, confirm, onConfirm, onCancel }: {
+  title: string;
+  body: string;
+  confirm: string;
+  onConfirm: () => void;
+  onCancel: () => void;
+}) {
+  const cancelRef = useRef<HTMLButtonElement>(null);
+  useModalBack(onCancel);
+  useFirstFocus(cancelRef);
+  return (
+    <div className="details-more-scrim" data-modal="true" onClick={onCancel}>
+      <div className="details-more party-confirm" role="alertdialog" aria-label={title} onClick={event => event.stopPropagation()}>
+        <h2>{title}</h2>
+        <p className="party-caption">{body}</p>
+        <div className="party-confirm-actions">
+          <button ref={cancelRef} type="button" data-tv-focusable="true" className="tv-button secondary compact" onClick={onCancel}>Cancel</button>
+          <button type="button" data-tv-focusable="true" className="tv-button compact destructive" onClick={onConfirm}>{confirm}</button>
+        </div>
+      </div>
+    </div>
+  );
+}
