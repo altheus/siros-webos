@@ -351,6 +351,7 @@ export function SeriesScreen({ session, series, initialEpisode, onPlayEpisode, o
   const displayDetail = lastDetailRef.current;
   useEffect(() => setChoices({}), [target?.Id]);
   const logo = mediaLogoUrl(session, show);
+  useEffect(() => setLogoFailed(false), [logo]);
   const seasonCount = show.SeasonCount ?? seasons.filter(season => seasonNumber(season) > 0).length;
   /** The series' own description: Android TV's translateDescription, as on Details. */
   async function translateSeries() {

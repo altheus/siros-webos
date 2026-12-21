@@ -878,6 +878,29 @@ export async function getSetupStatus(serverUrl: string): Promise<boolean> {
   return data.needs_setup === true;
 }
 
+const JELLYFIN_CHECK_MS = 3_000;
+
+/**
+ * True when the address is Silo's Jellyfin-compatible API rather than the server itself (#328): its
+ * listener answers the native routes with a 404 problem document that says so. A server from before
+ * that says nothing, and neither does one that can't be reached: false, and sign-in goes on as usual.
+ * (Android also asks a Jellyfin route there, which Hopper never calls.)
+ */
+export async function isJellyfinAddress(serverUrl: string): Promise<boolean> {
+  const controller = new AbortController();
+  const timeout = window.setTimeout(() => controller.abort(), JELLYFIN_CHECK_MS);
+  try {
+    const response = await fetch(apiUrl(serverUrl, "/system/info", "v2"), { headers: { Accept: "application/json" }, cache: "no-store", signal: controller.signal });
+    if (response.status !== 404) return false;
+    const problem = await response.json() as { type?: string; code?: string };
+    return problem.code === "jellyfin_compat_endpoint" || String(problem.type).endsWith("/jellyfin_compat_endpoint");
+  } catch {
+    return false;
+  } finally {
+    window.clearTimeout(timeout);
+  }
+}
+
 /** Message from a failed account-creation response (setup or sign-up), or "" when it carries none. */
 async function accountErrorMessage(response: Response): Promise<string> {
   const body = await response.text().catch(() => "");
