@@ -30,6 +30,7 @@ import { versionLabel } from "../core/appVersion";
 import { SettingsGlyph } from "../components/icons";
 import { isChildProfile } from "../api/diagnostics";
 import { clearClientLogs, exportClientLogs, getClientLogCount, getClientLogEntries, isDebugLoggingEnabled, setDebugLoggingEnabled } from "../core/clientLogs";
+import { LicensesDialog } from "../components/LicensesDialog";
 import { LoadingState } from "../components/LoadingState";
 import { TvButton } from "../components/TvButton";
 import type { Account, ServerEntry, Session } from "../types";
@@ -449,6 +450,7 @@ export function SettingsScreen({
   const [qrLink, setQrLink] = useState<QrLink | null>(null);
   const [linkQr, setLinkQr] = useState("");
   const [showAcknowledgements, setShowAcknowledgements] = useState(false);
+  const [showLicenses, setShowLicenses] = useState(false);
   const [showReport, setShowReport] = useState(false);
   // Whether the code carries the playback summary. GitHub receives what the link carries as soon as
   // the phone opens it, so the viewer chooses here, before scanning (#269).
@@ -1798,7 +1800,7 @@ export function SettingsScreen({
         }}>
           <div className="details-more settings-acknowledgements" role="dialog" aria-label="Acknowledgements and open-source licenses" onClick={event => event.stopPropagation()}>
             <h2>Acknowledgements</h2>
-            {/* Short enough to show whole, so Done is the only focus stop: nothing has to scroll. */}
+            {/* Short enough to show whole, so its buttons are the only focus stops: nothing has to scroll. */}
             <div className="settings-acknowledgements-body">
               <h3>Services</h3>
               <div className="settings-credits">
@@ -1814,10 +1816,18 @@ export function SettingsScreen({
               <h3>Open Source</h3>
               <p>Hopper is free software under the GNU Affero General Public License. Its source code is at {SOURCE_CODE_URL}.</p>
             </div>
-            <TvButton autoFocus onClick={() => { setShowAcknowledgements(false); refocus("acknowledgements"); }}>Done</TvButton>
+            <div className="settings-acknowledgements-actions">
+              <TvButton autoFocus className="secondary" onClick={() => { setShowAcknowledgements(false); refocus("acknowledgements"); }}>Done</TvButton>
+              <TvButton className="secondary" onClick={() => setShowLicenses(true)}>Open Source Licenses</TvButton>
+            </div>
           </div>
         </div>
       ) : null}
+
+      {showLicenses ? <LicensesDialog onClose={() => {
+        setShowLicenses(false);
+        requestAnimationFrame(() => document.querySelector<HTMLElement>(".settings-acknowledgements-actions button:last-child")?.focus());
+      }} /> : null}
 
       {showReport ? (
         <div className="details-more-scrim" data-modal="true" onClick={() => { setShowReport(false); refocus("report-problem"); }} onKeyDown={event => {

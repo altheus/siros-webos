@@ -117,6 +117,6 @@ Hopper is free software, licensed under the [GNU Affero General Public License v
 
 The licence covers the code, not the brand. The Hopper™ name, mark and artwork are reserved. Forks you distribute need their own name and icon, and publishing to an app store as Hopper needs permission. See [TRADEMARK.md](TRADEMARK.md).
 
-The bundled Inter fonts are under the SIL Open Font License (`public/fonts/OFL.txt`).
+The bundled Inter fonts are under the SIL Open Font License (`public/fonts/OFL.txt`). Each build lists the licences of the third-party code in it: in the app under Settings → Support & About → Acknowledgements, and in the package's `licenses.txt`.
 
 The Silo name and logo are trademarks of Silo Media L.L.C. They are not part of this project.

@@ -5,6 +5,7 @@ import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import { resolveBuildVersion } from "./src/platform/buildVersion";
 import { classicScriptsHtml } from "./src/platform/classicScripts";
+import { licensesText, readLicenses, unlistedPackages } from "./scripts/licenses.mjs";
 import { flexGapFallback } from "./src/platform/flexGapFallback";
 
 /**
@@ -74,6 +75,19 @@ export default defineConfig({
       transformIndexHtml: {
         order: "post",
         handler: html => classicScriptsHtml(html, readFileSync(resolve(__dirname, "node_modules/systemjs/dist/s.min.js"), "utf8"))
+      }
+    },
+    {
+      // The licences of the bundled third-party code (#388): `virtual:licenses` for the app's
+      // Licenses dialog and licenses.txt in the IPK. A bundled package that isn't listed in
+      // scripts/licenses.mjs fails the build.
+      name: "hopper-licenses",
+      resolveId: id => id === "virtual:licenses" ? "\0virtual:licenses" : undefined,
+      load: id => id === "\0virtual:licenses" ? `export default ${JSON.stringify(readLicenses(__dirname))};` : undefined,
+      generateBundle(_options, bundle) {
+        const missing = unlistedPackages(Object.values(bundle).flatMap(file => file.type === "chunk" ? Object.keys(file.modules) : []));
+        if (missing.length) this.error(`add to BUNDLED_PACKAGES in scripts/licenses.mjs: ${missing.join(", ")}`);
+        this.emitFile({ type: "asset", fileName: "licenses.txt", source: licensesText(readLicenses(__dirname)) });
       }
     },
     {

@@ -5026,7 +5026,7 @@ body {
 /* #334: Android TV's Acknowledgements dialog, in two columns so it shows whole and Done is its one focus stop. */
 .settings-acknowledgements { width: 1320px; max-width: 90vw; padding: 36px !important; display: grid; gap: 20px; }
 .settings-acknowledgements h2 { margin: 0; font-size: 2.625rem; line-height: 50px; }
-.settings-acknowledgements .tv-button { justify-self: start; }
+.settings-acknowledgements-actions { display: flex; gap: 16px; }
 .settings-acknowledgements-body h3 { margin: 12px 0 8px; font-size: 1.25rem; letter-spacing: 2px; text-transform: uppercase; color: rgba(255,255,255,.62); }
 .settings-credits { display: grid; grid-template-columns: 1fr 1fr; column-gap: 40px; }
 .settings-credit { margin-bottom: 16px; }
@@ -5683,6 +5683,17 @@ html[data-poster-size="large"] .rail-track.wide-rail { grid-auto-columns: clamp(
   font-size: 1.5rem;
   line-height: 1.5;
   white-space: pre-line;
+}
+
+.licenses-dialog h3 { margin: 28px 0 10px; font-size: 1.5rem; line-height: 1.3; }
+.licenses-dialog pre {
+  margin: 0;
+  color: rgba(244,244,242,.8);
+  font-family: inherit;
+  font-size: 1.25rem;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 /* Series: every part of the hero keeps its height whichever episode has focus, so the season
