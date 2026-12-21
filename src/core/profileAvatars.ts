@@ -47,7 +47,7 @@ function onServer(serverUrl: string, value: string) {
 /** What shows where there is no picture: an emoji avatar, else the name's first letter. */
 export function profileAvatarText(avatar: string | null | undefined, name: string): string {
   const ref = avatar?.trim() ?? "";
-  return ref && !isImageRef(ref) ? ref : name.trim().slice(0, 1).toUpperCase() || "?";
+  return ref && !isImageRef(ref) ? ref : (Array.from(name.trim())[0] ?? "?").toUpperCase();
 }
 
 /**

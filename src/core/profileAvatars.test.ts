@@ -26,6 +26,7 @@ describe("profileAvatarText", () => {
     expect(profileAvatarText("🦊", "Will")).toBe("🦊");
     expect(profileAvatarText("preset:dicebear:fun-emoji:x", "will")).toBe("W");
     expect(profileAvatarText("upload:a/b", "")).toBe("?");
+    expect(profileAvatarText(null, "🦊 Fox")).toBe("🦊");
   });
 });
 
