@@ -107,7 +107,7 @@ export function titleFacts(item: SiloItem, seasonCount?: number): HeroFacts {
 export function seriesEpisodeFacts(episode: SiloItem, showRatings: DisplayRating[]): HeroFacts {
   const facts = [abbreviatedDate(episode.AirDate ?? episode.ReleaseDate), runtimeText(episode.RuntimeMinutes)].filter(Boolean);
   const count = episodeCount(episode);
-  if (count) facts.push(`${count} episodes`);
+  if (count && count > 1) facts.push(`${count} episodes`);
   const end = rangeEnd(episode);
   const sources = [
     seasonLabel(episode.ParentIndexNumber),
