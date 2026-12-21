@@ -6087,3 +6087,33 @@ html[data-poster-size="large"] .rail-track.wide-rail { grid-auto-columns: clamp(
 .party-vote-badge b { font: calc(700 + var(--font-weight-boost)) 1.25rem/1 ui-monospace, Menlo, monospace; }
 .party-vote-badge.leader { border-color: transparent; background: #fff; color: #000; }
 .party-vote-mark { position: absolute; top: 6px; right: 6px; display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: var(--server-accent, #3ccf7a); color: #000; font-size: 1rem; font-weight: 800; }
+
+/* Watch Party status over the player (#329): top centre, never focusable (Android TV's TvWatchPartyStatusOverlay). */
+.party-player-status {
+  position: absolute;
+  top: 40px;
+  left: 0;
+  right: 0;
+  z-index: 6;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+  pointer-events: none;
+}
+.party-player-notice {
+  max-width: 1120px;
+  padding: 20px 40px;
+  border-radius: 32px;
+  background: rgba(0, 0, 0, .72);
+  color: #fff;
+  text-align: center;
+}
+.party-player-notice strong,
+.party-player-notice span {
+  display: block;
+  font-size: 32px;
+  font-weight: 500;
+  line-height: 44px;
+}
+.party-player-notice span { font-size: 28px; font-weight: 400; color: rgba(255, 255, 255, .7); }

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import QRCode from "qrcode";
 import { backdropUrl, getCatalogItem } from "../api/silo";
+import { serverPlaybackFeatures, WATCH_PARTY_PLAYBACK_FEATURES } from "../api/playback";
 import { errorStatus, watchPartyUsable, type RoomSnapshot, type SelectionMode, type Suggestion, type WatchPartyCapabilities } from "../api/watchParty";
 import { JoinCodeDialog } from "../components/JoinCodeDialog";
 import { placeRailItem } from "../navigation/spatial";
@@ -66,11 +67,14 @@ function useParty(): PartyState | null {
  * TvWatchPartyLobbyScreen, which follow tvOS. Leaving the screen keeps the party; the
  * profile menu's Watch Party comes back to it.
  */
-export function WatchPartyScreen({ session }: { session: Session }) {
+/** What opening the party's player needs: the room's title, and the room as it was then. */
+export type PartyWatch = { item: SiloItem; room: RoomSnapshot };
+
+export function WatchPartyScreen({ session, onWatch }: { session: Session; onWatch: (watch: PartyWatch) => void }) {
   const party = useParty();
   const [ended, setEnded] = useState<PartyEnded | null>(lastEnded);
   useEffect(() => subscribeParty(() => setEnded(lastEnded())), []);
-  if (party) return <PartyLobby key={party.proof.roomId} session={session} party={party} />;
+  if (party) return <PartyLobby key={party.proof.roomId} session={session} party={party} onWatch={onWatch} />;
   return <PartyHub session={session} ended={ended} />;
 }
 
@@ -184,7 +188,7 @@ function endedText(ended: PartyEnded): string {
 
 type Modal = null | "options" | "invite" | "confirm-end" | "confirm-leave";
 
-function PartyLobby({ session, party }: { session: Session; party: PartyState }) {
+function PartyLobby({ session, party, onWatch }: { session: Session; party: PartyState; onWatch: (watch: PartyWatch) => void }) {
   const room = party.room;
   const caps = knownCapabilities(session);
   const [staged, setStaged] = useState<SiloItem | null>(null);
@@ -213,6 +217,35 @@ function PartyLobby({ session, party }: { session: Session; party: PartyState })
       .catch(() => { if (alive) setStaged(null); });
     return () => { alive = false; };
   }, [session, room.selectedContentId, room.selectedLibraryId]);
+
+  // Into the party's player (#329), once the server can keep everyone together on one file.
+  const watch = async () => {
+    const current = currentParty()?.room ?? room;
+    if (current.phase !== "playing" || !current.selectedContentId || !current.selectedFileId) return;
+    try {
+      const features = await serverPlaybackFeatures(session);
+      if (!WATCH_PARTY_PLAYBACK_FEATURES.every(feature => features.includes(feature))) {
+        setError("This Silo server can't keep a Watch Party in sync on this TV. Update the server to watch together.");
+        return;
+      }
+      const item = staged?.Id === current.selectedContentId ? staged : await getCatalogItem(session, current.selectedContentId, current.selectedLibraryId);
+      const latest = currentParty()?.room;
+      if (!latest || latest.phase !== "playing" || latest.selectedContentId !== current.selectedContentId) return;
+      onWatch({ item, room: latest });
+    } catch {
+      setError("Couldn't open the party's title. Try again.");
+    }
+  };
+  const watchRef = useRef(watch);
+  watchRef.current = watch;
+  // When the room starts playing, or moves to another title while playing, everyone goes to the
+  // player, as on Android TV. Opening the lobby while it plays (Back from the player) doesn't.
+  const seen = useRef({ phase: room.phase, revision: room.selectionRevision });
+  useEffect(() => {
+    const before = seen.current;
+    seen.current = { phase: room.phase, revision: room.selectionRevision };
+    if (room.phase === "playing" && (before.phase !== "playing" || before.revision !== room.selectionRevision)) void watchRef.current();
+  }, [room.phase, room.selectionRevision]);
 
   const suggestions = party.suggestions;
   const primary = primaryAction(room, caps, suggestions);
@@ -270,6 +303,7 @@ function PartyLobby({ session, party }: { session: Session; party: PartyState })
         if (winner) void run(() => startSuggestion(winner), `Couldn't start ${winner.title}.`);
         else void run(startForEveryone, "Couldn't start. Check the room and try again.");
         break;
+      case "return-to-playback": void watch(); break;
       case "choose-title": openPicker("stage"); break;
       case "waiting-for-votes": if (rights.canSuggest) openPicker("suggest"); break;
       case "ready": if (!setLobbyReady(!primary.isReady)) setError("Couldn't reach the party. Try again in a moment."); break;
@@ -402,7 +436,6 @@ function PartyLobby({ session, party }: { session: Session; party: PartyState })
         {showsTitle && hero.supporting ? <div className="party-caption">{hero.supporting}</div> : null}
         {!showsTitle && hero.supporting ? <p className="party-caption">{hero.supporting}</p> : null}
         {showsTitle && staged?.Overview ? <p className="party-overview">{staged.Overview}</p> : null}
-        {room.phase === "playing" ? <div className="party-banner">The party is playing. Playing together on this TV isn't ready yet.</div> : null}
         {banner ? <div className="party-banner warning" role="alert">{banner}</div> : null}
       </section>
       {voting ? (
@@ -487,7 +520,8 @@ function PrimaryButton({ kind, isReady, hasSelection, winnerTitle, disabled, but
   onClick: () => void;
 }) {
   let label: string | null = null;
-  if (kind === "start") label = winnerTitle ? `Start ${winnerTitle}` : "Start for everyone";
+  if (kind === "return-to-playback") label = "Return to playback";
+  else if (kind === "start") label = winnerTitle ? `Start ${winnerTitle}` : "Start for everyone";
   else if (kind === "choose-title") label = hasSelection ? "Change title" : "Choose a title";
   else if (kind === "ready") label = isReady ? "Ready ✓" : "I'm ready";
   // A vote room's host with no leader yet gets the way to put a title forward.

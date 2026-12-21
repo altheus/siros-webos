@@ -8,7 +8,11 @@ import { noteCadence, notePlan, notePlaybackEvent } from "../core/playbackSummar
 import { frameRateLabel, nextCadence, NO_CADENCE, type Cadence } from "../core/frameRate";
 import { nextSeekStep, type SeekStep } from "../core/seekLanding";
 import { decideSeek, mountedFileRange } from "../core/seekPolicy";
-import { allowDirectPlay, isAudioOnlyFile, pickedQualityCap, pickedQualityOf, startCapKbps, type PickedQuality, recoveryFeatureOn, planSummaryDiagnostics, reportPlanSummary, type ReportedPlan, degradationCodes, elementAudioTrack, playingFileId, playingVersion, syncProgress, isDirectPlay, allowDolbyAudio, playbackServerEnd, playbackServerEndNotice, setBufferingQualityMode, selectPlaybackVersion, getMarkers, isDolbyAudio, getTrickplay, getWatchDetail, prefetchWatchDetail, playbackUrl, replanPlaybackV3, reportProgress, saveAudioPreference, saveSubtitlePreference, startPlaybackV3, startQuality, stopPlayback, stopPlaybackKeepalive, type AudioTrack, type FileMarkers, subtitleUnplayable, type PlaybackChoices, type PlaybackFailure, type PlaybackPlan, type Quality, type SubtitleInventory, type Trickplay, type WatchDetail } from "../api/playback";
+import { allowDirectPlay, pinMediaFile, PlaybackRefused, serverPlaybackFeatures, isAudioOnlyFile, pickedQualityCap, pickedQualityOf, startCapKbps, type PickedQuality, recoveryFeatureOn, planSummaryDiagnostics, reportPlanSummary, type ReportedPlan, degradationCodes, elementAudioTrack, playingFileId, playingVersion, syncProgress, isDirectPlay, allowDolbyAudio, playbackServerEnd, playbackServerEndNotice, setBufferingQualityMode, selectPlaybackVersion, getMarkers, isDolbyAudio, getTrickplay, getWatchDetail, prefetchWatchDetail, playbackUrl, replanPlaybackV3, reportProgress, saveAudioPreference, saveSubtitlePreference, startPlaybackV3, startQuality, stopPlayback, stopPlaybackKeepalive, type AudioTrack, type FileMarkers, subtitleUnplayable, type PlaybackChoices, type PlaybackFailure, type PlaybackPlan, type Quality, type SubtitleInventory, type Trickplay, type WatchDetail } from "../api/playback";
+import { usePartyBinding, type PartyExit, type PartyPlayback } from "./playerWatchParty";
+import { IDLE_OBSERVATION, roomTransportAuthorized, type RoomPlayerObservation } from "../core/roomPlaybackBinding";
+import { currentParty, requestSourceFallback } from "../core/watchParty";
+import type { RoomSnapshot } from "../api/watchParty";
 import { audioChoiceLabel } from "../components/PlaybackOptions";
 import { classifyPlaybackFailure } from "./playbackFailure";
 import { currentAudioTrack, isAudioOnly, nowPlayingByline } from "./playerAudio";
@@ -224,8 +228,13 @@ function lgMediaKey(event: KeyboardEvent): LgMediaKey | undefined {
 /** `notice`: why the player left, shown on the next screen (the server ended the session, #227). */
 export type PlayerExit = { stopped: Promise<void>; landOn?: SiloItem; notice?: string };
 
-export function PlayerScreen({ session, item, startPosition, choices, onBack, onEnded, resolveNextEpisode, onPlayNext, shuffle, onShuffleAdvance, autoAdvanceCount = 0 }: { session: Session; item: SiloItem; startPosition?: number; choices?: PlaybackChoices; onBack: (positionSeconds: number, exit: PlayerExit) => void; onEnded?: (exit: PlayerExit) => void; resolveNextEpisode?: () => Promise<SiloItem | null>; onPlayNext?: (next: SiloItem, autoAdvanceCount: number) => void; shuffle?: { id: string; scopeLabel?: string; next?: SiloItem }; onShuffleAdvance?: (autoAdvanceCount: number) => void; autoAdvanceCount?: number }) {
+export function PlayerScreen({ session, item, startPosition, choices, onBack, onEnded, resolveNextEpisode, onPlayNext, shuffle, onShuffleAdvance, autoAdvanceCount = 0, party, onPartySelection }: { session: Session; item: SiloItem; startPosition?: number; choices?: PlaybackChoices; onBack: (positionSeconds: number, exit: PlayerExit) => void; onEnded?: (exit: PlayerExit) => void; resolveNextEpisode?: () => Promise<SiloItem | null>; onPlayNext?: (next: SiloItem, autoAdvanceCount: number) => void; shuffle?: { id: string; scopeLabel?: string; next?: SiloItem }; onShuffleAdvance?: (autoAdvanceCount: number) => void; autoAdvanceCount?: number; party?: PartyPlayback; onPartySelection?: (room: RoomSnapshot) => void }) {
   useEffect(() => { interruptThemeMusic(); }, []);
+  // A Watch Party (#329): the room plays, pauses and seeks this player (see playerWatchParty).
+  const partyRef = useRef(party);
+  partyRef.current = party;
+  /** Counts the streams installed, so the room binding can tell new media from a seek within it. */
+  const partyMount = useRef(0);
   const videoRef = useRef<HTMLVideoElement>(null);
   const hlsRef = useRef<Hls | null>(null);
   const sidecarTrack = useRef<TextTrack | null>(null);
@@ -355,7 +364,9 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
       const remaining = Math.max(0, Math.ceil((sleepDeadline - Date.now()) / 1000));
       setSleepRemaining(remaining);
       if (remaining === 0) {
-        pauseVideo();
+        // In a party a local pause would split this TV from the room: leave the player instead.
+        if (partyRef.current) exitPlayer();
+        else pauseVideo();
         setSleepDeadline(null);
       }
     };
@@ -603,6 +614,12 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
   const installPlan = useCallback((next: PlaybackState, playThroughSeconds = PLAY_THROUGH_SEEK_SECONDS) => {
     const replacesPlaying = stateRef.current?.playbackAttemptId === next.playbackAttemptId;
     stateRef.current = next;
+    partyMount.current += 1;
+    // In a party every new stream starts paused unless the room is playing; the room's next command moves it.
+    if (partyRef.current) {
+      const room = currentParty()?.room;
+      pausedBeforeStart.current = !(room?.playbackState === "playing" && !room.isPaused);
+    }
     tvHlsPlayer.current = false;
     seekStep.current = null;
     startingAt.current = next.plan.timeline.timeline_offset_seconds + next.plan.timeline.player_start_seconds;
@@ -897,6 +914,8 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
   }, [upNext, commitApproachingEnd]);
 
   const handleMediaEnded = useCallback(() => {
+    // In a party the room decides what follows; the player stays on the last frame.
+    if (partyRef.current) return;
     // A part of a book ended: play the next part from its start, as Android TV does (#285).
     const current = book.current;
     if (current && current.index < current.parts.length - 1) {
@@ -1122,19 +1141,22 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     allowDolbyAudio(true);
     allowDirectPlay(true);
     allowNativeHls(true);
+    // A party plays the room's file and nothing else: every start and recovery keeps it.
+    pinMediaFile(!!party);
     getWatchDetail(session, item).then(async (watch) => {
       if (!alive) return;
       // The same rule Details used to show this file (#197).
-      const selectedVersion = selectPlaybackVersion(watch, choices);
-      if (!selectedVersion) throw new Error("Silo did not return a playable media file.");
+      const selectedVersion = party ? watch.versions.find(candidate => candidate.file_id === party.fileId) : selectPlaybackVersion(watch, choices);
+      if (!selectedVersion) throw new Error(party ? "The Watch Party's version of this title isn't available to this profile." : "Silo did not return a playable media file.");
       setDetail(watch);
       const resumePosition = startPosition ?? watch.user_data?.position_seconds;
-      const playbackStart = startPosition === 0
+      // A party starts at the room's position exactly; the room's commands correct the rest.
+      const playbackStart = party ? startPosition ?? 0 : startPosition === 0
         ? 0
         : resumePositionWithRewind(resumePosition, localResumeRewindSeconds());
       // A book of several files (#285): the position is the book's, so start the part it falls in,
       // at the time inside that part, and save the book's position from here (client persistence).
-      const parts = item.Type?.toLowerCase() === "audiobook" ? bookParts(watch.versions, selectedVersion.file_id) : null;
+      const parts = !party && item.Type?.toLowerCase() === "audiobook" ? bookParts(watch.versions, selectedVersion.file_id) : null;
       const at = parts ? partAt(parts, playbackStart ?? 0) : null;
       book.current = parts && at ? { itemId: watch.content_id || item.Id, parts, index: at.index, length: bookLength(parts) } : null;
       const startVersion = parts && at ? parts[at.index].version : selectedVersion;
@@ -1150,7 +1172,17 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     }).catch((reason) => {
       if (!alive) return;
       if (reason instanceof NetworkError && beginOutage.current()) return;
-      setError(reason instanceof Error ? reason.message : "Playback failed.");
+      const message = reason instanceof Error ? reason.message : "Playback failed.";
+      // A party's file this TV can't play goes to the room first (#329): it may move everyone to
+      // another version, and this player then gives way to one for it. Otherwise it's this TV's error.
+      if (party && reason instanceof PlaybackRefused) {
+        void serverPlaybackFeatures(session)
+          .then(features => features.includes("watch_party_source_fallback_v1") && requestSourceFallback(party.revision, party.fileId, reason.reason))
+          .catch(() => false)
+          .then(tookOver => { if (alive && !tookOver) setError(message); });
+        return;
+      }
+      setError(message);
     })
       .finally(() => alive && setBusy(false));
     return () => {
@@ -1247,6 +1279,59 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     setPosition(target);
   }, [clearPendingSeek, installPlan, session]);
 
+  // The room's view of this player (core/roomPlaybackBinding): what it is really doing, never a seek target.
+  const partyObservation = (): RoomPlayerObservation => {
+    const video = videoRef.current;
+    const active = stateRef.current;
+    const revision = partyRef.current?.revision ?? -1;
+    if (!video || !active || closedSessions.current.has(active.plan.session_id)) return { ...IDLE_OBSERVATION, selectionRevision: revision };
+    const state = video.ended ? "ended" as const : video.readyState >= 3 ? "ready" as const : "buffering" as const;
+    const playWhenReady = awaitingStart.current ? !pausedBeforeStart.current : !video.paused;
+    return {
+      sessionId: active.plan.session_id,
+      selectionRevision: revision,
+      sourcePositionSeconds: Math.max(0, video.currentTime + active.plan.timeline.timeline_offset_seconds),
+      durationSeconds: ui.current.duration,
+      playWhenReady,
+      isPlaying: playWhenReady && !video.paused && !video.seeking && state === "ready",
+      state,
+      // A stream still loading its first frame, or a seek on its way, is no position to report.
+      seekPending: awaitingStart.current || video.readyState < 2 || video.seeking || pendingSeekTarget.current != null,
+      suspended: false,
+      sampledAtMs: performance.now(),
+      playbackSpeed: video.playbackRate,
+      mountGeneration: partyMount.current,
+      bufferedAheadSeconds: null
+    };
+  };
+  const partyExit = useRef<(exit: PartyExit) => void>(() => undefined);
+  const partyPlayback = usePartyBinding(party, {
+    observe: partyObservation,
+    seekTo: seconds => seekToPosition(seconds),
+    setPlaying: play => { if (play) playVideo(); else pauseVideo(); },
+    setCorrectionRate: rate => { if (videoRef.current) videoRef.current.playbackRate = rate ?? 1; },
+    isBuffered: seconds => {
+      const video = videoRef.current;
+      const offset = stateRef.current?.plan.timeline.timeline_offset_seconds ?? 0;
+      if (!video) return false;
+      const local = seconds - offset;
+      for (let i = 0; i < video.buffered.length; i += 1) {
+        if (local >= video.buffered.start(i) - 0.1 && local <= video.buffered.end(i)) return true;
+      }
+      return false;
+    }
+  }, exit => partyExit.current(exit));
+
+  /** A seek the viewer asked for: in a party, a request to the room; otherwise done here. */
+  const userSeek = useCallback((target: number, onFailed?: () => void, intent: "seek" | "skip-intro" | "skip-recap" = "seek") => {
+    const binding = partyPlayback.binding.current;
+    if (partyRef.current) {
+      binding?.requestSeek(target, intent);
+      return;
+    }
+    seekToPosition(target, onFailed);
+  }, [seekToPosition]);
+
   const stopAutoSeek = useCallback(() => {
     if (autoSeekLoop.current) window.clearInterval(autoSeekLoop.current);
     autoSeekLoop.current = undefined;
@@ -1265,11 +1350,13 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     stopAutoSeek();
     pendingTapDirection.current = 0;
     setScrubPreview(null);
-    if (target != null) seekToPosition(target);
-  }, [seekToPosition, stopAutoSeek]);
+    if (target != null) userSeek(target);
+  }, [userSeek, stopAutoSeek]);
 
   /** Begin a held Left/Right auto-seek on the focused bar at 1x — no ramp; taps step the rate. */
   function beginAutoSeek(direction: number) {
+    // A party seeks by request, one press at a time; holding to scan has nothing to show meanwhile.
+    if (partyRef.current) return;
     if (autoSeekLoop.current) window.clearInterval(autoSeekLoop.current);
     const sign = direction < 0 ? -1 : 1;
     let preview = clampSeek(sourcePosition(), ui.current.duration);
@@ -1295,6 +1382,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
 
   /** Begin the hidden-controls hold session at 1x, ramping 1 -> 2 -> 4 -> 8 on a 1.2s beat. */
   function beginCleanSeek(direction: number) {
+    if (partyRef.current) return;
     const sign = direction < 0 ? -1 : 1;
     const start = clampSeek(sourcePosition(), ui.current.duration);
     setSkipFeedback(null);
@@ -1327,14 +1415,19 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     const held = ui.current.cleanSeek;
     if (held) noteViewerActivity();
     stopCleanSeek();
-    if (held) seekToPosition(held.preview);
-  }, [seekToPosition, stopCleanSeek]);
+    if (held) userSeek(held.preview);
+  }, [userSeek, stopCleanSeek]);
 
   /** A quick skip: seek by the interval and surface the delta chip for 1.2s. */
   const performRelativeSeek = useCallback((deltaSeconds: number, reveal: boolean) => {
     noteViewerActivity();
-    const target = clampSeek(sourcePosition() + deltaSeconds, ui.current.duration);
-    seekToPosition(target);
+    // In a party a skip builds on the last skip the room hasn't answered yet, not on the old position.
+    const binding = partyRef.current ? partyPlayback.binding.current : null;
+    const origin = binding ? binding.relativeSeekOrigin(sourcePosition()) : sourcePosition();
+    const target = clampSeek(origin + deltaSeconds, ui.current.duration);
+    if (partyRef.current) {
+      if (binding?.requestSeek(target) !== "sent") return;
+    } else seekToPosition(target);
     nonceRef.current += 1;
     setSkipFeedback({ delta: Math.round(deltaSeconds), target, nonce: nonceRef.current });
     if (feedbackTimer.current) window.clearTimeout(feedbackTimer.current);
@@ -1386,6 +1479,11 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     // Every occurrence of each kind (#166), each offered, skipped and dismissed on its own. Ranges
     // that can't be offered (an ignored kind, resolved) are left out first, so an overlapping one
     // that can (a recap under an ignored intro) still is.
+    // In a party only a member who may seek gets the pills (Android TV's tvManualMarkerSkipTarget).
+    if (partyRef.current && !roomTransportAuthorized(currentParty()?.room ?? null, "seek")) {
+      if (ui.current.pill) setPill(null);
+      return;
+    }
     const eligible = ranges.filter(candidate => candidate.kind !== "preview"
       && markerAction(candidate.kind as PillKind, introSkipMode, autoSkipCredits) !== "ignore"
       && !resolvedMarkers.current.has(rangeKey(candidate)));
@@ -1406,7 +1504,8 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     }
     const kind = offer.range.kind as PillKind;
     const bounds = { start: offer.range.start, end: offer.range.end };
-    const action = markerAction(kind, introSkipMode, autoSkipCredits);
+    // A party never skips on its own: each member would seek alone. The pill asks the room instead.
+    const action = partyRef.current ? "offer" : markerAction(kind, introSkipMode, autoSkipCredits);
     if (action === "skip") {
       if (!autoSkippedMarkers.current.has(key)) {
         autoSkippedMarkers.current.add(key);
@@ -1430,7 +1529,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     setPill(null);
     // Each pill skips to the end of its own range (or, for the undo, back to its start). A skip the
     // server refuses leaves the occurrence offerable again.
-    seekToPosition(current.undo ? current.start : current.end, () => resolvedMarkers.current.delete(current.key));
+    userSeek(current.undo ? current.start : current.end, () => resolvedMarkers.current.delete(current.key), current.undo ? "seek" : current.kind === "intro" ? "skip-intro" : current.kind === "recap" ? "skip-recap" : "seek");
   }
 
   function dismissPill() {
@@ -1744,6 +1843,11 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
   function togglePlayPause() {
     if (!videoRef.current) return;
     noteViewerActivity();
+    // In a party the room plays and pauses everyone; this player follows its command.
+    if (partyRef.current) {
+      partyPlayback.binding.current?.requestPlayPause(!viewerPaused());
+      return;
+    }
     if (viewerPaused()) playVideo();
     else pauseVideo();
   }
@@ -1882,6 +1986,18 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     // Next offered; one left earlier returns to itself. Shuffle always returns to the one on screen.
     onBack(position, { stopped, landOn: !shuffle && reachedEnd.current && upNext ? upNext : undefined, notice });
   }
+
+  // The room left this selection (#329): back to the lobby, out of an ended party, or on to the
+  // room's new title or file, which the route plays in a new player.
+  partyExit.current = (exit: PartyExit) => {
+    if (unmounted.current) return;
+    if (exit.kind === "selection") {
+      void closePlayback(false);
+      onPartySelection?.(exit.room);
+      return;
+    }
+    exitPlayer(exit.kind === "lobby" ? "The host stopped playback" : undefined);
+  };
 
   // The server ended this session: an administrator stopped it, or it stayed paused too long
   // (#227). It keeps the position. Leave as Back does, once, and say why on the next screen
@@ -2556,16 +2672,17 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
       const switching = command.name === "select_audio_track" || command.name === "select_subtitle_track" || command.name === "set_quality";
       if (switching && replanning.current) return refused("The TV is still switching. Try again in a moment.");
       switch (command.name) {
-        case "play": noteViewerActivity(); if (viewerPaused()) playVideo(); break;
-        case "pause": noteViewerActivity(); pauseVideo(); break;
+        case "play": noteViewerActivity(); if (partyRef.current) partyPlayback.binding.current?.requestPlayPause(false); else if (viewerPaused()) playVideo(); break;
+        case "pause": noteViewerActivity(); if (partyRef.current) partyPlayback.binding.current?.requestPlayPause(true); else pauseVideo(); break;
         case "play_pause": togglePlayPause(); break;
         case "seek":
           if (command.seconds == null) return refused("No position given.");
           noteViewerActivity();
-          seekToPosition(Math.max(0, duration > 0 ? Math.min(command.seconds, duration) : command.seconds));
+          userSeek(Math.max(0, duration > 0 ? Math.min(command.seconds, duration) : command.seconds));
           break;
         case "stop": exitPlayer(); break;
         case "play_next":
+          if (partyRef.current) return refused("The Watch Party chooses what plays next.");
           if (!upNext) return refused("There's no next episode.");
           advanceToNext(0);
           break;
@@ -2605,6 +2722,12 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
 
   return <main className="player-shell" onMouseMove={() => revealHud()}>
     {subtitleCss ? <style>{subtitleCss}</style> : null}
+    {party && (partyPlayback.lines.length || partyPlayback.notice) ? (
+      <div className="party-player-status" aria-live="off">
+        {partyPlayback.lines.map(line => <div key={line.title} className="party-player-notice"><strong>{line.title}</strong>{line.detail ? <span>{line.detail}</span> : null}</div>)}
+        {partyPlayback.notice ? <div className="party-player-notice"><strong>{partyPlayback.notice}</strong></div> : null}
+      </div>
+    ) : null}
     <video ref={videoRef} className={upNextRect ? "player player-in-next-up" : "player"} style={{ objectFit: aspectMode === "Stretch" ? "fill" : aspectMode === "Zoom" ? "cover" : "contain", ...(upNextRect ? { left: upNextRect.left, top: upNextRect.top, width: upNextRect.width, height: upNextRect.height } : {}) }} playsInline
       onPlay={() => { setPlaying(true); revealHud(); }}
       onPause={() => { setPlaying(false); revealHud(); }}
@@ -2669,7 +2792,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
             onClick={event => {
               // Pointer: a click on the bar seeks there.
               const rect = event.currentTarget.getBoundingClientRect();
-              if (duration > 0 && rect.width > 0) seekToPosition(clampSeek(((event.clientX - rect.left) / rect.width) * duration, duration));
+              if (duration > 0 && rect.width > 0) userSeek(clampSeek(((event.clientX - rect.left) / rect.width) * duration, duration));
             }}>
             {segments.map(([start, end], index) => {
               const span = end - start;
@@ -2861,7 +2984,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
           {timingActions.inProgress && timingActions.percent != null ? <div className="player-hud-sync"><div className="ai-translate-bar"><div style={{ width: `${timingActions.percent}%` }} /></div>{timingActions.phaseLabel ? <p className="player-hud-note">{timingActions.phaseLabel}</p> : null}</div> : null}
           {(() => { const text = timingActions.forbidden ? FORBIDDEN_MESSAGE : timingActions.error ?? timingActions.result?.text ?? timingActions.note; const color = timingActions.forbidden ? undefined : timingActions.error ? "#FCA5A5" : timingActions.result?.warning ? "#FDE68A" : undefined; return text ? <p className="player-hud-note" style={color ? { color } : undefined}>{text}</p> : null; })()}
         </> : null}</> : appearance && styleView === "list" ? <>{SUBTITLE_APPEARANCE_FIELDS.map(([key, label]) => <button key={key} data-tv-focusable="true" data-style-key={key} className="option-row" onClick={() => openStyleView(key)}><span>{label}</span><small>{subtitleChoiceLabel(key, appearance[key])}</small></button>)}<div className="subtitle-settings-preview" style={{ color: appearance.fontColor, opacity: appearance.textOpacity / 100, fontFamily: appearance.fontFamily }}>Subtitle preview</div></> : appearance && styleView && styleView !== "list" ? SUBTITLE_APPEARANCE_CHOICES[styleView].map(choice => <button key={String(choice.value)} data-tv-focusable="true" data-style-choice={choice.value === appearance[styleView] ? "current" : ""} className="option-row" onClick={() => changeAppearance(styleView, choice.value)}><span>{choice.label}</span>{choice.value === appearance[styleView] ? <small>Current</small> : null}</button>) : null}</div> : null}
-        {hudTab === "Chapters" ? <div className="player-hud-list"><div className="player-hud-eyebrow">Chapters</div>{chapters.map((chapter, i) => <button data-tv-focusable="true" className="option-row" key={`${chapter.index}-${chapter.start_seconds}`} onClick={() => { seekToPosition(chapter.start_seconds); setPanel(null); revealHud(); }}><span>{chapter.title || `Chapter ${i + 1}`}</span><small>{formatClock(chapter.start_seconds)}</small></button>)}</div> : null}
+        {hudTab === "Chapters" ? <div className="player-hud-list"><div className="player-hud-eyebrow">Chapters</div>{chapters.map((chapter, i) => <button data-tv-focusable="true" className="option-row" key={`${chapter.index}-${chapter.start_seconds}`} onClick={() => { userSeek(chapter.start_seconds); setPanel(null); revealHud(); }}><span>{chapter.title || `Chapter ${i + 1}`}</span><small>{formatClock(chapter.start_seconds)}</small></button>)}</div> : null}
       </div>
       {hudPicker ? <div className="player-hud-picker-scrim" onClick={event => { if (event.target === event.currentTarget) { setHudPicker(null); requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-hud-row="${hudPicker.returnKey}"]`)?.focus()); } }}><section className="player-hud-picker" role="dialog" aria-label={hudPicker.title}><h2>{hudPicker.title}</h2><div className="player-hud-picker-hint">Choose an option</div>{hudPicker.choices.map(choice => <button key={choice.value} data-tv-focusable="true" data-picker-value={choice.value} className={`option-row ${choice.value === hudPicker.selected ? "selected" : ""}`} onClick={() => chooseHudPicker(choice.value)}><span>{choice.label}</span>{choice.value === hudPicker.selected ? <small>✓</small> : null}</button>)}</section></div> : null}
     </section> : null}

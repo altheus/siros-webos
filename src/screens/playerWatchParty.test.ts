@@ -1,0 +1,67 @@
+import { describe, expect, it } from "vitest";
+import type { RoomMember, RoomSnapshot } from "../api/watchParty";
+import { leftBehind, nameList, partyExitFor, partyStatusLines, waitingFor } from "./playerWatchParty";
+
+const member = (name: string, overrides: Partial<RoomMember> = {}): RoomMember => ({
+  userId: name, profileId: "p", displayName: name, isHost: false, isSelf: false, connected: true,
+  lobbyReady: false, isReady: false, isBuffering: false, isSyncing: false, ...overrides
+});
+
+function room(overrides: Partial<RoomSnapshot> = {}): RoomSnapshot {
+  return {
+    roomId: "r1", phase: "playing", playbackState: "playing", selectionMode: "host_pick", selectionRevision: 2,
+    selectedContentId: "m1", selectedFileId: "7", code: "ABCD2345", guestControlPolicy: "host_only", guestsCanSeek: false,
+    isPaused: false, anchorPositionSeconds: 0, anchorUpdatedAt: "", generation: 1, memberCount: 2, hostConnected: true,
+    selfRole: "guest", selfCanControlTransport: false, selfCanManageRoom: false, selfCanSeek: false, selfIgnoreWait: false,
+    autoAdvance: true, preparationPending: false, members: [member("Me", { isSelf: true }), member("Ann", { isHost: true })],
+    ...overrides
+  };
+}
+
+describe("nameList", () => {
+  it("joins names as Android does", () => {
+    expect(nameList(["Ann"])).toBe("Ann");
+    expect(nameList(["Ann", "Bo"])).toBe("Ann and Bo");
+    expect(nameList(["Ann", "Bo", "Cy"])).toBe("Ann, Bo, and Cy");
+    expect(nameList(["Ann", "Bo", "Cy", "Di"])).toBe("Ann, Bo, and 2 others");
+  });
+});
+
+describe("waitingFor", () => {
+  it("names the other members still syncing while the room waits", () => {
+    expect(waitingFor(room())).toBeNull();
+    const waiting = room({ playbackState: "waiting", members: [member("Me", { isSelf: true, isSyncing: true }), member("Ann", { isSyncing: true }), member("Bo")] });
+    expect(waitingFor(waiting)).toEqual(["Ann"]);
+  });
+});
+
+describe("leftBehind", () => {
+  it("names members the room stopped waiting for", () => {
+    const before = room({ playbackState: "waiting", members: [member("Me", { isSelf: true }), member("Ann", { isSyncing: true }), member("Bo", { isSyncing: true })] });
+    const after = room({ members: [member("Me", { isSelf: true }), member("Ann", { isReady: true }), member("Bo")] });
+    expect(leftBehind(before, after)).toEqual(["Bo"]);
+    expect(leftBehind(before, room({ selectionRevision: 3 }))).toEqual([]);
+  });
+});
+
+describe("partyStatusLines", () => {
+  it("says who the room waits for, and when the host is away", () => {
+    const waiting = room({ playbackState: "waiting", hostConnected: false, members: [member("Me", { isSelf: true }), member("Ann", { isSyncing: true })] });
+    expect(partyStatusLines(waiting, true, false, []).map(line => line.title)).toEqual(["The host disconnected", "Syncing playback · Waiting for Ann"]);
+    expect(partyStatusLines(room(), false, true, ["Bo"]).map(line => line.title)).toEqual(["Reconnecting to the party…", "Catching up to the party", "Continuing without Bo"]);
+  });
+});
+
+describe("partyExitFor", () => {
+  const playback = { roomId: "r1", revision: 2, fileId: 7 };
+  it("stays while the room plays this selection", () => {
+    expect(partyExitFor(playback, room())).toBeNull();
+  });
+  it("leaves for the lobby, an ended party or another selection", () => {
+    expect(partyExitFor(playback, room({ phase: "lobby" }))).toEqual({ kind: "lobby" });
+    expect(partyExitFor(playback, room({ phase: "ended" }))).toEqual({ kind: "ended" });
+    expect(partyExitFor(playback, null)).toEqual({ kind: "ended" });
+    expect(partyExitFor(playback, room({ selectionRevision: 3 }))?.kind).toBe("selection");
+    expect(partyExitFor(playback, room({ selectedFileId: "8" }))?.kind).toBe("selection");
+  });
+});

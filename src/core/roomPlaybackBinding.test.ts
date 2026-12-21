@@ -1,0 +1,241 @@
+import { describe, expect, it } from "vitest";
+import type { RoomSnapshot } from "../api/watchParty";
+import type { TransportCommand } from "../api/watchPartySocket";
+import { IDLE_OBSERVATION, RoomPlaybackBinding, type RoomPlaybackNotice, type RoomPlayerObservation } from "./roomPlaybackBinding";
+
+const SERVER_AHEAD_MS = 10_000;
+
+function room(overrides: Partial<RoomSnapshot> = {}): RoomSnapshot {
+  return {
+    roomId: "r1", phase: "playing", playbackState: "paused", selectionMode: "host_pick", selectionRevision: 3,
+    code: "ABCD2345", guestControlPolicy: "host_only", guestsCanSeek: false, isPaused: true,
+    anchorPositionSeconds: 0, anchorUpdatedAt: "", generation: 1, memberCount: 1, hostConnected: true,
+    selfRole: "host", selfCanControlTransport: true, selfCanManageRoom: true, selfCanSeek: true, selfIgnoreWait: false,
+    autoAdvance: true, preparationPending: false,
+    members: [{ userId: "1", profileId: "p", displayName: "Me", isHost: true, isSelf: true, connected: true, lobbyReady: false, isReady: false, isBuffering: false, isSyncing: false }],
+    ...overrides
+  };
+}
+
+type Sent = { type: string; [key: string]: unknown };
+
+function harness(start: Partial<RoomSnapshot> = {}) {
+  let now = 1_000_000;
+  const timers: Array<{ at: number; run: () => void; cancelled: boolean }> = [];
+  const sent: Sent[] = [];
+  const notices: RoomPlaybackNotice[] = [];
+  const seeks: number[] = [];
+  const rates: Array<number | null> = [];
+  const state = {
+    snapshot: room(start) as RoomSnapshot | null,
+    epoch: 1,
+    writable: true,
+    echo: null as { epoch: number; sessionId: string } | null,
+    offset: SERVER_AHEAD_MS as number | null,
+    obs: { ...IDLE_OBSERVATION, sessionId: "s1", selectionRevision: 3, state: "ready", sampledAtMs: now } as RoomPlayerObservation,
+    rate: 1
+  };
+  const binding = new RoomPlaybackBinding(
+    {
+      snapshot: () => state.snapshot,
+      connection: () => ({ epoch: state.epoch, writable: state.writable }),
+      attachEcho: () => state.echo,
+      clockOffsetMs: () => state.offset,
+      checkClockContinuity: () => undefined,
+      attachSession: sessionId => { sent.push({ type: "attach_session", sessionId }); return true; },
+      stateReport: (_sessionId, position, isPaused, commandId, isReady) => { sent.push({ type: "state_report", position, isPaused, commandId, isReady }); return true; },
+      ready: (_sessionId, position, isPaused, commandId) => { sent.push({ type: "ready", position, isPaused, commandId }); return true; },
+      buffering: (_sessionId, position) => { sent.push({ type: "buffering", position }); return true; },
+      transportRequest: (action, position, isPaused) => { sent.push({ type: "transport_request", action, position, isPaused }); return true; }
+    },
+    {
+      observe: () => state.obs,
+      seekTo: seconds => { seeks.push(seconds); state.obs = { ...state.obs, sourcePositionSeconds: seconds, sampledAtMs: now }; },
+      setPlaying: playing => { state.obs = { ...state.obs, playWhenReady: playing, isPlaying: playing && state.obs.state === "ready" }; },
+      setCorrectionRate: rate => { rates.push(rate); state.rate = rate ?? 1; },
+      isBuffered: () => true
+    },
+    {
+      monotonicNowMs: () => now,
+      wallNowMs: () => now,
+      schedule: (run, ms) => {
+        const timer = { at: now + ms, run, cancelled: false };
+        timers.push(timer);
+        return () => { timer.cancelled = true; };
+      }
+    },
+    notice => notices.push(notice)
+  );
+  /** Moves time on in 50 ms steps, playing the media at the applied rate, ticking every 250 ms. */
+  const advance = (ms: number, playheadRate?: number) => {
+    const end = now + ms;
+    while (now < end) {
+      now += 50;
+      if (state.obs.isPlaying) state.obs = { ...state.obs, sourcePositionSeconds: state.obs.sourcePositionSeconds + 0.05 * (playheadRate ?? state.rate), sampledAtMs: now, playbackSpeed: state.rate };
+      for (const timer of timers.filter(t => !t.cancelled && t.at <= now)) { timer.cancelled = true; timer.run(); }
+      if (now % 250 === 0) binding.tick();
+    }
+  };
+  const command = (overrides: Partial<TransportCommand>): TransportCommand => ({
+    commandId: "c1", sessionId: "", selectionRevision: 3, action: "play", positionSeconds: 0,
+    executeAt: new Date(now + SERVER_AHEAD_MS + 500).toISOString(), issuedAt: "", playbackState: "playing", ...overrides
+  });
+  const attach = () => { binding.tick(); state.echo = { epoch: state.epoch, sessionId: "s1" }; binding.tick(); };
+  return { binding, state, sent, notices, seeks, rates, advance, command, attach, now: () => now };
+}
+
+describe("RoomPlaybackBinding", () => {
+  it("attaches the session and reports only once the room echoes it", () => {
+    const h = harness();
+    h.binding.tick();
+    expect(h.sent).toEqual([{ type: "attach_session", sessionId: "s1" }]);
+    h.advance(1_000);
+    expect(h.sent.filter(s => s.type === "state_report")).toHaveLength(0);
+    h.state.echo = { epoch: 1, sessionId: "s1" };
+    h.advance(250);
+    expect(h.sent.filter(s => s.type === "state_report")).toHaveLength(1);
+    h.advance(1_500);
+    expect(h.sent.filter(s => s.type === "state_report")).toHaveLength(2);
+  });
+
+  it("attaches again on a new connection", () => {
+    const h = harness();
+    h.attach();
+    h.state.epoch = 2;
+    h.advance(500);
+    expect(h.sent.filter(s => s.type === "attach_session")).toHaveLength(2);
+  });
+
+  it("plays at execute_at on the server clock, not when the command arrives", () => {
+    const h = harness();
+    h.attach();
+    h.binding.accept({ command: h.command({ positionSeconds: 0 }), connectionEpoch: 1 });
+    expect(h.state.obs.playWhenReady).toBe(false);
+    h.advance(450);
+    expect(h.state.obs.playWhenReady).toBe(false);
+    h.advance(100);
+    expect(h.state.obs.playWhenReady).toBe(true);
+  });
+
+  it("ignores a command from an earlier connection", () => {
+    const h = harness();
+    h.attach();
+    h.state.epoch = 2;
+    h.binding.accept({ command: h.command({}), connectionEpoch: 1 });
+    h.advance(1_000);
+    expect(h.state.obs.playWhenReady).toBe(false);
+  });
+
+  it("seeks to a waiting seek and acknowledges it with the command id", () => {
+    const h = harness({ playbackState: "waiting" });
+    h.attach();
+    h.binding.accept({ command: h.command({ commandId: "seek1", action: "seek", positionSeconds: 600, playbackState: "waiting" }), connectionEpoch: 1 });
+    h.advance(600);
+    expect(h.seeks).toEqual([600]);
+    expect(h.sent).toContainEqual({ type: "ready", position: 600, isPaused: true, commandId: "seek1" });
+    expect(h.sent).toContainEqual({ type: "state_report", position: 600, isPaused: true, commandId: "seek1", isReady: true });
+  });
+
+  it("holds readiness while the player is still seeking", () => {
+    const h = harness({ playbackState: "waiting" });
+    h.attach();
+    h.binding.accept({ command: h.command({ commandId: "seek1", action: "seek", positionSeconds: 600, playbackState: "waiting" }), connectionEpoch: 1 });
+    h.advance(600);
+    const before = h.sent.filter(s => s.type === "ready").length;
+    h.state.obs = { ...h.state.obs, seekPending: true };
+    h.advance(1_000);
+    expect(h.sent.filter(s => s.type === "ready").length).toBe(before);
+  });
+
+  it("nudges a member that runs behind the room, then returns to 1x", () => {
+    const h = harness({ playbackState: "playing", isPaused: false });
+    h.attach();
+    h.binding.accept({ command: h.command({ positionSeconds: 100 }), connectionEpoch: 1 });
+    h.advance(600);
+    // Running 2 s behind.
+    h.state.obs = { ...h.state.obs, sourcePositionSeconds: h.state.obs.sourcePositionSeconds - 2 };
+    h.advance(2_000);
+    expect(h.binding.correctionRate).toBeGreaterThan(1);
+    h.advance(120_000);
+    expect(h.binding.correctionRate).toBeNull();
+    expect(h.rates[h.rates.length - 1]).toBeNull();
+  });
+
+  it("corrects by seeking where the TV plays on at 1x", () => {
+    const h = harness({ playbackState: "playing", isPaused: false });
+    h.attach();
+    h.binding.accept({ command: h.command({ positionSeconds: 100 }), connectionEpoch: 1 });
+    h.advance(600);
+    const seeksBefore = h.seeks.length;
+    h.state.obs = { ...h.state.obs, sourcePositionSeconds: h.state.obs.sourcePositionSeconds - 3 };
+    // The element ignores the rate: the playhead advances at 1x whatever was asked.
+    h.state.obs = { ...h.state.obs, playbackSpeed: 1 };
+    h.advance(10_000, 1);
+    expect(h.rates.some(rate => rate != null && rate > 1)).toBe(true);
+    expect(h.seeks.length).toBeGreaterThan(seeksBefore);
+    expect(h.binding.correctionRate).toBeNull();
+    const landed = h.state.obs.sourcePositionSeconds;
+    const roomAt = 100 + (h.now() - 1_000_500) / 1000;
+    expect(Math.abs(roomAt - landed)).toBeLessThan(1);
+  });
+
+  it("reports a stall once, after two seconds", () => {
+    const h = harness({ playbackState: "playing", isPaused: false });
+    h.attach();
+    h.binding.accept({ command: h.command({ positionSeconds: 100 }), connectionEpoch: 1 });
+    h.advance(600);
+    h.state.obs = { ...h.state.obs, state: "buffering", isPlaying: false };
+    h.advance(1_750);
+    expect(h.sent.filter(s => s.type === "buffering")).toHaveLength(0);
+    h.advance(500);
+    expect(h.sent.filter(s => s.type === "buffering")).toHaveLength(1);
+    h.advance(5_000);
+    expect(h.sent.filter(s => s.type === "buffering")).toHaveLength(1);
+    // Silent while stalled.
+    const reports = h.sent.filter(s => s.type === "state_report").length;
+    h.advance(3_000);
+    expect(h.sent.filter(s => s.type === "state_report").length).toBe(reports);
+  });
+
+  it("acknowledges recovery while catching up", () => {
+    const h = harness({ playbackState: "playing", isPaused: false, selfIgnoreWait: true });
+    h.attach();
+    h.advance(600);
+    expect(h.binding.catchingUp).toBe(true);
+    expect(h.sent.some(s => s.type === "ready")).toBe(true);
+  });
+
+  it("sends play and pause as requests, and tells a guest who can't", () => {
+    const h = harness();
+    h.attach();
+    expect(h.binding.requestPlayPause(false)).toBe("sent");
+    expect(h.sent).toContainEqual({ type: "transport_request", action: "play", position: 0, isPaused: false });
+    expect(h.state.obs.playWhenReady).toBe(false);
+    h.state.snapshot = room({ selfRole: "guest", selfCanControlTransport: false, selfCanSeek: false });
+    expect(h.binding.requestSeek(30)).toBe("denied");
+    expect(h.notices).toEqual([{ kind: "denied", intent: "seek" }]);
+  });
+
+  it("holds a seek request on the timeline until the room's seek to it runs", () => {
+    const h = harness({ playbackState: "playing", isPaused: false });
+    h.attach();
+    expect(h.binding.requestSeek(300)).toBe("sent");
+    expect(h.binding.relativeSeekOrigin(10)).toBe(300);
+    h.binding.accept({ command: h.command({ commandId: "s", action: "seek", positionSeconds: 300, playbackState: "waiting" }), connectionEpoch: 1 });
+    h.advance(600);
+    expect(h.binding.pendingSeekSeconds).toBeNull();
+  });
+
+  it("stays paused and says so while there's no server clock", () => {
+    const h = harness();
+    h.state.offset = null;
+    h.attach();
+    h.binding.accept({ command: h.command({}), connectionEpoch: 1 });
+    h.advance(3_500);
+    expect(h.state.obs.playWhenReady).toBe(false);
+    expect(h.notices).toContainEqual({ kind: "clock-unavailable" });
+    h.state.offset = SERVER_AHEAD_MS;
+    h.advance(500);
+    expect(h.state.obs.playWhenReady).toBe(true);
+  });
+});
