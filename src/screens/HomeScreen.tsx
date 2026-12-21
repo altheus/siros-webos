@@ -2,7 +2,8 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { getHomeRails } from "../api/silo";
 import { FeaturedRailsScreen } from "../components/FeaturedRailsScreen";
 import { focusFirstContentCard } from "../navigation/spatial";
-import { arrangeHomeRails, readHomeSectionLayout } from "../core/homeSections";
+import { loadHomeLayout } from "../api/homeLayout";
+import { arrangeHomeRails, hasLocalHomeLayout, readHomeSectionLayout } from "../core/homeSections";
 import { cachedHomeRails, homeRailsKey, storeHomeRails } from "../core/homeRailsCache";
 import { useWatchStateRefresh } from "../core/watchState";
 import type { HomeRail, Session, SiloItem } from "../types";
@@ -45,12 +46,25 @@ export function HomeScreen({
 
   useWatchStateRefresh(refreshRails, 300, 20_000);
 
+  // A layout this TV kept before the server did (#324) is moved there once, after Home is up.
+  useEffect(() => {
+    if (loading || !hasLocalHomeLayout(session)) return;
+    let alive = true;
+    loadHomeLayout(session)
+      .then(layout => { if (alive && layout && !hasLocalHomeLayout(session)) return refreshRails(); })
+      .catch(() => undefined);
+    return () => { alive = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key, loading]);
+
   useEffect(() => {
     if (loading) return;
     const frame = requestAnimationFrame(focusFirstContentCard);
     return () => cancelAnimationFrame(frame);
   }, [loading]);
 
+  // The server sends the rows in the profile's order without the hidden ones. Only a layout still
+  // kept on this TV has to be applied here.
   const arranged = useMemo(() => arrangeHomeRails(rails, readHomeSectionLayout(session)), [rails, session]);
 
   if (loading) return <LoadingState label="Loading your Silo" />;

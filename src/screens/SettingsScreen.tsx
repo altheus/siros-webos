@@ -1624,7 +1624,7 @@ export function SettingsScreen({
     switch (key) {
       case "profile-launch": return (profileLaunchChoices.find(choice => choice.value === launchBehavior) ?? profileLaunchChoices[0]).detail;
       case "screensaver": return "Shows artwork from your library when nothing has been pressed for a while. Never during playback. Kept on this TV.";
-      case "home-sections": return "Choose which Home rows are visible and the order they appear in on this TV.";
+      case "home-sections": return "Choose which Home rows are visible and the order they appear in.";
       case "accent-colour": return "Colours progress bars, ticks and the glow behind the screens. Kept on this TV; Server Colour is your admin's choice.";
       case "poster-size":
       case "poster-device-only": return "Poster size syncs with other TVs on this profile unless Only This Device is on.";
