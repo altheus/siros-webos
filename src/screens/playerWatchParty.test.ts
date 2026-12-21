@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
+import type { Quality } from "../api/playback";
 import type { RoomMember, RoomSnapshot } from "../api/watchParty";
-import { FROZEN_AFTER_MS, leftBehind, nameList, partyExitFor, partyStatusLines, ProgressWatch, waitingFor } from "./playerWatchParty";
+import { FROZEN_AFTER_MS, leftBehind, lowerQualityOfferText, lowerQualityOption, nameList, partyExitFor, partyStatusLines, ProgressWatch, waitingFor } from "./playerWatchParty";
 
 const member = (name: string, overrides: Partial<RoomMember> = {}): RoomMember => ({
   userId: name, profileId: "p", displayName: name, isHost: false, isSelf: false, connected: true,
@@ -90,5 +91,35 @@ describe("ProgressWatch", () => {
     expect(watch.frozen(10, false, 5000)).toBe(false);
     expect(watch.frozen(10, true, 5200)).toBe(false);
     expect(watch.frozen(10, true, 5200 + FROZEN_AFTER_MS + 1)).toBe(true);
+  });
+});
+
+describe("lowerQualityOption", () => {
+  const rung = (label: string, height?: number, preserves = false): Quality => ({ label, height, preserves_source: preserves });
+  const ladder = [rung("Original", 2160, true), rung("1080p"), rung("720p", 720), rung("480p")];
+
+  it("offers the next rung below the picked one", () => {
+    expect(lowerQualityOption(ladder, "1080p")?.label).toBe("720p");
+    expect(lowerQualityOption(ladder, "Original")?.label).toBe("1080p");
+  });
+
+  it("reads Auto's rung from the file's resolution", () => {
+    expect(lowerQualityOption(ladder, "auto", "1080p")?.label).toBe("720p");
+    expect(lowerQualityOption(ladder, "auto", "4K")?.label).toBe("1080p");
+  });
+
+  it("reads a picked Resolution that no rung's label matches exactly", () => {
+    const named = [rung("1080p-high", 1080), rung("720p-high", 720), rung("480p-medium", 480)];
+    expect(lowerQualityOption(named, "720p", "4K")?.label).toBe("480p-medium");
+  });
+
+  it("offers the top rung when nothing says what plays, and nothing below the bottom", () => {
+    expect(lowerQualityOption(ladder, "auto")?.label).toBe("Original");
+    expect(lowerQualityOption(ladder, "480p")).toBeNull();
+    expect(lowerQualityOption([], "auto", "1080p")).toBeNull();
+  });
+
+  it("says Android's line", () => {
+    expect(lowerQualityOfferText("720p")).toBe("Keeps buffering? Press OK to switch to 720p.");
   });
 });

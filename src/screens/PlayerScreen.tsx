@@ -9,7 +9,7 @@ import { frameRateLabel, nextCadence, NO_CADENCE, type Cadence } from "../core/f
 import { nextSeekStep, type SeekStep } from "../core/seekLanding";
 import { decideSeek, mountedFileRange } from "../core/seekPolicy";
 import { allowDirectPlay, pinMediaFile, PlaybackRefused, serverPlaybackFeatures, isAudioOnlyFile, pickedQualityCap, pickedQualityOf, startCapKbps, type PickedQuality, recoveryFeatureOn, planSummaryDiagnostics, reportPlanSummary, type ReportedPlan, degradationCodes, elementAudioTrack, playingFileId, playingVersion, syncProgress, isDirectPlay, allowDolbyAudio, playbackServerEnd, playbackServerEndNotice, setBufferingQualityMode, selectPlaybackVersion, getMarkers, isDolbyAudio, getTrickplay, getWatchDetail, prefetchWatchDetail, playbackUrl, replanPlaybackV3, reportProgress, saveAudioPreference, saveSubtitlePreference, startPlaybackV3, startQuality, stopPlayback, stopPlaybackKeepalive, type AudioTrack, type FileMarkers, subtitleUnplayable, type PlaybackChoices, type PlaybackFailure, type PlaybackPlan, type Quality, type SubtitleInventory, type Trickplay, type WatchDetail } from "../api/playback";
-import { ProgressWatch, usePartyBinding, type PartyExit, type PartyPlayback } from "./playerWatchParty";
+import { lowerQualityOfferText, lowerQualityOption, ProgressWatch, usePartyBinding, type PartyExit, type PartyPlayback } from "./playerWatchParty";
 import { WatchPartyOverPlayer } from "./WatchPartyScreen";
 import { IDLE_OBSERVATION, roomTransportAuthorized, type RoomPlayerObservation } from "../core/roomPlaybackBinding";
 import { currentParty, requestSourceFallback } from "../core/watchParty";
@@ -1139,7 +1139,9 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
       if (configuredMode === "never" || configuredMode === "ask" || configuredMode === "always") setIntroSkipMode(configuredMode);
       setAutoSkipCredits(settings.get("playback.auto_skip_credits")?.value === true);
       const bufferingMode = bufferingQualityModeFrom(settings.get("playback.buffering_quality_mode")?.value) ?? DEFAULT_BUFFERING_QUALITY_MODE;
-      bufferQuality.setMode(bufferingMode);
+      // In a party the buffering controller doesn't act on stalls, as on Android TV: the room's
+      // lower-quality offer does (`lowerQualityOffered`). Its plan summaries still go out.
+      bufferQuality.setMode(partyRef.current ? "never" : bufferingMode);
       setBufferingQualityMode(bufferingMode);
       setAutoPlayNext(settings.get("playback.auto_play_next")?.value !== false);
       setNextUpSeconds(nextUpPromptSeconds(settings.get("playback.next_up_prompt_seconds")?.value));
@@ -1365,6 +1367,23 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
       return false;
     }
   }, exit => partyExit.current(exit));
+  // After two sustained stalls in a room: a one-line offer of the next rung down, taken with OK and
+  // dismissed with Back while the controls are hidden (Android TV's Watch Party quality offer).
+  const [qualityOfferDismissed, setQualityOfferDismissed] = useState(false);
+  useEffect(() => { if (!partyPlayback.offerLower) setQualityOfferDismissed(false); }, [partyPlayback.offerLower]);
+  const offeredQuality = party && partyPlayback.offerLower && !qualityOfferDismissed ? lowerQualityOption(plan?.available_qualities ?? [], qualityRef.current, playingFile?.resolution) : null;
+  const qualityOfferVisible = offeredQuality != null && !hud && !panel && !upNextCard && !partyLobby && pill?.secondsRemaining == null;
+  const qualityOfferRef = useRef(offeredQuality);
+  qualityOfferRef.current = qualityOfferVisible ? offeredQuality : null;
+  /** Takes the offer: the same file one rung down, at the session's bitrate cap, as Android TV does. */
+  function takeQualityOffer() {
+    const offer = qualityOfferRef.current;
+    if (!offer) return;
+    setQualityOfferDismissed(true);
+    // The key handler keeps the first render's copy of this function, so the tracks come from the ref.
+    const tracks = stateRef.current?.plan.selected_tracks;
+    void replan("quality_change", offer.label, tracks?.audio, tracks?.subtitle);
+  }
 
   /** A seek the viewer asked for: in a party, a request to the room; otherwise done here. */
   const userSeek = useCallback((target: number, onFailed?: () => void, intent: "seek" | "skip-intro" | "skip-recap" = "seek") => {
@@ -1656,6 +1675,8 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
       // A rung picked in the menu, on the file it now plays: a restart of that file keeps its cap.
       if (pick) pickedQuality.current = pickedQualityOf(quality, playingFileId(next.plan, version?.file_id), next.capKbps);
       if (pick) bufferQuality.controller.onViewerQualityChange();
+      // In a party the room's stall count and reload pacing start over with the new quality.
+      if (pick) partyPlayback.binding.current?.onQualityChanged();
       installPlan(next);
       if (panel && hudTab !== "Audio") {
         // A subtitle row is found by its own track, not by the "current" marker: React may not have
@@ -2420,6 +2441,12 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
         if (!event.repeat) dismissPill();
         return;
       }
+      // The Watch Party quality offer owns Back while it shows.
+      if (qualityOfferRef.current && isBackKey(event)) {
+        event.preventDefault(); event.stopPropagation();
+        if (!event.repeat) setQualityOfferDismissed(true);
+        return;
+      }
 
       if (isBackKey(event)) {
         event.preventDefault(); event.stopPropagation();
@@ -2566,6 +2593,8 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
         // The timed pill owns Select when no control does (it is not reliably in the focus tree, so
         // the surface routes for it). Once its timer has run out, OK shows the controls as usual.
         if (snapshot.pill?.secondsRemaining != null && !(document.activeElement === scrubberRef.current || transportRef.current?.contains(document.activeElement))) { selectPill(); return; }
+        // The Watch Party quality offer takes OK while the controls are hidden.
+        if (!snapshot.hud && qualityOfferRef.current) { takeQualityOffer(); return; }
         if (!snapshot.hud) {
           togglePlayPause();
           revealHud("transport");
@@ -2897,6 +2926,8 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     {/* Outside .player-chrome, which is invisible while the controls are hidden. The skip pill shows in
         both states (Android's TvIntroAutoSkipBanner), and the hold-seek preview and skip chip exist only
         while the controls are hidden (#67). */}
+    {/* Watch Party quality offer (Android TV): bottom left, clear of the skip pill. */}
+    {qualityOfferVisible && offeredQuality ? <div className="party-quality-offer" role="status">{lowerQualityOfferText(offeredQuality.preserves_source ? "Original" : offeredQuality.label)}</div> : null}
     {/* Buffering quality (Android TvPlayerNoticeOverlay): top left, a notice over the pill. */}
     {!panel && (bufferQuality.notice || bufferQuality.pill.kind !== "hidden") ? <div className="buffering-overlay">
       {bufferQuality.notice ? <div className="buffering-notice" role="status">{bufferQuality.notice === "lowered" ? BUFFERING_COPY.lowered : BUFFERING_COPY.cantLower}</div> : null}

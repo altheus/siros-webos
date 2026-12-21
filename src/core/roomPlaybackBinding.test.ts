@@ -34,7 +34,9 @@ function harness(start: Partial<RoomSnapshot> = {}, rateCorrects?: boolean) {
     echo: null as { epoch: number; sessionId: string } | null,
     offset: SERVER_AHEAD_MS as number | null,
     obs: { ...IDLE_OBSERVATION, sessionId: "s1", selectionRevision: 3, state: "ready", sampledAtMs: now } as RoomPlayerObservation,
-    rate: 1
+    rate: 1,
+    /** The room port refuses the buffering report (a socket closing while still writable). */
+    refuseBuffering: false
   };
   const binding = new RoomPlaybackBinding(
     {
@@ -46,7 +48,7 @@ function harness(start: Partial<RoomSnapshot> = {}, rateCorrects?: boolean) {
       attachSession: sessionId => { sent.push({ type: "attach_session", sessionId }); return true; },
       stateReport: (_sessionId, position, isPaused, commandId, isReady) => { sent.push({ type: "state_report", position, isPaused, commandId, isReady }); return true; },
       ready: (_sessionId, position, isPaused, commandId) => { sent.push({ type: "ready", position, isPaused, commandId }); return true; },
-      buffering: (_sessionId, position) => { sent.push({ type: "buffering", position }); return true; },
+      buffering: (_sessionId, position) => { if (state.refuseBuffering) return false; sent.push({ type: "buffering", position }); return true; },
       transportRequest: (action, position, isPaused) => { sent.push({ type: "transport_request", action, position, isPaused }); return true; },
       partyStarted: sessionId => { sent.push({ type: "party_started", sessionId }); return true; }
     },
@@ -213,6 +215,70 @@ describe("RoomPlaybackBinding", () => {
     const reports = h.sent.filter(s => s.type === "state_report").length;
     h.advance(3_000);
     expect(h.sent.filter(s => s.type === "state_report").length).toBe(reports);
+  });
+
+  describe("lower-quality offer", () => {
+    const playing = () => {
+      const h = harness({ playbackState: "playing", isPaused: false });
+      h.attach();
+      h.binding.accept({ command: h.command({ positionSeconds: 100 }), connectionEpoch: 1 });
+      h.advance(600);
+      return h;
+    };
+    const stall = (h: ReturnType<typeof harness>, ms = 2_500) => {
+      h.state.obs = { ...h.state.obs, state: "buffering", isPlaying: false };
+      h.advance(ms);
+      h.state.obs = { ...h.state.obs, state: "ready", isPlaying: true };
+      h.advance(500);
+    };
+
+    it("comes after a second sustained stall within five minutes", () => {
+      const h = playing();
+      stall(h);
+      expect(h.binding.lowerQualityOffered).toBe(false);
+      h.advance(60_000);
+      stall(h);
+      expect(h.binding.lowerQualityOffered).toBe(true);
+    });
+
+    it("ignores short stalls and stalls more than five minutes apart", () => {
+      const h = playing();
+      stall(h, 1_000);
+      stall(h);
+      expect(h.binding.lowerQualityOffered).toBe(false);
+      h.advance(5 * 60_000 + 1_000);
+      stall(h);
+      expect(h.binding.lowerQualityOffered).toBe(false);
+    });
+
+    it("counts only stalls the room heard about", () => {
+      const h = playing();
+      h.state.refuseBuffering = true;
+      stall(h);
+      h.state.refuseBuffering = false;
+      stall(h);
+      expect(h.binding.lowerQualityOffered).toBe(false);
+    });
+
+    it("starts over when the viewer changes quality", () => {
+      const h = playing();
+      stall(h);
+      stall(h);
+      expect(h.binding.lowerQualityOffered).toBe(true);
+      h.binding.onQualityChanged();
+      expect(h.binding.lowerQualityOffered).toBe(false);
+      stall(h);
+      expect(h.binding.lowerQualityOffered).toBe(false);
+    });
+
+    it("starts over on a new selection", () => {
+      const h = playing();
+      stall(h);
+      stall(h);
+      h.state.snapshot = { ...h.state.snapshot!, selectionRevision: 4 };
+      h.advance(250);
+      expect(h.binding.lowerQualityOffered).toBe(false);
+    });
   });
 
   it("holds a prepared episode's readiness until a few seconds are buffered", () => {

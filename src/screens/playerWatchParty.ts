@@ -8,6 +8,7 @@
  */
 import { useEffect, useRef, useState } from "react";
 import type { RoomMember, RoomSnapshot } from "../api/watchParty";
+import type { Quality } from "../api/playback";
 import { currentParty, onPartyCommand, partyRoom, subscribeParty } from "../core/watchParty";
 import { RoomPlaybackBinding, type RoomPlaybackNotice, type RoomPlayerPort } from "../core/roomPlaybackBinding";
 import { memberName } from "../core/watchPartyLobby";
@@ -20,6 +21,41 @@ const TICK_MS = 250;
 const NOTICE_MS = 4_000;
 /** How long "Continuing without …" stays up. */
 const LEFT_BEHIND_MS = 5_000;
+
+/** A vertical resolution from a rung or labels such as "720p", "1080p" or "4K" (Android's tvQualityHeight). */
+export function qualityHeight(label: string | undefined, height?: number): number | null {
+  if (height != null && height > 0) return height;
+  const text = label?.trim().toLowerCase() ?? "";
+  const match = /(\d{3,4})p/.exec(text);
+  if (match) return Number(match[1]);
+  if (text.includes("8k")) return 4320;
+  if (text.includes("4k") || text.includes("uhd")) return 2160;
+  return null;
+}
+
+/**
+ * The lower-quality offer's rung (Android's tvLowerQualityOption): the highest rung below the one
+ * playing, read from the picked quality's rung, else from its label, else from the file's resolution
+ * (on Auto). With neither
+ * known, the top rung. Null when no lower rung remains.
+ */
+export function lowerQualityOption(qualities: Quality[], picked: string, fileResolution?: string): Quality | null {
+  const rungs = qualities
+    .map(quality => ({ quality, height: qualityHeight(quality.label, quality.height) }))
+    .filter((rung): rung is { quality: Quality; height: number } => rung.height != null)
+    .sort((a, b) => b.height - a.height);
+  if (!rungs.length) return null;
+  const selected = qualities.find(quality => quality.label === picked);
+  // A start at the profile's Resolution ("720p") may not match a rung's label ("720p-high") exactly.
+  const current = (selected ? qualityHeight(selected.label, selected.height) : null) ?? qualityHeight(picked) ?? qualityHeight(fileResolution);
+  if (current == null) return rungs[0].quality;
+  return rungs.find(rung => rung.height < current)?.quality ?? null;
+}
+
+/** The offer's line, with Android's English. */
+export function lowerQualityOfferText(label: string): string {
+  return `Keeps buffering? Press OK to switch to ${label}.`;
+}
 
 /** "Ann", "Ann and Bo", "Ann, Bo, and Cy", "Ann, Bo, and 2 others" (Android's tvWatchPartyNameList). */
 export function nameList(names: string[]): string {
@@ -125,7 +161,7 @@ export function usePartyBinding(playback: PartyPlayback | undefined, port: RoomP
   const exitRef = useRef(onExit);
   exitRef.current = onExit;
   const [notice, setNotice] = useState<string | null>(null);
-  const [status, setStatus] = useState<{ room: RoomSnapshot | null; connected: boolean; catchingUp: boolean }>(() => ({ room: currentParty()?.room ?? null, connected: currentParty()?.connection === "open", catchingUp: false }));
+  const [status, setStatus] = useState<{ room: RoomSnapshot | null; connected: boolean; catchingUp: boolean; offerLower: boolean }>(() => ({ room: currentParty()?.room ?? null, connected: currentParty()?.connection === "open", catchingUp: false, offerLower: false }));
   const [behind, setBehind] = useState<string[]>([]);
 
   useEffect(() => {
@@ -161,8 +197,8 @@ export function usePartyBinding(playback: PartyPlayback | undefined, port: RoomP
       const room = party?.room ?? null;
       created.tick();
       setStatus(current => {
-        const next = { room, connected: party?.connection === "open", catchingUp: created.catchingUp };
-        return current.room === next.room && current.connected === next.connected && current.catchingUp === next.catchingUp ? current : next;
+        const next = { room, connected: party?.connection === "open", catchingUp: created.catchingUp, offerLower: created.lowerQualityOffered };
+        return current.room === next.room && current.connected === next.connected && current.catchingUp === next.catchingUp && current.offerLower === next.offerLower ? current : next;
       });
       const names = leftBehind(previous, room);
       previous = room;
@@ -195,5 +231,5 @@ export function usePartyBinding(playback: PartyPlayback | undefined, port: RoomP
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [playback?.roomId, playback?.revision, playback?.fileId]);
 
-  return { binding, notice, lines: playback ? partyStatusLines(status.room, status.connected, status.catchingUp, behind) : [] };
+  return { binding, notice, offerLower: !!playback && status.offerLower, lines: playback ? partyStatusLines(status.room, status.connected, status.catchingUp, behind) : [] };
 }

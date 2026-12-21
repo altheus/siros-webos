@@ -10,8 +10,8 @@
  * catching up; and keeps a playing member on the room with a small temporary rate, leaving large
  * drift to seeks and to reloads paced by `RoomReloadBudget` (`roomCatchup.ts`).
  *
- * Not ported yet: next-episode preparation (`watch_party_preparation`, `party_started`) and the
- * lower-quality offer after repeated stalls.
+ * It also prepares the next episode with the room (`watch_party_preparation`, `party_started`) and
+ * offers a lower quality after two sustained stalls within five minutes (`lowerQualityOffered`).
  *
  * Nothing here touches the DOM or the socket: the room and the player are ports, and the clocks and
  * timers are injected, so it runs in tests. Everything happens on `tick()`, `accept()` and the
@@ -156,6 +156,8 @@ export type RoomPlaybackTiming = {
   reportHoldMaxMs: number;
   /** A seek request the room hasn't answered within this no longer holds the timeline. */
   pendingSeekTimeoutMs: number;
+  /** Two sustained stalls within this bring up the lower-quality offer. */
+  stallWindowMs: number;
 };
 
 /** The web reference client's timings, as Android uses them. */
@@ -173,7 +175,8 @@ export const DEFAULT_TIMING: RoomPlaybackTiming = {
   rateConfirmMs: 1_000,
   rateMeasureMs: 5_000,
   reportHoldMaxMs: 3_000,
-  pendingSeekTimeoutMs: 5_000
+  pendingSeekTimeoutMs: 5_000,
+  stallWindowMs: 5 * 60_000
 };
 
 export type BindingClocks = {
@@ -244,6 +247,9 @@ export class RoomPlaybackBinding {
   private lastCatchUpAckMs = NEVER_MS;
   private stallStartedAtMs: number | null = null;
   private stallReported = false;
+  /** When each stall the room heard about was reported, within the last `stallWindowMs`. */
+  private sustainedStalls: number[] = [];
+  private offerLower = false;
   private reloadDeferred = false;
   private rateApplied: number | null = null;
   private readonly reloads = new RoomReloadBudget();
@@ -293,10 +299,16 @@ export class RoomPlaybackBinding {
     this.rateApplied = null;
   }
 
-  /** The viewer changed quality: pacing and rate support start over. */
+  /** Two sustained stalls within five minutes: offer one step down the same file's quality ladder (Android's `offerLowerQuality`). */
+  get lowerQualityOffered(): boolean {
+    return this.offerLower;
+  }
+
+  /** The viewer changed quality: the stall count, the offer, pacing and rate support start over. */
   onQualityChanged() {
     this.reloads.reset();
     this.clearRateUnsupported();
+    this.clearStallHistory();
   }
 
   // ---- what the viewer asks for --------------------------------------------------------
@@ -530,8 +542,9 @@ export class RoomPlaybackBinding {
       this.lastRevision = snapshot.selectionRevision;
       this.confirmedStart = null;
       this.resetEpoch();
-      // A new title is a new stream: the old one's pacing says nothing about it.
+      // A new title is a new stream: the old one's pacing and stalls say nothing about it.
       this.reloads.reset();
+      this.clearStallHistory();
     }
     // A seek request the room never answered stops holding the timeline.
     if (this.pendingSeek && now - this.pendingSeek.requestedAtMs >= this.timing.pendingSeekTimeoutMs) this.clearPendingSeek(now - this.timing.pendingSeekTimeoutMs);
@@ -624,7 +637,8 @@ export class RoomPlaybackBinding {
       if (!this.stallReported && now - this.stallStartedAtMs >= this.timing.bufferingGraceMs) {
         this.stallReported = true;
         trace("stall", { local: round(obs.sourcePositionSeconds) });
-        this.room.buffering(sessionId, obs.sourcePositionSeconds, false);
+        // Only a stall the room heard about counts towards the lower-quality offer.
+        if (this.room.buffering(sessionId, obs.sourcePositionSeconds, false)) this.recordSustainedStall(now);
       }
     } else if (!stalled) {
       this.stallStartedAtMs = null;
@@ -652,6 +666,17 @@ export class RoomPlaybackBinding {
       this.lastReportMs = now;
       this.room.stateReport(sessionId, obs.sourcePositionSeconds, paused, this.reportedCommandId, false);
     }
+  }
+
+  private recordSustainedStall(now: number) {
+    this.sustainedStalls.push(now);
+    this.sustainedStalls = this.sustainedStalls.filter(at => now - at <= this.timing.stallWindowMs);
+    if (this.sustainedStalls.length >= 2) this.offerLower = true;
+  }
+
+  private clearStallHistory() {
+    this.sustainedStalls = [];
+    this.offerLower = false;
   }
 
   private positionOk(waiting: Readiness, snapshot: RoomSnapshot, obs: RoomPlayerObservation): boolean {
