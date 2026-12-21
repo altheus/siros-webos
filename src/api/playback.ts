@@ -126,7 +126,7 @@ function cachedInstallationId(session: Session): string {
   if (!id) throw new Error("Playback installation has not been negotiated.");
   return id;
 }
-function randomUuid(): string {
+export function randomUuid(): string {
   if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
     return crypto.randomUUID().toLowerCase();
   }

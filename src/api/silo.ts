@@ -505,6 +505,11 @@ function audiobookRows(item: NativeItem): Partial<SiloItem> {
   };
 }
 
+/** A catalog card from another API (Watch Party's picker rows), mapped as the catalog's own are. */
+export function catalogCard(raw: Record<string, unknown>): SiloItem {
+  return toItem(raw as NativeItem);
+}
+
 function toItem(item: NativeItem): SiloItem {
   const runtimeMinutes = item.sort_metrics?.runtime_minutes ?? item.runtime_minutes;
   const runtimeSeconds = item.audiobook?.total_duration_seconds
@@ -1873,6 +1878,13 @@ export async function mintEventsTicket(session: Session): Promise<NativeEventsTi
 export function eventsSocketUrl(session: Session, channels: string[]): string {
   const base = normalizeServerUrl(session.serverUrl).replace(/^http/, "ws");
   const raw = `${base}/api/v2/events/ws?channels=${encodeURIComponent(channels.join(","))}`;
+  return new URL(raw, window.location.href).toString().replace(/^http/, "ws");
+}
+
+/** Watch Party's room socket (#329): no query string, which the server refuses. */
+export function roomSocketUrl(session: Session, roomId: string): string {
+  const base = normalizeServerUrl(session.serverUrl).replace(/^http/, "ws");
+  const raw = `${base}/api/v2/watch-together/rooms/${encodeURIComponent(roomId)}/ws`;
   return new URL(raw, window.location.href).toString().replace(/^http/, "ws");
 }
 
