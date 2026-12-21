@@ -75,6 +75,15 @@ describe("ProgressWatch", () => {
     expect(watch.frozen(10.2, true, FROZEN_AFTER_MS + 250)).toBe(false);
   });
 
+  it("counts only forward progress, not a standing player's jitter", () => {
+    const watch = new ProgressWatch();
+    watch.frozen(38.9, true, 0);
+    expect(watch.frozen(38.23, true, 300)).toBe(false);
+    expect(watch.frozen(38.18, true, 600)).toBe(true);
+    expect(watch.frozen(38.95, true, 900)).toBe(true);
+    expect(watch.frozen(39.1, true, 1200)).toBe(false);
+  });
+
   it("starts the wait again when a paused video is asked to play", () => {
     const watch = new ProgressWatch();
     watch.frozen(10, false, 0);
