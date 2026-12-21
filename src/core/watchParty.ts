@@ -10,7 +10,9 @@
 import {
   closeRoom,
   createRoom,
+  getMemberStates,
   getRoom,
+  getRoomPicker,
   getWatchPartyCapabilities,
   joinRoom,
   stageSelection,
@@ -18,6 +20,8 @@ import {
   stopPlayback,
   updatePolicy,
   type GuestControlPolicy,
+  type MemberStates,
+  type RoomPicker,
   type RoomProof,
   type RoomSelection,
   type RoomSnapshot,
@@ -246,3 +250,26 @@ export function leavePartyUnlessOwnedBy(session: Session | null) {
   if (party && (!session || party.owner !== ownerKey(session))) leaveParty();
 }
 
+
+/** Reads a room resource with this party's proof. */
+async function roomRead<T>(call: (session: Session, proof: RoomProof) => Promise<T>): Promise<T> {
+  const current = party;
+  const session = partySession;
+  if (!current || !session) throw new Error("You're not in a Watch Party.");
+  return call(session, current.proof);
+}
+
+/** The picker's shared rows (Continue Together, shared history, everyone's watchlists). */
+export function readPickerRows(): Promise<RoomPicker> {
+  return roomRead(getRoomPicker);
+}
+
+/** What each member in the room has watched of one title. */
+export function readMemberStates(contentId: string): Promise<MemberStates> {
+  return roomRead((session, proof) => getMemberStates(session, proof, [contentId]));
+}
+
+/** The room this TV is in, or null; for a screen to tell whether an answer is still current. */
+export function currentRoomId(): string | null {
+  return party?.proof.roomId ?? null;
+}

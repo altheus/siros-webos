@@ -1279,15 +1279,7 @@ export default function App() {
   if (route.name === "watch-party") {
     return (
       <>
-      <WatchPartyScreen
-        key={connectionEpoch}
-        session={session}
-        onBrowse={() => {
-          setSection("home");
-          setRoute({ name: "main" });
-          showAppNotice("Open a title, then choose More → Add to party.");
-        }}
-      />
+      <WatchPartyScreen key={connectionEpoch} session={session} />
       {overlays}
       </>
     );

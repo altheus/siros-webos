@@ -519,7 +519,8 @@ export type RoomPicker = {
   members: RoomMember[];
   continueTogether: PickerEntry[];
   watchlistUnion: PickerEntry[];
-  sharedHistory: PickerEntry[];
+  /** Absent where the server keeps no shared history; Continue Together stands in. */
+  sharedHistory?: PickerEntry[];
   hiddenPersonal: string[];
 };
 
@@ -561,7 +562,7 @@ export function parsePicker(raw: unknown): RoomPicker {
     members: array(o.members).map(parseMember).filter((m): m is RoomMember => !!m),
     continueTogether: entries(o.continue_together),
     watchlistUnion: entries(o.watchlist_union),
-    sharedHistory: entries(o.shared_history),
+    sharedHistory: o.shared_history === undefined || o.shared_history === null ? undefined : entries(o.shared_history),
     hiddenPersonal: array(o.hidden_personal).map(str).filter((s): s is string => !!s)
   };
 }

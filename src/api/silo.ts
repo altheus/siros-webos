@@ -1036,6 +1036,18 @@ export async function getHomeRails(session: Session): Promise<HomeRail[]> {
   }).filter((rail) => rail.items.length > 0);
 }
 
+/**
+ * The profile's own Continue Watching row from Home, alone: the layout, then that one section's
+ * cards. Empty when Home has no such row. The Watch Party picker shows it (#329), as Android TV does.
+ */
+export async function getContinueWatchingCards(session: Session): Promise<SiloItem[]> {
+  const layout = await requestV2<NativeHomeLayout>(session, "/home/layout");
+  const section = (layout.sections ?? []).find((s) => s.section_type === "continue_watching" || s.section_type === "in_progress");
+  if (!section) return [];
+  const response = await requestV2<NativeHomeSectionResponse>(session, `/home/sections/${encodeURIComponent(String(section.id))}/items`);
+  return inLibrary(sectionCards(response), section.library_id);
+}
+
 /** Rails MediaRail draws as wide 16:9 cards (Continue Watching and featured rows). */
 function isWideSection(section: { title?: string; section_type?: string; featured?: boolean }) {
   const type = section.section_type ?? "";

@@ -12,6 +12,7 @@ import {
   presenceSummary,
   primaryAction,
   seatOrder,
+  secondaryAction,
   seatState
 } from "./watchPartyLobby";
 
@@ -53,6 +54,21 @@ describe("join codes", () => {
   it("splits a code in two for reading", () => {
     expect(displayCode("ABCD2345")).toBe("ABCD 2345");
     expect(displayCode("ABC")).toBe("ABC");
+  });
+});
+
+describe("the button beside it", () => {
+  it("lets a host-pick host change the staged title beside Start", () => {
+    const staged = room({ selectedContentId: "c" });
+    expect(secondaryAction(staged, primaryAction(staged, caps))).toBe("change-title");
+    expect(secondaryAction(room(), primaryAction(room(), caps))).toBeNull();
+  });
+
+  it("lets a guest, or anyone beside Start in a vote room, suggest", () => {
+    const guest = room({ selfRole: "guest", selfCanManageRoom: false, members: [member({ isSelf: true })] });
+    expect(secondaryAction(guest, primaryAction(guest, caps))).toBe("suggest");
+    expect(secondaryAction(room({ selectionMode: "vote" }), { kind: "start" })).toBe("suggest");
+    expect(secondaryAction(room({ selfRole: "unknown", selfCanManageRoom: false }), { kind: "none" })).toBeNull();
   });
 });
 
