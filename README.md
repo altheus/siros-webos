@@ -76,7 +76,7 @@ Hopper is an independent, community-built client. It is not affiliated with or e
 - MP4 and MKV files the TV can open (H.264 or HEVC, HDR10 and HDR10+ included, with AAC, Dolby Digital or Dolby Digital Plus audio) play directly, so the server only sends the file. DTS audio plays directly too where the TV reports that it can play it. Other audio such as TrueHD, or an image subtitle, plays over HLS. Choosing another audio track in a file that plays directly switches at once, with no new stream, when the TV can decode that track.
 - On a slow connection, quality lowers when playback keeps buffering (or asks first, per the "Lower quality when buffering" setting), with an option to restore it.
 - Subtitle appearance, sync and online search (when the server has a subtitle provider), plus AI subtitle translation where the server supports it. Subtitle brightness can be set separately for SDR, HDR and Dolby Vision on recent Silo servers. Secondary subtitles show a second text track under the main one, for example the original language with a translation.
-- Sleep timer and audio delay in the player. HDR and Dolby Vision are switched on or off in Settings → Playback.
+- Sleep timer in the player. HDR and Dolby Vision are switched on or off in Settings → Playback.
 - Dolby Digital and Dolby Digital Plus audio is sent to the TV untouched, so the TV can pass it to a soundbar or receiver. If the stream fails, playback starts again where it stopped, and the server converts the audio if it fails a second time.
 
 **Built for the TV**
@@ -99,7 +99,7 @@ Hopper is an independent, community-built client. It is not affiliated with or e
 - **TV models:** Hopper needs webOS 6 (2021 TVs) or later. Playback has been tested on one LG TV (webOS 22). Other webOS versions and codecs haven't been fully tested, and webOS 6 hasn't been tried on a TV yet.
 - **Phone remote:** the phone can't open Hopper on the TV, and can't start a title while the TV shows the profile picker or uses a different Silo server. The connection between phone and TV isn't encrypted, as with Silo's other TV apps.
 - **Connection errors:** the connection-lost and signed-out screens have been tested in a desktop browser only, not yet on a TV.
-- **Audio delay** can only delay audio by 0 to 1000 ms. It can't move audio earlier.
+- **Audio delay** isn't available. The TV doesn't pass a video's sound to the app, so there is nothing to delay; use the TV's or the sound system's own audio sync setting.
 - **Playback speed** isn't available. The TV ignores speed changes on streamed video, so Hopper doesn't offer it.
 - **Watch Party** isn't available yet. It's being built.
 

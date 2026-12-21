@@ -4,7 +4,13 @@ const graphs = new WeakMap<HTMLVideoElement, Graph>();
 
 export const MAX_AUDIO_DELAY_MS = 1000;
 
+/**
+ * Whether the delay can work here. Never on webOS: the TV plays a video's sound through its own
+ * media pipeline and gives Web Audio none of it, so on webOS 22 a 500 ms delay changed nothing by
+ * ear, over direct play and over HLS, and an analyser read only silence (#358).
+ */
 export function audioDelaySupported() {
+  if (typeof navigator !== "undefined" && /Web0S|webOS/i.test(navigator.userAgent)) return false;
   return typeof window !== "undefined" && Boolean(window.AudioContext ?? (window as unknown as { webkitAudioContext?: unknown }).webkitAudioContext);
 }
 
