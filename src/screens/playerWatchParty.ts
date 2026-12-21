@@ -137,7 +137,8 @@ export function usePartyBinding(playback: PartyPlayback | undefined, port: RoomP
       seekTo: seconds => portRef.current.seekTo(seconds),
       setPlaying: playing => portRef.current.setPlaying(playing),
       setCorrectionRate: rate => portRef.current.setCorrectionRate(rate),
-      isBuffered: seconds => portRef.current.isBuffered(seconds)
+      isBuffered: seconds => portRef.current.isBuffered(seconds),
+      rateCorrects: () => portRef.current.rateCorrects?.() !== false
     };
     const created = new RoomPlaybackBinding(partyRoom, proxy, {
       monotonicNowMs: () => performance.now(),
