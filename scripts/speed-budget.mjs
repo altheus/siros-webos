@@ -163,9 +163,14 @@ const PAGE_HELPERS = String.raw`(function () {
   var sb = window.__speedBudget = { keydownAt: null };
   // The video's clock at the press, read before the player handles the key: by the time a watcher
   // starts, the player may already have seeked and the video reports the target.
-  sb.onKey = function () { if (sb.keydownAt == null) { sb.keydownAt = performance.now(); var v = video(); sb.keyVideoTime = v ? v.currentTime : null; } };
+  // The seek bar's position, in the title's time: a replan starts a stream whose clock counts from
+  // another origin, so a replanned skip's jump is read from the bar (#365). After a replan the bar
+  // holds the target until playback reaches it, so a skip that lands a little short still reads as
+  // the full skip; the budget is on the time, not the jump.
+  function barAt() { var s = document.querySelector(".player-shell [role=slider][aria-valuenow]"); var n = s ? Number(s.getAttribute("aria-valuenow")) : NaN; return isFinite(n) ? n : null; }
+  sb.onKey = function () { if (sb.keydownAt == null) { sb.keydownAt = performance.now(); var v = video(); sb.keyVideoTime = v ? v.currentTime : null; sb.keyBar = barAt(); } };
   window.addEventListener("keydown", sb.onKey, true);
-  sb.arm = function () { sb.keydownAt = null; sb.keyVideoTime = null; return true; };
+  sb.arm = function () { sb.keydownAt = null; sb.keyVideoTime = null; sb.keyBar = null; return true; };
   function active() { return document.activeElement; }
   function inside(selector) { var a = active(); return !!(a && a.closest && a.closest(selector)); }
   sb.is = {
@@ -238,10 +243,7 @@ const PAGE_HELPERS = String.raw`(function () {
   // of the time between two frames), so buffering after a short skip can't hide it.
   var SEEK_SETTLE_MS = 1500;
   sb.watchSeek = function (timeoutMs) { return new Promise(function (resolve) {
-    // The seek bar's position, in the title's time: a replan starts a stream whose clock counts from
-    // another origin, so the jump is read from the bar then (#365).
-    function barAt() { var s = document.querySelector(".player-shell [role=slider][aria-valuenow]"); var n = s ? Number(s.getAttribute("aria-valuenow")) : NaN; return isFinite(n) ? n : null; }
-    var start = performance.now(); var v0 = video(); var from = v0 ? v0.currentTime : 0; var bar0 = barAt(); var src0 = v0 ? v0.currentSrc : ""; var r = {}; var base = null;
+    var start = performance.now(); var v0 = video(); var from = v0 ? v0.currentTime : 0; var src0 = v0 ? v0.currentSrc : ""; var r = {}; var base = null;
     var moved = false; var lastTime = from; var lastAt = start; var lastSrc = src0;
     function at() { return sb.keydownAt == null ? null : Math.round(performance.now() - sb.keydownAt); }
     (function tick() {
@@ -255,7 +257,7 @@ const PAGE_HELPERS = String.raw`(function () {
         if (r.started == null && moved) r.started = at();
         // Resumed: the clock running on from the frame before, as for the first frame (watchPlay).
         if (r.started != null && moved && !v.seeking && !v.paused && v.readyState >= 3) {
-          if (base != null && r.resumed == null && v.currentTime > base + 0.01 && v.currentTime < base + 1) { r.resumed = at(); var barNow = barAt(); r.jump = v.currentSrc !== src0 && bar0 != null && barNow != null ? Math.round(barNow - bar0) : Math.round(v.currentTime - (sb.keyVideoTime != null ? sb.keyVideoTime : from)); r.delivery = delivery(v); }
+          if (base != null && r.resumed == null && v.currentTime > base + 0.01 && v.currentTime < base + 1) { r.resumed = at(); var barNow = barAt(); r.jump = v.currentSrc !== src0 && sb.keyBar != null && barNow != null ? Math.round(barNow - sb.keyBar) : Math.round(v.currentTime - (sb.keyVideoTime != null ? sb.keyVideoTime : from)); r.delivery = delivery(v); }
           base = v.currentTime;
         } else {
           base = null;
