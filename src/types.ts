@@ -23,6 +23,9 @@ export type TemporaryLane = {
   onRefused(): void;
 };
 
+/** One external rating as a title page shows it (the server's CatalogRating): "IMDb" and "8.5". */
+export type DisplayRating = { source: string; name: string; display: string };
+
 /** One later episode of a multi-episode file (#261): its own number, title and description. */
 export type SpannedEpisode = { Id: string; IndexNumber: number; Name: string; Overview?: string };
 
@@ -76,6 +79,8 @@ export type SiloItem = {
   /** Suggested minimum viewer age from an advisory service, and which one (#334). */
   AdvisoryAge?: number;
   AdvisorySource?: string;
+  /** The external ratings the server chose and formatted for a title page; undefined from an older server. */
+  Ratings?: DisplayRating[];
   ImdbRating?: number;
   TmdbRating?: number;
   RuntimeMinutes?: number;

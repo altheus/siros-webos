@@ -1,6 +1,6 @@
 import { titleArtEnabled } from "../core/titleArt";
 import type { ThemeSelection } from "../core/themeMusic";
-import type { HomeRail, ItemsResponse, Session, TemporaryLane, SiloCalendarDay, SiloBoxSet, SiloCalendarItem, SiloCollection, SiloItem, SiloLibrary, SiloMediaRequest, SiloProfile, SiloRequestResult } from "../types";
+import type { DisplayRating, HomeRail, ItemsResponse, Session, TemporaryLane, SiloCalendarDay, SiloBoxSet, SiloCalendarItem, SiloCollection, SiloItem, SiloLibrary, SiloMediaRequest, SiloProfile, SiloRequestResult } from "../types";
 import { serverRegistry } from "../core/serverRegistry";
 import { getDeviceId } from "../platform/device";
 import { publishSessionExpired, serverFetch } from "./connection";
@@ -296,6 +296,8 @@ type NativeItem = Record<string, unknown> & {
   networks?: string[];
   rating_imdb?: number;
   rating_tmdb?: number;
+  /** A title page's ratings, chosen and formatted by the server (CatalogRating). */
+  ratings?: unknown;
   logo_url?: string;
   still_url?: string;
   /** Episode lists (seasons/{n}/episodes) send the still's thumbhash and flag under these names. */
@@ -452,6 +454,21 @@ type NativeLibrary = {
   library_type?: string;
 };
 
+/**
+ * A title page's `ratings`, entry by entry (Android's DisplayRatingListSerializer): an entry
+ * without a name or display text is dropped rather than losing the rest. Undefined when the
+ * server leaves the list out, so the page falls back to the IMDb and TMDB scores.
+ */
+export function displayRatings(raw: unknown): DisplayRating[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  return raw.flatMap(entry => {
+    if (!entry || typeof entry !== "object") return [];
+    const { source, name, display } = entry as Record<string, unknown>;
+    if (typeof name !== "string" || !name.trim() || typeof display !== "string" || !display.trim()) return [];
+    return [{ source: typeof source === "string" ? source : "", name, display }];
+  });
+}
+
 function itemType(value?: string) {
   const types: Record<string, string> = {
     movie: "Movie",
@@ -573,6 +590,7 @@ function toItem(item: NativeItem): SiloItem {
     ContentRating: item.content_rating,
     AdvisoryAge: item.advisory_age,
     AdvisorySource: item.advisory_source,
+    Ratings: displayRatings(item.ratings),
     ImdbRating: item.rating_imdb,
     TmdbRating: item.rating_tmdb,
     // What a poster's badges show (#175, Android OverlayDataExtractor).

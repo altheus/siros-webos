@@ -4267,14 +4267,51 @@ body {
   object-position: left bottom;
 }
 
+/* The facts row (Android TV's TvFactsRow): chips, then facts, ratings and source tokens joined by
+   dots. It never wraps; the source tokens give way first. */
 .details-facts {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
   gap: 14px;
   margin: 10px 0 6px;
   color: rgba(244,244,242,.88);
   font-size: 1.25rem;
+  font-weight: calc(500 + var(--font-weight-boost));
+  white-space: nowrap;
+}
+.details-facts > * { flex: 0 0 auto; }
+.details-facts > .hero-facts-sources {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.hero-facts-sources > span + span { margin-left: 14px; }
+.hero-facts-dot {
+  color: rgba(255,255,255,.45);
+  font-weight: calc(600 + var(--font-weight-boost));
+}
+.hero-rating {
+  display: inline-flex;
+  align-items: baseline;
+  color: #fff;
+}
+.hero-rating-mark {
+  margin-right: .35em;
+  font-weight: calc(600 + var(--font-weight-boost));
+  opacity: .72;
+}
+/* TMDB's logo, as tall as the score's capitals and sitting on its baseline. */
+.hero-rating-logo {
+  align-self: center;
+  height: .7em;
+  width: calc(.7em * 273.42 / 35.52);
+  margin-right: .35em;
+}
+.hero-rating-score {
+  font-weight: calc(700 + var(--font-weight-boost));
+  font-variant-numeric: tabular-nums;
 }
 
 /* Time left: a progress ring + label that stands out from the plain facts. */
@@ -5651,12 +5688,9 @@ html[data-poster-size="large"] .rail-track.wide-rail { grid-auto-columns: clamp(
    tabs and the episode row stay where they are. */
 .series-copy { width: min(1184px, 76vw); }
 .series-screen .details-facts {
-  flex-wrap: nowrap;
   min-height: 1.5em;
   overflow: hidden;
-  white-space: nowrap;
 }
-.series-screen .details-facts > * { flex: 0 0 auto; }
 .series-overview-slot {
   /* Three lines of the overview plus the button's padding and margin. */
   height: calc(1.5rem * 1.45 * 3 + 32px);
