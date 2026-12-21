@@ -22,6 +22,7 @@ export function TopNav({
   onProfile,
   onRequests,
   onHistory,
+  onWatchParty,
   onProfiles,
   onAddProfile,
   onSignOut,
@@ -36,6 +37,8 @@ export function TopNav({
   onProfile: () => void;
   onRequests: () => void;
   onHistory: () => void;
+  /** Watch Party (#329), after Requests as on Android TV; absent where it isn't offered. */
+  onWatchParty?: () => void;
   onProfiles: () => void;
   onAddProfile: () => void;
   onSignOut: () => void;
@@ -293,6 +296,7 @@ export function TopNav({
                 Change Account · Sign Out. Watchlist and Favorites live under For You. */}
             <button type="button" className="profile-menu-item" data-tv-focusable="true" data-profile-menu-item="history" onClick={() => handleProfileAction(onHistory)}><ProfileMenuIcon name="history" /><span>History</span></button>
             {requestsAvailable === false ? null : <button type="button" className="profile-menu-item" data-tv-focusable="true" data-profile-menu-item="requests" onClick={() => handleProfileAction(onRequests)}><ProfileMenuIcon name="requests" /><span>Requests</span></button>}
+            {onWatchParty ? <button type="button" className="profile-menu-item" data-tv-focusable="true" data-profile-menu-item="watch-party" onClick={() => handleProfileAction(onWatchParty)}><ProfileMenuIcon name="watch-party" /><span>Watch Party</span></button> : null}
             <div className="profile-menu-divider" />
             <button type="button" className="profile-menu-item" data-tv-focusable="true" onClick={() => handleProfileAction(onProfile)}><ProfileMenuIcon name="settings" /><span>Settings</span></button>
             {profileRow === "switch" ? <button type="button" className="profile-menu-item" data-tv-focusable="true" data-profile-menu-item="switch-profile" onClick={() => handleProfileAction(onProfiles)}><ProfileMenuIcon name="switch-profile" /><span>Switch Profile</span></button> : null}
@@ -306,12 +310,13 @@ export function TopNav({
   );
 }
 
-function ProfileMenuIcon({ name }: { name: "switch-profile" | "add-profile" | "requests" | "history" | "settings" | "server" | "sign-out" }) {
+function ProfileMenuIcon({ name }: { name: "switch-profile" | "add-profile" | "requests" | "history" | "watch-party" | "settings" | "server" | "sign-out" }) {
   const paths: Record<typeof name, React.ReactNode> = {
     "switch-profile": <><path d="M8 7h9a3 3 0 0 1 0 6H9" /><path d="m11 4-3 3 3 3" /><path d="M16 17H7a3 3 0 0 1 0-6h9" /><path d="m13 20 3-3-3-3" /></>,
     "add-profile": <><circle cx="10" cy="8" r="3.5" /><path d="M3.5 19.5a6.5 6.5 0 0 1 13 0" /><path d="M19 8v6" /><path d="M16 11h6" /></>,
     requests: <><path d="M4 13.5 6.5 5h11l2.5 8.5V19a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1v-5.5Z" /><path d="M4 13.5h5a3 3 0 0 0 6 0h5" /></>,
     history: <><path d="M4 12a8 8 0 1 1 13.8 5.2" /><path d="M4 4v5h5" /><path d="M12 8v5l3.5 2" /></>,
+    "watch-party": <><circle cx="9" cy="8" r="3" /><path d="M3.5 19a5.5 5.5 0 0 1 11 0" /><circle cx="17" cy="9" r="2.5" /><path d="M15.5 14.2A4.5 4.5 0 0 1 21 18.5" /></>,
     settings: <><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.7l.1.1a2 2 0 0 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.7-.3 1.7 1.7 0 0 0-1 1.5V20a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1-1.5 1.7 1.7 0 0 0-1.7.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1A1.7 1.7 0 0 0 4.6 15a1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1 1.7 1.7 0 0 0-.3-1.7l-.1-.1a2 2 0 0 1 2.8-2.8l.1.1A1.7 1.7 0 0 0 9 4.6a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.7-.3l.1-.1a2 2 0 0 1 2.8 2.8l-.1.1A1.7 1.7 0 0 0 19.4 9c.4.3.8.9.8 1.5v.1a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1Z" /></>,
     server: <><path d="M5 12h14" /><path d="M7 7h10a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2Z" /><path d="M8 10h8" /></>,
     "sign-out": <><path d="M9 7V5.8A1.8 1.8 0 0 1 10.8 4h6.4A1.8 1.8 0 0 1 19 5.8v12.4A1.8 1.8 0 0 1 17.2 20h-6.4A1.8 1.8 0 0 1 9 18.2V17" /><path d="M14 12H4" /><path d="m8 8 4 4-4 4" /></>,

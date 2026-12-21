@@ -20,6 +20,7 @@ import type { PlaybackChoices, WatchDetail } from "../api/playback";
 import type { DetailPerson, DetailTrailer, SeasonRequestState } from "../api/silo";
 import { localToday, seasonRail, type EpisodeGap, type RailEntry } from "../core/episodeGaps";
 import { showMissingEpisodes } from "../core/missingEpisodes";
+import { WatchPartyMoreRow } from "../components/WatchPartyMoreRow";
 import type { Session, SiloItem } from "../types";
 import { applyWatchedState, publishWatchState } from "../core/watchState";
 import { RatingStars } from "../components/RatingStars";
@@ -41,6 +42,8 @@ type Props = {
   restoreCastIndex?: number;
   onOpenPerson: (person: DetailPerson, index: number) => void;
   onPlayExtra: (trailer: DetailTrailer) => void;
+  /** Opens Watch Party after More → Watch Party or Add to party (#329). */
+  onWatchParty?: () => void;
 };
 
 
@@ -105,7 +108,7 @@ function resolveNextUp(episodes: SiloItem[]) {
   return episodes.find(isInProgress) ?? episodes.find(episode => !isWatched(episode)) ?? episodes[0];
 }
 
-export function SeriesScreen({ session, series, initialEpisode, onPlayEpisode, onShuffle, onOpenSimilar, onOpenCollection, restoreCastIndex, onOpenPerson, onPlayExtra }: Props) {
+export function SeriesScreen({ session, series, initialEpisode, onPlayEpisode, onShuffle, onOpenSimilar, onOpenCollection, restoreCastIndex, onOpenPerson, onPlayExtra, onWatchParty }: Props) {
   const [show, setShow] = useState(series);
   // A start is planned from the speed reading: freshen an old one while the page is read (#352).
   useEffect(() => checkSpeedBeforePlay(session), [session, series.Id]);
@@ -668,6 +671,8 @@ export function SeriesScreen({ session, series, initialEpisode, onPlayEpisode, o
               </MoreRow>
             ) : null}
             <button ref={addToCollectionRef} type="button" data-tv-focusable="true" className="browse-panel-row" onClick={() => setCollectionsOpen(true)}><span>Add to Collection</span></button>
+            {/* The episode Play would start, as on Android TV. */}
+            {onWatchParty && target ? <WatchPartyMoreRow session={session} item={{ ...target, LibraryId: target.LibraryId ?? series.LibraryId }} onOpenParty={() => { closeMore(); onWatchParty(); }} /> : null}
             </>}
           </div>
         </div>

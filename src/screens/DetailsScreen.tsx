@@ -17,6 +17,7 @@ import { subscribePlaybackSettled, subscribeWatchState } from "../core/watchStat
 import { AlsoInSection } from "../components/AlsoInSection";
 import type { PlaybackChoices } from "../api/playback";
 import type { DetailPerson, DetailTrailer } from "../api/silo";
+import { WatchPartyMoreRow } from "../components/WatchPartyMoreRow";
 import type { Session, SiloBoxSet, SiloItem } from "../types";
 import { hidesEpisodeImage, hidesEpisodeOverview, useEpisodeSpoilerPreferences } from "../core/episodeSpoilers";
 
@@ -32,6 +33,8 @@ type Props = {
   restoreCastIndex?: number;
   onOpenPerson: (person: DetailPerson, index: number) => void;
   onPlayExtra: (trailer: DetailTrailer) => void;
+  /** Opens Watch Party after More → Watch Party or Add to party (#329). */
+  onWatchParty?: () => void;
 };
 
 function clock(seconds: number) {
@@ -64,7 +67,7 @@ function typeLabel(type?: string) {
   return type ?? "";
 }
 
-export function DetailsScreen({ session, item, onPlay, onOpenSimilar, onOpen, onOpenBoxSet, restoreCastIndex, onOpenPerson, onPlayExtra }: Props) {
+export function DetailsScreen({ session, item, onPlay, onOpenSimilar, onOpen, onOpenBoxSet, restoreCastIndex, onOpenPerson, onPlayExtra, onWatchParty }: Props) {
   const [detail, setDetail] = useState(item);
   // A start is planned from the speed reading: freshen an old one while the page is read (#352).
   useEffect(() => checkSpeedBeforePlay(session), [session, item.Id]);
@@ -455,6 +458,7 @@ export function DetailsScreen({ session, item, onPlay, onOpenSimilar, onOpen, on
               <span>{watched ? `Mark ${detail.Type === "Episode" ? "Episode" : detail.Type === "Movie" ? "Movie" : "Item"} Unwatched` : `Mark ${detail.Type === "Episode" ? "Episode" : detail.Type === "Movie" ? "Movie" : "Item"} Watched`}</span>
             </button>
             {detail.Type === "Movie" ? <button ref={addToCollectionRef} type="button" data-tv-focusable="true" className="browse-panel-row" onClick={() => setCollectionsOpen(true)}><span>Add to Collection</span></button> : null}
+            {onWatchParty ? <WatchPartyMoreRow session={session} item={detail} onOpenParty={() => { closeMore(); onWatchParty(); }} /> : null}
             </>}
           </div>
         </div>
