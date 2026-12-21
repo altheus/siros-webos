@@ -111,7 +111,9 @@ export function seriesEpisodeFacts(episode: SiloItem, showRatings: DisplayRating
   const end = rangeEnd(episode);
   const sources = [
     seasonLabel(episode.ParentIndexNumber),
-    end != null ? `Episodes ${episode.IndexNumber}–${end}` : episodeNumber(episode)
+    // A date-labelled series names neither the number nor a range: the air date leads the facts.
+    labelsByAirDate(episode.EpisodeLabels) && calendarDay(episode.AirDate) ? ""
+      : end != null ? `Episodes ${episode.IndexNumber}–${end}` : episodeNumber(episode)
   ].filter(Boolean);
   return { facts, ratings: showRatings, sources };
 }

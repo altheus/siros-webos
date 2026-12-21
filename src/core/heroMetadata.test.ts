@@ -76,6 +76,12 @@ describe("seriesEpisodeFacts", () => {
     expect(facts.sources).toEqual(["Season 2026"]);
   });
 
+  it("leaves out the range of a date-labelled multi-episode file", () => {
+    const facts = seriesEpisodeFacts(item({ Type: "Episode", AirDate: "2026-07-08", EpisodeLabels: "air_date", ParentIndexNumber: 2026, IndexNumber: 4, IndexNumberEnd: 5 }), []);
+    expect(facts.sources).toEqual(["Season 2026"]);
+    expect(facts.facts).toContain("2 episodes");
+  });
+
   it("names a multi-episode file's range and count", () => {
     const facts = seriesEpisodeFacts(item({ Type: "Episode", ParentIndexNumber: 1, IndexNumber: 4, IndexNumberEnd: 5, SpannedEpisodes: [{ Id: "2", IndexNumber: 5, Name: "" }] }), []);
     expect(facts.facts).toEqual(["2 episodes"]);
