@@ -34,7 +34,9 @@ function harness(start: Partial<RoomSnapshot> = {}, rateCorrects?: boolean) {
     echo: null as { epoch: number; sessionId: string } | null,
     offset: SERVER_AHEAD_MS as number | null,
     obs: { ...IDLE_OBSERVATION, sessionId: "s1", selectionRevision: 3, state: "ready", sampledAtMs: now } as RoomPlayerObservation,
-    rate: 1
+    rate: 1,
+    /** The room port refuses the buffering report (a socket closing while still writable). */
+    refuseBuffering: false
   };
   const binding = new RoomPlaybackBinding(
     {
@@ -46,7 +48,7 @@ function harness(start: Partial<RoomSnapshot> = {}, rateCorrects?: boolean) {
       attachSession: sessionId => { sent.push({ type: "attach_session", sessionId }); return true; },
       stateReport: (_sessionId, position, isPaused, commandId, isReady) => { sent.push({ type: "state_report", position, isPaused, commandId, isReady }); return true; },
       ready: (_sessionId, position, isPaused, commandId) => { sent.push({ type: "ready", position, isPaused, commandId }); return true; },
-      buffering: (_sessionId, position) => { if (!state.writable) return false; sent.push({ type: "buffering", position }); return true; },
+      buffering: (_sessionId, position) => { if (state.refuseBuffering) return false; sent.push({ type: "buffering", position }); return true; },
       transportRequest: (action, position, isPaused) => { sent.push({ type: "transport_request", action, position, isPaused }); return true; },
       partyStarted: sessionId => { sent.push({ type: "party_started", sessionId }); return true; }
     },
@@ -251,9 +253,9 @@ describe("RoomPlaybackBinding", () => {
 
     it("counts only stalls the room heard about", () => {
       const h = playing();
-      h.state.writable = false;
+      h.state.refuseBuffering = true;
       stall(h);
-      h.state.writable = true;
+      h.state.refuseBuffering = false;
       stall(h);
       expect(h.binding.lowerQualityOffered).toBe(false);
     });
