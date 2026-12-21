@@ -3,6 +3,7 @@ import QRCode from "qrcode";
 import { backdropUrl, getCatalogItem } from "../api/silo";
 import { errorStatus, watchPartyUsable, type RoomSnapshot, type SelectionMode, type Suggestion, type WatchPartyCapabilities } from "../api/watchParty";
 import { JoinCodeDialog } from "../components/JoinCodeDialog";
+import { placeRailItem } from "../navigation/spatial";
 import { WatchPartyPicker } from "../components/WatchPartyPicker";
 import { PartyBallot, PartySuggestionStrip, SuggestionMenu } from "../components/WatchPartySuggestions";
 import { episodeLabel } from "../core/episodeLabel";
@@ -306,6 +307,28 @@ function PartyLobby({ session, party }: { session: Session; party: PartyState })
   // The suggestion went away (removed, promoted) while its menu was open.
   useEffect(() => { if (menuFor && !menuSuggestion) closeMenu(); });
 
+  // Up from the lobby's buttons goes to the suggestions, which sit across the screen from them;
+  // the nearest control up there would be Party options. Focus lands on the card used last.
+  const lastCard = useRef<string | null>(null);
+  useEffect(() => {
+    const onFocus = (event: FocusEvent) => {
+      const card = event.target instanceof HTMLElement ? event.target.closest<HTMLElement>(".party-suggestion") : null;
+      if (card) lastCard.current = card.dataset.suggestionId ?? null;
+    };
+    document.addEventListener("focusin", onFocus);
+    return () => document.removeEventListener("focusin", onFocus);
+  }, []);
+  const upToSuggestions = (event: React.KeyboardEvent) => {
+    if (event.key !== "ArrowUp") return;
+    const cards = Array.from(document.querySelectorAll<HTMLElement>(".party-suggestions [data-tv-focusable='true']"));
+    if (!cards.length) return;
+    const target = cards.find(card => card.dataset.suggestionId === lastCard.current) ?? cards[0];
+    event.preventDefault();
+    event.stopPropagation();
+    target.focus({ preventScroll: true });
+    placeRailItem(target);
+  };
+
   const openModal = (next: Modal) => {
     opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     setModal(next);
@@ -325,6 +348,8 @@ function PartyLobby({ session, party }: { session: Session; party: PartyState })
   const hero = lobbyHero(room, suggestions);
   const hint = lobbyHint(room, suggestions);
   const voting = room.selectionMode === "vote" && room.phase === "lobby";
+  // A vote lobby asks its question; the last title played stays out of it until a new one starts.
+  const showsTitle = !!room.selectedContentId && !hero.voteQuestion;
   const dot = connectionLabel(room, connected, reconnecting);
   const banner = error || party.notice || lobbyBanner(room, reconnecting);
   const title = hero.title ?? staged?.Name ?? "Loading title…";
@@ -345,10 +370,10 @@ function PartyLobby({ session, party }: { session: Session; party: PartyState })
       <section className="party-lobby-hero">
         <div className="party-eyebrow">{hero.eyebrow}</div>
         <h1 className={staged || hero.title ? "" : "loading"}>{title}</h1>
-        {room.selectedContentId && staged ? <div className="party-facts">{facts(staged)}</div> : null}
-        {room.selectedContentId && hero.supporting ? <div className="party-caption">{hero.supporting}</div> : null}
-        {!room.selectedContentId && hero.supporting ? <p className="party-caption">{hero.supporting}</p> : null}
-        {room.selectedContentId && staged?.Overview ? <p className="party-overview">{staged.Overview}</p> : null}
+        {showsTitle && staged ? <div className="party-facts">{facts(staged)}</div> : null}
+        {showsTitle && hero.supporting ? <div className="party-caption">{hero.supporting}</div> : null}
+        {!showsTitle && hero.supporting ? <p className="party-caption">{hero.supporting}</p> : null}
+        {showsTitle && staged?.Overview ? <p className="party-overview">{staged.Overview}</p> : null}
         {room.phase === "playing" ? <div className="party-banner">The party is playing. Playing together on this TV isn't ready yet.</div> : null}
         {banner ? <div className="party-banner warning" role="alert">{banner}</div> : null}
       </section>
@@ -381,7 +406,7 @@ function PartyLobby({ session, party }: { session: Session; party: PartyState })
             </button>
           </div>
         </div>
-        <div className="party-lobby-actions">
+        <div className="party-lobby-actions" onKeyDown={upToSuggestions}>
           <div className="party-lobby-buttons">
             <PrimaryButton kind={primary.kind} isReady={primary.kind === "ready" && primary.isReady} hasSelection={!!room.selectedContentId} winnerTitle={winner?.title}
               disabled={busy || (primary.kind === "start" && !connected)} buttonRef={primaryRef} onClick={onPrimary} />

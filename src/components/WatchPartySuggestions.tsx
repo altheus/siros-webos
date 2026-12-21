@@ -124,7 +124,7 @@ function SuggestionCard({ session, suggestion, label, focusable, disabled, hasMe
   const poster = serverImageUrl(session, suggestion.posterUrl);
   return (
     <div className="party-suggestion-wrap">
-      <button ref={ref} type="button" className="party-suggestion" aria-label={label} aria-disabled={disabled || undefined}
+      <button ref={ref} type="button" className="party-suggestion" data-suggestion-id={suggestion.id} aria-label={label} aria-disabled={disabled || undefined}
         data-tv-focusable={focusable ? "true" : undefined} data-menu-context={focusable && hasMenu ? "true" : undefined}
         tabIndex={focusable ? 0 : -1} onClick={() => { if (focusable) onSelect(); }}>
         <span className="party-suggestion-poster">

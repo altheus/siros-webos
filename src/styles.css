@@ -6066,7 +6066,7 @@ html[data-poster-size="large"] .rail-track.wide-rail { grid-auto-columns: clamp(
 .party-lobby-buttons .tv-button { margin-top: 0; }
 
 /* Watch Party suggestions (#329): the vote room's ballot and the host-pick strip. */
-.party-suggestions { position: relative; margin-bottom: 8px; }
+.party-suggestions { position: relative; margin-bottom: 30px; }
 .party-suggestions-head { display: flex; align-items: baseline; gap: 18px; }
 .party-suggestions > .party-caption { margin: 0 0 6px; }
 .rail-track.party-ballot { grid-auto-columns: 150px; margin: -18px -22px -16px; padding: 26px 24px 20px; }
@@ -6083,7 +6083,7 @@ html[data-poster-size="large"] .rail-track.wide-rail { grid-auto-columns: clamp(
 .party-suggestion-title { font-size: 1.25rem; font-weight: calc(600 + var(--font-weight-boost)); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .party-suggestion-subtitle { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .party-suggestion-badge { position: absolute; top: 6px; left: 6px; }
-.party-vote-badge { display: inline-flex; align-items: baseline; gap: 4px; padding: 2px 8px; border: 1px solid rgba(255,255,255,.2); border-radius: 999px; background: rgba(0,0,0,.72); color: #fff; font-size: 1.25rem; font-weight: calc(700 + var(--font-weight-boost)); letter-spacing: .06em; }
+.party-vote-badge { white-space: nowrap; display: inline-flex; align-items: baseline; gap: 4px; padding: 2px 8px; border: 1px solid rgba(255,255,255,.2); border-radius: 999px; background: rgba(0,0,0,.72); color: #fff; font-size: 1.25rem; font-weight: calc(700 + var(--font-weight-boost)); letter-spacing: .06em; }
 .party-vote-badge b { font: calc(700 + var(--font-weight-boost)) 1.25rem/1 ui-monospace, Menlo, monospace; }
 .party-vote-badge.leader { border-color: transparent; background: #fff; color: #000; }
 .party-vote-mark { position: absolute; top: 6px; right: 6px; display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: var(--server-accent, #3ccf7a); color: #000; font-size: 1rem; font-weight: 800; }
