@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { RoomSnapshot } from "../api/watchParty";
 import type { TransportCommand } from "../api/watchPartySocket";
-import { IDLE_OBSERVATION, RoomPlaybackBinding, type RoomPlaybackNotice, type RoomPlayerObservation } from "./roomPlaybackBinding";
+import { IDLE_OBSERVATION, preparationReady, RoomPlaybackBinding, type RoomPlaybackNotice, type RoomPlayerObservation } from "./roomPlaybackBinding";
 
 const SERVER_AHEAD_MS = 10_000;
 
@@ -26,6 +26,7 @@ function harness(start: Partial<RoomSnapshot> = {}, rateCorrects?: boolean) {
   const notices: RoomPlaybackNotice[] = [];
   const seeks: number[] = [];
   const rates: Array<number | null> = [];
+  const confirmed: string[] = [];
   const state = {
     snapshot: room(start) as RoomSnapshot | null,
     epoch: 1,
@@ -46,7 +47,8 @@ function harness(start: Partial<RoomSnapshot> = {}, rateCorrects?: boolean) {
       stateReport: (_sessionId, position, isPaused, commandId, isReady) => { sent.push({ type: "state_report", position, isPaused, commandId, isReady }); return true; },
       ready: (_sessionId, position, isPaused, commandId) => { sent.push({ type: "ready", position, isPaused, commandId }); return true; },
       buffering: (_sessionId, position) => { sent.push({ type: "buffering", position }); return true; },
-      transportRequest: (action, position, isPaused) => { sent.push({ type: "transport_request", action, position, isPaused }); return true; }
+      transportRequest: (action, position, isPaused) => { sent.push({ type: "transport_request", action, position, isPaused }); return true; },
+      partyStarted: sessionId => { sent.push({ type: "party_started", sessionId }); return true; }
     },
     {
       observe: () => state.obs,
@@ -54,7 +56,8 @@ function harness(start: Partial<RoomSnapshot> = {}, rateCorrects?: boolean) {
       setPlaying: playing => { state.obs = { ...state.obs, playWhenReady: playing, isPlaying: playing && state.obs.state === "ready" }; },
       setCorrectionRate: rate => { rates.push(rate); state.rate = rate ?? 1; },
       isBuffered: () => true,
-      ...(rateCorrects == null ? {} : { rateCorrects: () => rateCorrects })
+      ...(rateCorrects == null ? {} : { rateCorrects: () => rateCorrects }),
+      confirmPartyPlayback: sessionId => { confirmed.push(sessionId); state.obs = { ...state.obs, preparingParty: false }; return true; }
     },
     {
       monotonicNowMs: () => now,
@@ -82,7 +85,7 @@ function harness(start: Partial<RoomSnapshot> = {}, rateCorrects?: boolean) {
     executeAt: new Date(now + SERVER_AHEAD_MS + 500).toISOString(), issuedAt: "", playbackState: "playing", ...overrides
   });
   const attach = () => { binding.tick(); state.echo = { epoch: state.epoch, sessionId: "s1" }; binding.tick(); };
-  return { binding, state, sent, notices, seeks, rates, advance, command, attach, now: () => now };
+  return { binding, state, sent, notices, seeks, rates, confirmed, advance, command, attach, now: () => now };
 }
 
 describe("RoomPlaybackBinding", () => {
@@ -212,6 +215,41 @@ describe("RoomPlaybackBinding", () => {
     expect(h.sent.filter(s => s.type === "state_report").length).toBe(reports);
   });
 
+  it("holds a prepared episode's readiness until a few seconds are buffered", () => {
+    const startsAt = new Date(1_000_000 + SERVER_AHEAD_MS + 10_000).toISOString();
+    const h = harness({ playbackState: "waiting", upNext: { transitionId: "t1", startsAt, readyCount: 0, participantCount: 2 } });
+    h.state.obs = { ...h.state.obs, preparingParty: true, durationSeconds: 1_200, bufferedAheadSeconds: 1 };
+    h.attach();
+    h.binding.accept({ command: h.command({ commandId: "w1", action: "pause", playbackState: "waiting" }), connectionEpoch: 1 });
+    h.advance(1_000);
+    expect(h.sent.some(s => s.type === "ready")).toBe(false);
+    h.state.obs = { ...h.state.obs, bufferedAheadSeconds: 4 };
+    h.advance(1_000);
+    expect(h.sent).toContainEqual({ type: "ready", position: 0, isPaused: true, commandId: "w1" });
+    // Only the acknowledgement belongs to a countdown.
+    expect(h.sent.some(s => s.type === "state_report" && !s.isReady)).toBe(false);
+  });
+
+  it("confirms a prepared episode on its first frame after release and tells the room once per connection", () => {
+    const h = harness({ playbackState: "playing", isPaused: false });
+    h.state.obs = { ...h.state.obs, preparingParty: true, mountGeneration: 1 };
+    h.attach();
+    h.advance(300);
+    expect(h.confirmed).toEqual([]);
+    h.binding.accept({ command: h.command({ positionSeconds: 0 }), connectionEpoch: 1 });
+    h.advance(1_000);
+    expect(h.confirmed).toEqual(["s1"]);
+    expect(h.sent.filter(s => s.type === "party_started")).toEqual([{ type: "party_started", sessionId: "s1" }]);
+    h.advance(3_000);
+    expect(h.sent.filter(s => s.type === "party_started")).toHaveLength(1);
+    // A new connection hears it again, without confirming the session twice.
+    h.state.epoch = 2;
+    h.attach();
+    h.advance(1_000);
+    expect(h.sent.filter(s => s.type === "party_started")).toHaveLength(2);
+    expect(h.confirmed).toEqual(["s1"]);
+  });
+
   it("acknowledges recovery while catching up", () => {
     const h = harness({ playbackState: "playing", isPaused: false, selfIgnoreWait: true });
     h.attach();
@@ -252,5 +290,26 @@ describe("RoomPlaybackBinding", () => {
     h.state.offset = SERVER_AHEAD_MS;
     h.advance(500);
     expect(h.state.obs.playWhenReady).toBe(true);
+  });
+});
+
+describe("preparationReady", () => {
+  const obs = (over: Partial<RoomPlayerObservation>): RoomPlayerObservation => ({ ...IDLE_OBSERVATION, sessionId: "s1", state: "ready", sampledAtMs: 1, durationSeconds: 1_200, ...over });
+  const transition = (startsAt: number) => room({ playbackState: "waiting", upNext: { transitionId: "t1", startsAt: new Date(startsAt).toISOString(), readyCount: 0, participantCount: 2 } });
+
+  it("is always true outside a transition", () => {
+    expect(preparationReady(room(), obs({ state: "buffering" }), null)).toBe(true);
+  });
+
+  it("wants 3 s buffered, or what is left of the media", () => {
+    expect(preparationReady(transition(60_000), obs({ bufferedAheadSeconds: 2 }), 0)).toBe(false);
+    expect(preparationReady(transition(60_000), obs({ bufferedAheadSeconds: 3 }), 0)).toBe(true);
+    expect(preparationReady(transition(60_000), obs({ bufferedAheadSeconds: 1, sourcePositionSeconds: 1_199 }), 0)).toBe(true);
+  });
+
+  it("takes any playable stream once the release is under 2 s away", () => {
+    expect(preparationReady(transition(1_500), obs({ bufferedAheadSeconds: 0 }), 0)).toBe(true);
+    expect(preparationReady(transition(1_500), obs({ state: "buffering" }), 0)).toBe(false);
+    expect(preparationReady(transition(1_500), obs({ playWhenReady: true }), 0)).toBe(false);
   });
 });

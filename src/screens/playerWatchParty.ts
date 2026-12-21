@@ -13,7 +13,8 @@ import { RoomPlaybackBinding, type RoomPlaybackNotice, type RoomPlayerPort } fro
 import { memberName } from "../core/watchPartyLobby";
 
 /** What the player route carries for a party: the room's selection it was opened for. */
-export type PartyPlayback = { roomId: string; revision: number; fileId: number };
+/** `transitionId`: the room's next-episode transition this player prepares for, when it opened during one. */
+export type PartyPlayback = { roomId: string; revision: number; fileId: number; transitionId?: string };
 
 const TICK_MS = 250;
 const NOTICE_MS = 4_000;
@@ -138,7 +139,8 @@ export function usePartyBinding(playback: PartyPlayback | undefined, port: RoomP
       setPlaying: playing => portRef.current.setPlaying(playing),
       setCorrectionRate: rate => portRef.current.setCorrectionRate(rate),
       isBuffered: seconds => portRef.current.isBuffered(seconds),
-      rateCorrects: () => portRef.current.rateCorrects?.() !== false
+      rateCorrects: () => portRef.current.rateCorrects?.() !== false,
+      confirmPartyPlayback: sessionId => portRef.current.confirmPartyPlayback?.(sessionId) ?? true
     };
     const created = new RoomPlaybackBinding(partyRoom, proxy, {
       monotonicNowMs: () => performance.now(),

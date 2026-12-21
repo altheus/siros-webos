@@ -1068,7 +1068,9 @@ export default function App() {
   function openPartyPlayer({ item, room }: PartyWatch, lobby: DetailRoute) {
     const fileId = Number(room.selectedFileId);
     if (!Number.isInteger(fileId) || fileId <= 0) return;
-    setRoute({ name: "player", item, startPosition: room.anchorPositionSeconds, party: { roomId: room.roomId, revision: room.selectionRevision, fileId }, back: lobby });
+    // During a next-episode transition the start prepares it paused for the room's release.
+    const party = { roomId: room.roomId, revision: room.selectionRevision, fileId, ...(room.upNext ? { transitionId: room.upNext.transitionId } : {}) };
+    setRoute({ name: "player", item, startPosition: room.anchorPositionSeconds, party, back: lobby });
   }
 
   function leavePlayer(current: Extract<DetailRoute, { name: "player" }>, shown = current.item, landOn?: SiloItem) {

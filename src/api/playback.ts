@@ -129,8 +129,11 @@ export const WATCH_PARTY_PLAYBACK_FEATURES = ["watch_party_coordinator_v1", "fix
 
 /** True while a Watch Party plays: starts keep the room's file through every replan and recovery. */
 let pinnedFile = false;
-export function pinMediaFile(pin: boolean) {
+/** The room's next-episode transition this player prepares for, until its first frame after release. */
+let partyPreparation: { room_id: string; transition_id: string } | null = null;
+export function pinMediaFile(pin: boolean, preparation?: { roomId: string; transitionId: string }) {
   pinnedFile = pin;
+  partyPreparation = pin && preparation ? { room_id: preparation.roomId, transition_id: preparation.transitionId } : null;
 }
 
 /** The server's speed-test settings for this sign-in, reading the capabilities once. */
@@ -873,7 +876,7 @@ export async function startPlaybackV3(session: Session, detail: WatchDetail, ver
     ...(bandwidthEstimateKbps != null && bandwidthEstimateKbps > 0 ? { bandwidth_estimate_kbps: Math.round(bandwidthEstimateKbps), ...(bufferingFeatureOn() ? { bandwidth_estimate_source: "probe" } : {}) } : {}),
     ...(bufferingFeatureOn() && bufferingMode === "never" ? { learned_limit: LEARNED_LIMIT_IGNORE } : {})
   };
-  const body = { installation_id: installationId, protocol_version: 3, client_features: clientFeatures(), ...buffering, file_id: version.file_id, profile_id: session.profileId, playback_attempt_id: playbackAttemptId, quality_preference: quality, subtitle_fidelity_preference: "compatible", progress_persistence: progress, start_position: startPosition ?? detail.user_data?.position_seconds ?? 0, ...(audioIndex == null ? {} : { audio_track_id: `file:${version.file_id}:audio:${audioIndex}`, audio_track_index: audioIndex }), ...subtitle, metered: false, ...bandwidthCapField(cap), ...(pinnedFile ? { allow_alternate_versions: false } : {}), ...capabilities };
+  const body = { installation_id: installationId, protocol_version: 3, client_features: clientFeatures(), ...buffering, file_id: version.file_id, profile_id: session.profileId, playback_attempt_id: playbackAttemptId, quality_preference: quality, subtitle_fidelity_preference: "compatible", progress_persistence: progress, start_position: startPosition ?? detail.user_data?.position_seconds ?? 0, ...(audioIndex == null ? {} : { audio_track_id: `file:${version.file_id}:audio:${audioIndex}`, audio_track_index: audioIndex }), ...subtitle, metered: false, ...bandwidthCapField(cap), ...(pinnedFile ? { allow_alternate_versions: false } : {}), ...(partyPreparation ? { watch_party_preparation: partyPreparation } : {}), ...capabilities };
   await Promise.all([stopsSettled(), summariesSettled()]);
   const decision = await requestV2<Decision>(session, "/playback/start", { method: "POST", body: JSON.stringify(body) });
   noteServerFeatures(decision);

@@ -59,6 +59,8 @@ export type RoomPlayerObservation = {
   /** Changes only when new media replaces the stream, never for a seek within it. */
   mountGeneration: number | null;
   bufferedAheadSeconds: number | null;
+  /** The session was started to prepare the room's next episode and hasn't been confirmed yet. */
+  preparingParty?: boolean;
 };
 
 export const IDLE_OBSERVATION: RoomPlayerObservation = {
@@ -92,6 +94,11 @@ export interface RoomPlayerPort {
    * with seeks from the start. webOS's own player jumps back about a second on every rate change.
    */
   rateCorrects?(): boolean;
+  /**
+   * The prepared session showed its first advancing frame after the room's release: it may now
+   * write progress. False when `sessionId` is no longer the player's session.
+   */
+  confirmPartyPlayback?(sessionId: string): boolean;
 }
 
 /** A command as it arrived, with the connection it came on. */
@@ -112,6 +119,8 @@ export interface RoomPlaybackRoom {
   ready(sessionId: string, positionSeconds: number, isPaused: boolean, commandId?: string): boolean;
   buffering(sessionId: string, positionSeconds: number, isPaused: boolean): boolean;
   transportRequest(action: TransportAction, positionSeconds: number | undefined, isPaused: boolean, intent?: "skip_intro" | "skip_recap"): boolean;
+  /** Tells the room a prepared session started (`party_started`); idempotent, sent again on each connection. */
+  partyStarted?(sessionId: string): boolean;
 }
 
 export type RoomTransportIntent = "play-pause" | "seek" | "skip-intro" | "skip-recap";
@@ -243,6 +252,9 @@ export class RoomPlaybackBinding {
   private lastContinuityCheckMs = NEVER_MS;
   private catchingUpNow = false;
   private clockNoticeSent = false;
+  /** The prepared session confirmed on this player, and the connection that last heard party_started. */
+  private confirmedStart: { sessionId: string; mount: number | null; sentEpoch: number | null } | null = null;
+  private lastPartyStartedMs = NEVER_MS;
 
   constructor(
     private readonly room: RoomPlaybackRoom,
@@ -516,6 +528,7 @@ export class RoomPlaybackBinding {
     }
     if (snapshot.selectionRevision !== this.lastRevision) {
       this.lastRevision = snapshot.selectionRevision;
+      this.confirmedStart = null;
       this.resetEpoch();
       // A new title is a new stream: the old one's pacing says nothing about it.
       this.reloads.reset();
@@ -562,13 +575,31 @@ export class RoomPlaybackBinding {
     const paused = obs.state === "ended" || !obs.playWhenReady;
     const self = snapshot.members.find(member => member.isSelf);
 
+    // A session prepared for the next episode is confirmed on its first advancing frame after the
+    // room released it, then the room hears party_started once on every connection.
+    const prior = this.confirmedStart;
+    const needsConfirmation = prior == null ? obs.preparingParty === true : prior.mount !== obs.mountGeneration && prior.sentEpoch !== connection.epoch;
+    if (needsConfirmation && !snapshot.upNext && executedLatest && snapshot.playbackState === "playing" && this.reference?.playing === true &&
+      obs.state === "ready" && obs.playWhenReady && obs.isPlaying && obs.sampledAtMs != null && obs.sampledAtMs >= this.appliedAtMs &&
+      !obs.suspended && !obs.seekPending && obs.sourcePositionSeconds > 0) {
+      if (!(this.player.confirmPartyPlayback?.(sessionId) ?? true)) return;
+      this.confirmedStart = { sessionId, mount: obs.mountGeneration, sentEpoch: null };
+      this.lastPartyStartedMs = NEVER_MS;
+      trace("prepared episode started", { local: round(obs.sourcePositionSeconds) });
+    }
+    const start = this.confirmedStart;
+    if (start && start.sessionId === sessionId && start.mount === obs.mountGeneration && start.sentEpoch !== connection.epoch && now - this.lastPartyStartedMs >= this.timing.readyRetryMs) {
+      this.lastPartyStartedMs = now;
+      if (this.room.partyStarted?.(sessionId)) start.sentEpoch = connection.epoch;
+    }
+
     // Readiness for the waiting command.
     const waiting = this.readiness;
     if (waiting) {
       const settled = snapshot.playbackState !== "waiting" || (snapshot !== waiting.armedWith && self?.isReady === true);
       if (settled) {
         this.readiness = null;
-      } else if (executedLatest && playable && !obs.suspended && this.positionOk(waiting, snapshot, obs) && this.preparationReady(snapshot) && now - waiting.lastSentMs >= this.timing.readyRetryMs) {
+      } else if (executedLatest && playable && !obs.suspended && this.positionOk(waiting, snapshot, obs) && this.preparationReady(snapshot, obs) && now - waiting.lastSentMs >= this.timing.readyRetryMs) {
         waiting.lastSentMs = now;
         this.room.ready(sessionId, obs.sourcePositionSeconds, paused, waiting.commandId);
         this.room.stateReport(sessionId, obs.sourcePositionSeconds, paused, waiting.commandId, true);
@@ -629,9 +660,9 @@ export class RoomPlaybackBinding {
     return Math.abs(obs.sourcePositionSeconds - waiting.seekTarget) <= tolerance;
   }
 
-  /** Hopper doesn't prepare the next episode yet, so a countdown never waits on this player's buffer. */
-  private preparationReady(_snapshot: RoomSnapshot): boolean {
-    return true;
+  private preparationReady(snapshot: RoomSnapshot, obs: RoomPlayerObservation): boolean {
+    const offset = this.room.clockOffsetMs();
+    return preparationReady(snapshot, obs, offset == null ? null : this.clocks.wallNowMs() + offset);
   }
 
   private resetEpoch() {
@@ -864,6 +895,22 @@ export class RoomPlaybackBinding {
     if (offset == null) return now;
     return now + (pending.executeAtServerMs - (this.clocks.wallNowMs() + offset));
   }
+}
+
+/**
+ * Whether a player preparing the room's next episode is ready for the countdown, as Android's
+ * preparationReady: paused on a playable stream with a few seconds buffered (3 s, or what is
+ * left of the media), or any playable stream once the release is under 2 s away.
+ */
+export function preparationReady(snapshot: RoomSnapshot, obs: RoomPlayerObservation, serverNowMs: number | null): boolean {
+  const next = snapshot.upNext;
+  if (!next) return true;
+  if (obs.state !== "ready" || obs.playWhenReady || obs.isPlaying || obs.seekPending || obs.suspended || obs.sampledAtMs == null) return false;
+  const deadline = Date.parse(next.startsAt);
+  if (!Number.isFinite(deadline) || serverNowMs == null) return false;
+  const remaining = obs.durationSeconds - obs.sourcePositionSeconds;
+  const target = remaining > 0 ? Math.min(remaining, 3) : 3;
+  return (obs.bufferedAheadSeconds ?? 0) >= target || deadline - serverNowMs <= 2_000;
 }
 
 /** Binding decisions for the debug log (Settings → Diagnostics), for checking a party on a TV. */
