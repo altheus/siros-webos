@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   createProfile,
+  getAvatarCatalog,
   getAssignableLibraries,
   getEditableProfileList,
   profileErrorMessage,
@@ -10,7 +11,7 @@ import {
 } from "../api/silo";
 import { LoadingState } from "../components/LoadingState";
 import { ProfileForm, type LibrariesState } from "../components/ProfileForm";
-import { DEFAULT_AVATAR_STYLE, effectiveAvatarRef, parseAvatarRef } from "../core/profileAvatars";
+import { BUNDLED_CATEGORIES, type AvatarCategory } from "../core/profileAvatars";
 import {
   CHOOSE_A_LIBRARY_MESSAGE,
   EMPTY_ACCESS,
@@ -38,9 +39,10 @@ export function ProfileEditorScreen({ session, manager, profileId, onDone, onCan
   const [name, setName] = useState("");
   const [selectedAvatar, setSelectedAvatar] = useState<string | null>(null);
   const [selectedAvatarUrl, setSelectedAvatarUrl] = useState<string>();
-  const [avatarStyleId, setAvatarStyleId] = useState(DEFAULT_AVATAR_STYLE);
-  const [selectedAvatarSeed, setSelectedAvatarSeed] = useState<string | null>(null);
-  const [batch, setBatch] = useState(0);
+  const [avatarCategories, setAvatarCategories] = useState<AvatarCategory[]>([]);
+  const [browsedCategory, setBrowsedCategory] = useState<string | null>(null);
+  /** The avatar the profile had: a save sends the avatar only when it changed, so an upload is left alone. */
+  const [loadedAvatar, setLoadedAvatar] = useState<string | null>(null);
   const [access, setAccess] = useState<AccessLimits>(EMPTY_ACCESS);
   /** The server has the per-profile requests switch (#172, `requests_allowed_supported`). */
   const [requestsSupported, setRequestsSupported] = useState(false);
@@ -65,8 +67,14 @@ export function ProfileEditorScreen({ session, manager, profileId, onDone, onCan
     let alive = true;
     loadLibraries();
     getEditableProfileList(session)
-      .then(({ profiles, requestsAllowedSupported }) => {
+      .then(({ profiles, requestsAllowedSupported, farmAvatarsSupported }) => {
         if (!alive) return;
+        // A server without farm avatars offers none (Android hides the picker too).
+        if (farmAvatarsSupported) {
+          getAvatarCatalog(session)
+            .then(categories => { if (alive) setAvatarCategories(categories.length ? categories : BUNDLED_CATEGORIES); })
+            .catch(() => { if (alive) setAvatarCategories(BUNDLED_CATEGORIES); });
+        }
         setRequestsSupported(requestsAllowedSupported);
         existing.current = profiles;
         if (!editing) return;
@@ -83,14 +91,12 @@ export function ProfileEditorScreen({ session, manager, profileId, onDone, onCan
           allowedLibraryIds: profile.allowedLibraryIds,
           requestsAllowed: profile.requestsAllowed
         };
-        const preset = parseAvatarRef(profile.avatarEmoji);
         loadedHasPin.current = profile.hasPin;
         loadedAccess.current = loaded;
         setName(profile.name);
-        setSelectedAvatar(profile.avatarEmoji ?? null);
+        setSelectedAvatar(profile.avatarEmoji || null);
+        setLoadedAvatar(profile.avatarEmoji || null);
         setSelectedAvatarUrl(profile.avatarUrl);
-        setAvatarStyleId(preset?.styleId ?? DEFAULT_AVATAR_STYLE);
-        setSelectedAvatarSeed(preset?.seed ?? null);
         setAccess(loaded);
         setPinEnabled(profile.hasPin);
       })
@@ -110,19 +116,18 @@ export function ProfileEditorScreen({ session, manager, profileId, onDone, onCan
     const assignable = libraries.kind === "loaded" ? libraries.libraries.map(library => library.id) : null;
     if (needsLibrary(access, editing ? loadedAccess.current : null, assignable)) return setError(CHOOSE_A_LIBRARY_MESSAGE);
 
-    const avatar = effectiveAvatarRef({ styleId: avatarStyleId, selectedSeed: selectedAvatarSeed, batch, name, fallbackAvatar: selectedAvatar });
     setSubmitting(true);
     setError(null);
     try {
       if (editing && profileId) {
         // A new PIN sets it; turning off a stored PIN clears it (PATCH null); otherwise omit.
         const patch: Record<string, unknown> = { name, ...updateAccessFields(access, loadedAccess.current, assignable, requestsSupported) };
-        if (avatar) patch.avatar = avatar;
+        if (selectedAvatar !== loadedAvatar) patch.avatar = selectedAvatar;
         if (pinEnabled && pin) patch.pin = pin;
         else if (!pinEnabled && loadedHasPin.current) patch.pin = null;
         await updateProfile(session, manager, profileId, patch);
       } else {
-        await createProfile(session, manager, { name, avatar, pin: pinEnabled ? pin : null, ...createAccessFields(access, requestsSupported) });
+        await createProfile(session, manager, { name, avatar: selectedAvatar, pin: pinEnabled ? pin : null, ...createAccessFields(access, requestsSupported) });
       }
       onDone();
     } catch (cause) {
@@ -139,11 +144,12 @@ export function ProfileEditorScreen({ session, manager, profileId, onDone, onCan
         title: editing ? "Edit Profile" : "New Profile",
         subtitle: editing ? "Pick a look and update this profile." : "Pick a look for this profile.",
         name,
+        serverUrl: session.serverUrl,
         selectedAvatar,
         selectedAvatarUrl,
-        avatarStyleId,
-        selectedAvatarSeed,
-        avatarBatch: batch,
+        avatarCategories,
+        browsedCategory,
+        initialAvatar: loadedAvatar,
         access,
         requestsSupported,
         libraries,
@@ -156,9 +162,8 @@ export function ProfileEditorScreen({ session, manager, profileId, onDone, onCan
       }}
       callbacks={{
         onNameChanged: value => { setName(value); setError(null); },
-        onAvatarStyleSelected: styleId => { setAvatarStyleId(styleId); setSelectedAvatar(null); setSelectedAvatarSeed(null); setBatch(0); },
-        onAvatarPresetSelected: (styleId, seed, ref) => { setAvatarStyleId(styleId); setSelectedAvatar(ref); setSelectedAvatarSeed(seed); },
-        onAvatarShuffle: () => { setBatch(value => value + 1); setSelectedAvatar(null); setSelectedAvatarSeed(null); },
+        onAvatarCategoryOpened: setBrowsedCategory,
+        onAvatarSelected: ref => { setSelectedAvatar(ref); setSelectedAvatarUrl(undefined); },
         onChildToggled: child => { setAccess(current => withChild(current, child)); setError(null); },
         onContentRatingSelected: rating => setAccess(current => ({ ...current, maxContentRating: rating, ratingTouched: true })),
         onLibraryRestrictionsToggled: restricted => {

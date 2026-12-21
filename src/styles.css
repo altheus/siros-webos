@@ -5326,6 +5326,7 @@ html[data-poster-size="large"] .rail-track.wide-rail { grid-auto-columns: clamp(
 .profile-form-section-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
 .profile-form-section-head h2 { margin: 0; }
 .profile-form-chips { display: flex; flex-wrap: wrap; gap: 10px; }
+.profile-form-avatar-categories { margin-bottom: 14px; }
 .profile-form-avatar-grid { display: grid; grid-template-columns: repeat(6, 1fr); gap: 12px; }
 .profile-form-avatar {
   aspect-ratio: 1;

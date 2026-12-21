@@ -51,7 +51,7 @@ Hopper is an independent, community-built client. It is not affiliated with or e
 
 **Profiles**
 - "Who's watching?" profile picker with PIN-protected profiles.
-- Create, edit and delete household profiles: avatars, PIN, child profiles, rating limits and library access.
+- Create, edit and delete household profiles: avatars from your server's own set, PIN, child profiles, rating limits and library access.
 
 **Browsing**
 - Home and per-library rows set by the server. Each row has a large hero backdrop, with the screen's corners tinted in the colours of the art, and an "Explore all" page.

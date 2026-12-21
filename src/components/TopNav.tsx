@@ -396,9 +396,9 @@ function CalloutIcon({ name }: { name: CalloutIconName }) {
 
 export function ProfileAvatar({ session }: { session: Session }) {
   const value = session.profileAvatar?.trim() ?? "";
-  const source = avatarImageUrl(value, session.serverUrl);
+  const source = profileAvatarUrl(session.serverUrl, value);
   const [image, setImage] = useState("");
-  const fallback = source ? session.username.slice(0, 1).toUpperCase() : value || session.username.slice(0, 1).toUpperCase();
+  const fallback = profileAvatarText(value, session.username);
 
   useEffect(() => {
     setImage("");
@@ -449,23 +449,12 @@ export function ProfileAvatar({ session }: { session: Session }) {
   );
 }
 
+/** A picture read through the API with the sign-in; the server's farm avatars are plain public files. */
 function isSiloAsset(value: string) {
-  return Boolean(value) && !/^(https?:|data:image\/|preset:dicebear:)/i.test(value);
-}
-
-function avatarImageUrl(value: string, serverUrl: string) {
-  if (!value) return "";
-  if (value.toLowerCase().startsWith("preset:dicebear:")) {
-    const [, , style, seed] = value.split(":", 4);
-    if (!style || !seed) return "";
-    return `https://api.dicebear.com/9.x/${encodeURIComponent(style)}/png?seed=${encodeURIComponent(seed)}&size=256`;
-  }
-  if (/^(https?:|data:image\/)/i.test(value)) return value;
-  const isImage = value.startsWith("/") || value.includes("/") || /\.(png|jpe?g|webp|gif|svg|avif)$/i.test(value);
-  if (!isImage) return "";
-  return `${serverUrl.replace(/\/+$/, "")}/${value.replace(/^\/+/, "")}`;
+  return Boolean(value) && !/^(https?:|data:image\/|preset:|\/profile-avatars\/)/i.test(value);
 }
 import { useEffect, useState } from "react";
 import { ensureAccessToken, getLibraryCollectionSections, getProfileLimits } from "../api/silo";
+import { profileAvatarText, profileAvatarUrl } from "../core/profileAvatars";
 import { serverRegistry } from "../core/serverRegistry";
 import type { Session, SiloLibrary } from "../types";

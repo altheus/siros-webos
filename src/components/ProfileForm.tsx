@@ -1,7 +1,8 @@
 import { useEffect, useRef } from "react";
+import { AvatarPicture } from "./AvatarPicture";
 import type { AssignableLibrary } from "../api/silo";
 import { isTvHiddenMediaType } from "../core/tvMediaTypes";
-import { AVATAR_STYLES, avatarBatch, parseAvatarRef, avatarImageUrl } from "../core/profileAvatars";
+import { presetRef, profileAvatarText, profileAvatarUrl, shownCategory, type AvatarCategory } from "../core/profileAvatars";
 import { ratingCeilingCaption, TV_CONTENT_RATINGS, type AccessLimits } from "../core/profileAccess";
 
 /** Assignable libraries as the form shows them (Android AssignableLibraries). */
@@ -14,12 +15,16 @@ export type ProfileFormState = {
   title: string;
   subtitle: string;
   name: string;
-  /** Stored avatar ref (preset or legacy emoji) and its server URL, for edit. */
+  serverUrl: string;
+  /** The avatar's reference, and the server's address for it until another is picked. */
   selectedAvatar: string | null;
   selectedAvatarUrl?: string;
-  avatarStyleId: string;
-  selectedAvatarSeed: string | null;
-  avatarBatch: number;
+  /** The avatars to pick from; empty where the server has none (#323). */
+  avatarCategories: AvatarCategory[];
+  /** The category opened; null shows the one the profile's avatar is in. */
+  browsedCategory: string | null;
+  /** The avatar the form opened with. */
+  initialAvatar: string | null;
   access: AccessLimits;
   /** Show the "Allow requests" switch: the server has it (#172). */
   requestsSupported?: boolean;
@@ -34,9 +39,9 @@ export type ProfileFormState = {
 
 export type ProfileFormCallbacks = {
   onNameChanged: (value: string) => void;
-  onAvatarStyleSelected: (styleId: string) => void;
-  onAvatarPresetSelected: (styleId: string, seed: string, ref: string) => void;
-  onAvatarShuffle: () => void;
+  onAvatarCategoryOpened: (id: string) => void;
+  /** Null takes the avatar off, leaving the name's initial. */
+  onAvatarSelected: (ref: string | null) => void;
   onChildToggled: (child: boolean) => void;
   onContentRatingSelected: (rating: string | null) => void;
   onLibraryRestrictionsToggled: (restricted: boolean) => void;
@@ -90,20 +95,10 @@ function LibraryChoices({ state, callbacks }: { state: ProfileFormState; callbac
   );
 }
 
-/** The image the preview tile shows, mirroring Android previewAvatarRef. */
-function previewImage(state: ProfileFormState): string | null {
-  if (state.avatarStyleId === "initials") return avatarImageUrl("initials", state.name.trim() || "You");
-  if (state.selectedAvatarSeed) return avatarImageUrl(state.avatarStyleId, state.selectedAvatarSeed);
-  const stored = parseAvatarRef(state.selectedAvatar);
-  if (stored && stored.styleId === state.avatarStyleId) return stored.previewUrl;
-  if (state.selectedAvatar && !stored && state.selectedAvatarUrl) return state.selectedAvatarUrl;
-  return avatarBatch(state.avatarStyleId, state.avatarBatch)[0]?.previewUrl ?? null;
-}
-
 export function ProfileForm({ state, callbacks }: { state: ProfileFormState; callbacks: ProfileFormCallbacks }) {
   const nameRef = useRef<HTMLInputElement>(null);
-  const preview = previewImage(state);
-  const presets = avatarBatch(state.avatarStyleId, state.avatarBatch);
+  const preview = profileAvatarUrl(state.serverUrl, state.selectedAvatar, state.selectedAvatarUrl);
+  const category = shownCategory(state.avatarCategories, state.browsedCategory, state.initialAvatar);
   const access = state.access;
 
   // Initial focus: the name field (Android focuses the form on entry).
@@ -128,7 +123,7 @@ export function ProfileForm({ state, callbacks }: { state: ProfileFormState; cal
       <div className="profile-form-body">
         <aside className="profile-form-preview" aria-hidden="true">
           <span className="profile-avatar-large">
-            {preview ? <img src={preview} alt="" /> : (state.name.trim().slice(0, 1).toUpperCase() || "?")}
+            <AvatarPicture key={preview} url={preview} text={profileAvatarText(state.selectedAvatar, state.name)} />
           </span>
           <strong>{state.name.trim() || "Your Name"}</strong>
           <span className="profile-form-badges">
@@ -138,59 +133,47 @@ export function ProfileForm({ state, callbacks }: { state: ProfileFormState; cal
           <small>Your tile will look like this.</small>
         </aside>
         <div className="profile-form">
-          <section className="profile-form-section">
-            <h2>Style</h2>
-            <div className="profile-form-chips">
-              {AVATAR_STYLES.map(style => (
-                <button
-                  key={style.id}
-                  type="button"
-                  data-tv-focusable="true"
-                  aria-pressed={style.id === state.avatarStyleId}
-                  className={`library-view-tab ${style.id === state.avatarStyleId ? "active" : ""}`}
-                  onClick={() => callbacks.onAvatarStyleSelected(style.id)}
-                >
-                  {style.label}
-                </button>
-              ))}
-            </div>
-          </section>
-
-          <section className="profile-form-section">
-            <div className="profile-form-section-head">
+          {category ? (
+            <section className="profile-form-section">
               <h2>Avatar</h2>
-              {state.avatarStyleId !== "initials" ? (
-                <button type="button" data-tv-focusable="true" className="tv-button secondary compact" onClick={callbacks.onAvatarShuffle}>
-                  ↻ Shuffle
-                </button>
-              ) : null}
-            </div>
-            {state.avatarStyleId === "initials" ? (
-              <p className="profile-form-hint">
-                <strong>Uses your profile name</strong>
-                The first letters of the name below appear on your tile.
-              </p>
-            ) : (
+              <div className="profile-form-chips profile-form-avatar-categories">
+                {state.avatarCategories.map(option => (
+                  <button
+                    key={option.id}
+                    type="button"
+                    data-tv-focusable="true"
+                    aria-pressed={option === category}
+                    className={`library-view-tab ${option === category ? "active" : ""}`}
+                    onClick={() => callbacks.onAvatarCategoryOpened(option.id)}
+                  >
+                    {option.label}
+                  </button>
+                ))}
+              </div>
               <div className="profile-form-avatar-grid">
-                {presets.map(preset => {
-                  const selected = preset.seed === state.selectedAvatarSeed;
+                {category.presets.map(preset => {
+                  const ref = presetRef(preset.id);
+                  const selected = ref === state.selectedAvatar;
                   return (
                     <button
-                      key={`${preset.styleId}:${preset.seed}`}
+                      key={preset.id}
                       type="button"
                       data-tv-focusable="true"
                       aria-pressed={selected}
-                      aria-label={preset.seed.replace("-", " ")}
+                      aria-label={preset.label}
                       className={`profile-form-avatar ${selected ? "selected" : ""}`}
-                      onClick={() => callbacks.onAvatarPresetSelected(preset.styleId, preset.seed, preset.ref)}
+                      onClick={() => {
+                        callbacks.onAvatarCategoryOpened(category.id);
+                        callbacks.onAvatarSelected(selected ? null : ref);
+                      }}
                     >
-                      <img src={preset.previewUrl} alt="" loading="lazy" />
+                      <img src={profileAvatarUrl(state.serverUrl, ref)} alt="" />
                     </button>
                   );
                 })}
               </div>
-            )}
-          </section>
+            </section>
+          ) : null}
 
           <section className="profile-form-section">
             <h2>Name</h2>

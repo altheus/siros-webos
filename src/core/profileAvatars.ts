@@ -1,84 +1,94 @@
-// Port of Android TvProfileAvatarPresets (silo-apple / web avatar contract):
-//   preset:dicebear:<styleId>:<seed>
+/**
+ * Profile pictures (Android's ProfileAvatarSupport and AvatarCatalog). A profile's `avatar` is a
+ * reference: `preset:farm-cow`, `upload:…` or an emoji. Its `avatar_url` is where the server
+ * serves it, usually as a path on the server.
+ */
 
-export type AvatarStyle = { id: string; label: string };
-export type AvatarPreset = { styleId: string; seed: string; ref: string; previewUrl: string };
+export type AvatarPreset = { id: string; label: string };
+export type AvatarCategory = { id: string; label: string; presets: AvatarPreset[] };
 
-export const AVATAR_STYLES: AvatarStyle[] = [
-  { id: "identicon", label: "Identicon" },
-  { id: "initials", label: "Initials" },
-  { id: "bottts-neutral", label: "Bottts" },
-  { id: "fun-emoji", label: "Fun Emoji" },
-  { id: "pixel-art-neutral", label: "Pixel Art" }
-];
+const FARM_ID = /^farm-[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
-export const DEFAULT_AVATAR_STYLE = "fun-emoji";
-const OPTION_COUNT = 18;
-
-const ADJECTIVES = [
-  "cosmic", "jelly", "starlight", "mango", "bubble", "neon", "marble",
-  "comet", "snappy", "pepper", "glimmer", "ripple", "pocket", "candy",
-  "ember", "mochi", "sprout", "twinkle", "whiz", "plasma", "mint",
-  "velvet", "crunchy", "sunbeam", "toffee", "splash", "boomer", "lunar",
-  "fizzy", "biscuit", "rocket", "cobalt"
-];
-const NOUNS = [
-  "otter", "rocket", "fox", "cookie", "gecko", "bunny", "penguin",
-  "puffin", "tiger", "panda", "saturn", "wizard", "skater", "nebula",
-  "robot", "pirate", "meteor", "sprite", "pebble", "nova", "dragon",
-  "donut", "parrot", "panther", "goblin", "muffin", "laser", "pickle",
-  "falcon", "sunset", "toaster", "bandit"
-];
-
-const positiveMod = (value: number, modulus: number) => ((value % modulus) + modulus) % modulus;
-
-export function presetRef(styleId: string, seed: string): string {
-  return `preset:dicebear:${styleId}:${seed}`;
+/** Where any Silo server that has farm avatars serves one, or null for an ID that isn't one. */
+export function farmAvatarPath(id: string): string | null {
+  return FARM_ID.test(id) ? `/profile-avatars/${id}.png` : null;
 }
 
-export function avatarImageUrl(styleId: string, seed: string, size = 256): string {
-  return `https://api.dicebear.com/9.x/${encodeURIComponent(styleId)}/png?seed=${encodeURIComponent(seed)}&size=${size}`;
+export function presetRef(id: string): string {
+  return `preset:${id}`;
 }
 
-function makePreset(styleId: string, seed: string): AvatarPreset {
-  return { styleId, seed, ref: presetRef(styleId, seed), previewUrl: avatarImageUrl(styleId, seed) };
+function isImageRef(value: string) {
+  return /^(preset:|upload:|https?:|data:image\/)/i.test(value) || value.includes("/") || /\.(png|jpe?g|webp|gif|avif|svg)(\?|$)/i.test(value);
 }
 
-/** Deterministic 18-avatar page for a style; `batch` advances on Shuffle. */
-export function avatarBatch(styleId: string, batch = 0): AvatarPreset[] {
-  const style = AVATAR_STYLES.some(candidate => candidate.id === styleId) ? styleId : DEFAULT_AVATAR_STYLE;
-  const styleLen = style.length;
-  return Array.from({ length: OPTION_COUNT }, (_, index) => {
-    const adjective = ADJECTIVES[positiveMod(batch * 7 + index * 3 + styleLen, ADJECTIVES.length)];
-    const noun = NOUNS[positiveMod(batch * 11 + index * 5 + styleLen * 2, NOUNS.length)];
-    return makePreset(style, `${adjective}-${noun}`);
+/**
+ * The picture to load for a profile, or "" for its emoji or initial. A preset comes from its own
+ * path on the server; an upload only from the signed address the server sent with it. The
+ * generated avatars Silo retired (`preset:dicebear:…`) have no picture any more.
+ */
+export function profileAvatarUrl(serverUrl: string, avatar?: string | null, avatarUrl?: string | null): string {
+  const ref = avatar?.trim() ?? "";
+  if (/^preset:/i.test(ref)) {
+    const path = farmAvatarPath(ref.slice("preset:".length));
+    return path ? onServer(serverUrl, path) : "";
+  }
+  const sent = avatarUrl?.trim() ?? "";
+  if (sent) return onServer(serverUrl, sent);
+  if (/^upload:/i.test(ref) || !isImageRef(ref)) return "";
+  return onServer(serverUrl, ref);
+}
+
+function onServer(serverUrl: string, value: string) {
+  if (/^(https?:|data:image\/)/i.test(value)) return value;
+  return `${serverUrl.replace(/\/+$/, "")}/${value.replace(/^\/+/, "")}`;
+}
+
+/** What shows where there is no picture: an emoji avatar, else the name's first letter. */
+export function profileAvatarText(avatar: string | null | undefined, name: string): string {
+  const ref = avatar?.trim() ?? "";
+  return ref && !isImageRef(ref) ? ref : name.trim().slice(0, 1).toUpperCase() || "?";
+}
+
+/**
+ * The catalog as the picker shows it, in the server's order. An entry with no label, an ID that
+ * isn't a farm avatar's, or a repeat is left out, and so is a category left empty.
+ */
+export function pickerCategories(raw: unknown): AvatarCategory[] {
+  const categories = (raw as { categories?: unknown } | null)?.categories;
+  if (!Array.isArray(categories)) return [];
+  const seen = new Set<string>();
+  return categories.flatMap(category => {
+    if (!category?.id || !category.label || !Array.isArray(category.presets)) return [];
+    const presets: AvatarPreset[] = [];
+    for (const preset of category.presets) {
+      if (typeof preset?.id !== "string" || typeof preset.label !== "string" || !preset.label.trim()) continue;
+      if (!farmAvatarPath(preset.id) || preset.url !== farmAvatarPath(preset.id) || seen.has(preset.id)) continue;
+      seen.add(preset.id);
+      presets.push({ id: preset.id, label: preset.label });
+    }
+    return presets.length ? [{ id: String(category.id), label: String(category.label), presets }] : [];
   });
 }
 
-export function parseAvatarRef(value?: string | null): AvatarPreset | null {
-  const parts = (value ?? "").trim().split(":");
-  if (parts.length < 4) return null;
-  // Android splits with limit = 4, so a seed may itself contain ':'.
-  const [scheme, provider, rawStyle, ...rest] = parts;
-  const style = rawStyle.trim();
-  const seed = rest.join(":").trim();
-  if (scheme.toLowerCase() !== "preset" || provider.toLowerCase() !== "dicebear") return null;
-  if (!style || !seed) return null;
-  return makePreset(style, seed);
-}
+const bundled = (id: string, label: string, names: string[]): AvatarCategory => ({
+  id,
+  label,
+  presets: names.map(name => ({ id: `farm-${name.toLowerCase()}`, label: name }))
+});
 
-/** The avatar ref a save sends, matching Android's effectiveAvatarRef order. */
-export function effectiveAvatarRef(args: {
-  styleId: string;
-  selectedSeed: string | null;
-  batch: number;
-  name: string;
-  fallbackAvatar: string | null;
-}): string | null {
-  const { styleId, selectedSeed, batch, name, fallbackAvatar } = args;
-  if (styleId === "initials") return presetRef("initials", name.trim() || "You");
-  if (selectedSeed?.trim()) return presetRef(styleId, selectedSeed);
-  if (fallbackAvatar && parseAvatarRef(fallbackAvatar)?.styleId === styleId) return fallbackAvatar;
-  if (fallbackAvatar?.trim() && !parseAvatarRef(fallbackAvatar)) return fallbackAvatar;
-  return avatarBatch(styleId, batch)[0]?.ref ?? null;
+/** The first farm avatars, for a server that has them but whose catalog can't be read (Android's bundled list). */
+export const BUNDLED_CATEGORIES: AvatarCategory[] = [
+  bundled("animals", "Animals", ["Cow", "Hen", "Pig", "Sheep", "Horse", "Sheepdog", "Cat", "Duck", "Goat", "Donkey", "Rabbit", "Alpaca"]),
+  bundled("farmers", "Farmers", ["Bea", "Otis", "June", "Kit", "Dev", "Rosa", "Max", "Malik", "Hana", "Samir", "Lou", "Amina", "Tala", "Luis", "Mei", "Arun"]),
+  bundled("harvest", "Harvest", ["Corn", "Pumpkin", "Apple", "Carrot"]),
+  bundled("buildings", "Buildings", ["Barn", "Silo", "Windmill", "Farmhouse"]),
+  bundled("machines", "Machines", ["Tractor", "Harvester", "Pickup", "Loader"])
+];
+
+/** The category shown: the one opened, else the one holding the profile's avatar, else the first. */
+export function shownCategory(categories: AvatarCategory[], browsedId: string | null, initialAvatar: string | null): AvatarCategory | undefined {
+  return categories.find(category => category.id === browsedId)
+    ?? categories.find(category => category.presets.some(preset => presetRef(preset.id) === initialAvatar))
+    ?? categories[0];
 }

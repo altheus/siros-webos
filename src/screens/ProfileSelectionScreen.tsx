@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import { deleteProfile, getHouseholdProfiles, profileErrorMessage, verifyProfilePin, type HouseholdManager } from "../api/silo";
 import { focusFirstContentCard } from "../navigation/spatial";
 import type { Session, SiloProfile } from "../types";
+import { AvatarPicture } from "../components/AvatarPicture";
+import { profileAvatarText, profileAvatarUrl } from "../core/profileAvatars";
 import { LoadingState } from "../components/LoadingState";
 import { ProfileEditorScreen } from "./ProfileEditorScreen";
 
@@ -215,7 +217,7 @@ export function ProfileSelectionScreen({ session, onSelect, onChangeAccount, onS
       <main className={`content-screen profile-selection-screen${fullScreen ? " profile-selection-screen-full" : ""}`}>
         <button data-tv-focusable="true" className="tv-button secondary" onClick={closePin}>‹ Profiles</button>
         <section className="profile-pin-panel">
-          <ProfileAvatar profile={selected} />
+          <ProfileAvatar serverUrl={session.serverUrl} profile={selected} />
           <h1>{selected.name}</h1>
           <p>{pinForManagement ? "Enter this PIN to manage profiles" : "Enter this profile’s PIN"}</p>
           <div className="profile-pin-value" aria-live="polite">{pin ? "• ".repeat(pin.length) : "Enter PIN"}</div>
@@ -254,7 +256,7 @@ export function ProfileSelectionScreen({ session, onSelect, onChangeAccount, onS
                   aria-label={manager ? `Edit ${profile.name}` : `${profile.name}${profile.hasPin ? ", PIN protected" : ""}`}
                   onClick={() => chooseProfile(profile)}
                 >
-                  <ProfileAvatar profile={profile} />
+                  <ProfileAvatar serverUrl={session.serverUrl} profile={profile} />
                   {manager ? <span className="profile-edit-badge" aria-hidden="true">✎</span> : null}
                   <strong>{profile.name}</strong>
                 </button>
@@ -330,10 +332,11 @@ export function ProfileSelectionScreen({ session, onSelect, onChangeAccount, onS
   );
 }
 
-function ProfileAvatar({ profile }: { profile: SiloProfile }) {
+function ProfileAvatar({ serverUrl, profile }: { serverUrl: string; profile: SiloProfile }) {
+  const url = profileAvatarUrl(serverUrl, profile.avatarEmoji, profile.avatarUrl);
   return (
     <span className="profile-avatar-large">
-      {profile.avatarUrl ? <img src={profile.avatarUrl} alt="" /> : profile.avatarEmoji || profile.name.slice(0, 1).toUpperCase()}
+      <AvatarPicture key={url} url={url} text={profileAvatarText(profile.avatarEmoji, profile.name)} />
     </span>
   );
 }

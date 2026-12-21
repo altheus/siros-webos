@@ -2,6 +2,7 @@ import { titleArtEnabled } from "../core/titleArt";
 import type { ThemeSelection } from "../core/themeMusic";
 import type { DisplayRating, HomeRail, ItemsResponse, Session, TemporaryLane, SiloCalendarDay, SiloBoxSet, SiloCalendarItem, SiloCollection, SiloItem, SiloLibrary, SiloMediaRequest, SiloProfile, SiloRequestResult } from "../types";
 import { serverRegistry } from "../core/serverRegistry";
+import { pickerCategories, type AvatarCategory } from "../core/profileAvatars";
 import { getDeviceId } from "../platform/device";
 import { publishSessionExpired, serverFetch } from "./connection";
 
@@ -748,9 +749,9 @@ export async function getEditableProfiles(session: Session): Promise<EditablePro
   return (await getEditableProfileList(session)).profiles;
 }
 
-/** The household's profiles, and whether the server has the per-profile requests switch (#172). */
-export async function getEditableProfileList(session: Session): Promise<{ profiles: EditableProfile[]; requestsAllowedSupported: boolean }> {
-  const data = await requestApi<{ requests_allowed_supported?: boolean; items?: Array<NativeProfile & {
+/** The household's profiles, and whether the server has the per-profile requests switch (#172) and farm avatars (#323). */
+export async function getEditableProfileList(session: Session): Promise<{ profiles: EditableProfile[]; requestsAllowedSupported: boolean; farmAvatarsSupported: boolean }> {
+  const data = await requestApi<{ requests_allowed_supported?: boolean; farm_avatars_supported?: boolean; items?: Array<NativeProfile & {
     requests_allowed?: boolean;
     is_child?: boolean;
     max_content_rating?: string;
@@ -774,7 +775,12 @@ export async function getEditableProfileList(session: Session): Promise<{ profil
     libraryRestrictionsEnabled: Boolean(profile.library_restrictions_enabled),
     allowedLibraryIds: (profile.allowed_library_ids ?? []).map(Number).filter(id => Number.isFinite(id) && id > 0)
   }));
-  return { profiles, requestsAllowedSupported: data.requests_allowed_supported === true };
+  return { profiles, requestsAllowedSupported: data.requests_allowed_supported === true, farmAvatarsSupported: data.farm_avatars_supported === true };
+}
+
+/** `GET /api/v2/profiles/avatar-catalog`: the avatars a profile can pick, by category (#323). */
+export async function getAvatarCatalog(session: Session): Promise<AvatarCategory[]> {
+  return pickerCategories(await requestApi<unknown>(session, "/profiles/avatar-catalog", {}, "v2", false));
 }
 
 /** Android listAssignableLibraries: the account's libraries, read with no profile headers. */
