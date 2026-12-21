@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { backdropUrl } from "../api/silo";
-import { focusFirstContentCard, focusNavigationTarget, keyRepeating } from "../navigation/spatial";
+import { endKeyRepeat, focusFirstContentCard, focusNavigationTarget, keyRepeating } from "../navigation/spatial";
 import { focusFromPointer } from "../navigation/pointer";
 import { subscribeWatchState } from "../core/watchState";
 import { noteLaunchStep } from "../core/bootSplash";
@@ -111,13 +111,20 @@ export function FeaturedRailsScreen({
   /** The row focus reached during a held key, built when the key is let go (#353). */
   const heldRow = useRef<number | undefined>(undefined);
   useEffect(() => {
+    // The key's release, or the app losing focus with no keyup. This listener can run before
+    // spatial navigation's own keyup, so it ends the hold itself before building.
     const release = () => {
+      endKeyRepeat();
       const index = heldRow.current;
       heldRow.current = undefined;
       if (index != null) rowFocused(index);
     };
     window.addEventListener("keyup", release);
-    return () => window.removeEventListener("keyup", release);
+    window.addEventListener("blur", release);
+    return () => {
+      window.removeEventListener("keyup", release);
+      window.removeEventListener("blur", release);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 

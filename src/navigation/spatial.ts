@@ -157,6 +157,11 @@ let keyHeld = false;
 export function keyRepeating() {
   return keyHeld;
 }
+
+/** Ends the hold for a listener that may run before this module's own keyup, or with no keyup. */
+export function endKeyRepeat() {
+  keyHeld = false;
+}
 const verticalSlides = new WeakMap<HTMLElement, { frame: number; goal: number }>();
 
 function slideScrollTop(container: HTMLElement, delta: number) {

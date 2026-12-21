@@ -110,6 +110,8 @@ export const MediaRail = memo(function MediaRail({
 
   function followFocus(event: FocusEvent<HTMLDivElement>) {
     standinFocused.current = (event.target as HTMLElement).classList.contains("media-card-standin");
+    // The stand-in stays where it is until the row is built: moving the window would move it.
+    if (standinFocused.current) return;
     const wrap = (event.target as HTMLElement).closest<HTMLElement>(".media-card-wrap");
     const strip = stripRef.current;
     if (!wrap || !strip || wrap.parentElement !== strip) return;
