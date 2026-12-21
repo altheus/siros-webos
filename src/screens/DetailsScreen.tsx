@@ -137,7 +137,7 @@ export function DetailsScreen({ session, item, onPlay, onOpenSimilar, onOpen, on
       MachineTranslatedFields: latest?.MachineTranslatedFields,
       PendingTranslationLanguage: undefined
     });
-    if (hadFocus) requestAnimationFrame(() => (document.querySelector<HTMLElement>(".details-content .overview-button") ?? playRef.current)?.focus({ preventScroll: true }));
+    if (hadFocus) requestAnimationFrame(() => (document.querySelector<HTMLElement>(".details-content .overview-button[data-tv-focusable]") ?? playRef.current)?.focus({ preventScroll: true }));
   }
 
   useEffect(() => {

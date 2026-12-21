@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
 const BACK_KEYS = ["Escape", "Backspace", "Back", "GoBack", "BrowserBack"];
@@ -6,9 +6,10 @@ const BACK_KEYS = ["Escape", "Backspace", "Back", "GoBack", "BrowserBack"];
 const SCROLL_STEP = 180;
 
 /**
- * An overview cut to a fixed number of lines, so the controls under it never move. It is a
- * focus stop above the buttons; OK opens the whole text in a popup that Up and Down scroll and
- * OK or Back closes (Android TV: TvExpandableSynopsis).
+ * An overview cut to a fixed number of lines, so the controls under it never move. When the text
+ * is cut off it is a focus stop above the buttons; OK opens the whole text in a popup that Up and
+ * Down scroll and OK or Back closes. An overview that fits is plain text the remote passes over
+ * (#325; Android TV: TvExpandableSynopsis).
  *
  * `preview` is what the hero shows (it can carry the episode's name in front); `text` is the
  * clean overview the popup shows under `title`.
@@ -20,8 +21,34 @@ export function ExpandableOverview({ className, preview, text, title }: {
   title?: string;
 }) {
   const [open, setOpen] = useState(false);
+  const [clipped, setClipped] = useState(false);
+  const shown = preview ?? text;
+  // The popup can say more than the hero does: a file of several episodes lists each one's (#261).
+  const expandable = clipped || !shown.includes(text);
+  const textRef = useRef<HTMLSpanElement>(null);
+  const openRef = useRef(false);
+  openRef.current = open;
   const buttonRef = useRef<HTMLButtonElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
+
+  const measure = useCallback(() => {
+    const element = textRef.current;
+    if (!element) return;
+    const cut = element.scrollHeight > element.clientHeight + 1;
+    // A translation can shorten the text under focus, or under the popup, which gives focus back
+    // to it: it stays a stop until focus leaves.
+    const inUse = buttonRef.current != null && (openRef.current || document.activeElement === buttonRef.current);
+    if (cut || !inUse) setClipped(cut);
+  }, []);
+  useLayoutEffect(measure, [measure, shown, className, expandable]);
+  // The profile's text size and the fonts can arrive after the text.
+  useEffect(() => {
+    let alive = true;
+    void document.fonts?.ready.then(() => { if (alive) measure(); });
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(measure);
+    if (textRef.current) observer?.observe(textRef.current);
+    return () => { alive = false; observer?.disconnect(); };
+  }, [measure, expandable]);
 
   // A different title or episode under an open popup closes it, with focus back on the overview.
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -50,11 +77,14 @@ export function ExpandableOverview({ className, preview, text, title }: {
     requestAnimationFrame(() => buttonRef.current?.focus({ preventScroll: true }));
   }
 
+  const words = <span ref={textRef} className={className}>{shown}</span>;
   return (
     <>
-      <button ref={buttonRef} type="button" data-tv-focusable="true" className="overview-button" aria-haspopup="dialog" onClick={() => setOpen(true)}>
-        <span className={className}>{preview ?? text}</span>
-      </button>
+      {expandable ? (
+        <button ref={buttonRef} type="button" data-tv-focusable="true" className="overview-button" aria-haspopup="dialog" onBlur={() => { requestAnimationFrame(measure); }} onClick={() => setOpen(true)}>
+          {words}
+        </button>
+      ) : <div className="overview-button">{words}</div>}
       {open ? createPortal(
         <div className="details-more-scrim" data-modal="true" onClick={close}>
           {/* The one focus stop in the popup: OK anywhere closes it, as on Android TV. */}
