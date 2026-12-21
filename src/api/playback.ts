@@ -104,6 +104,7 @@ async function playbackInstallationId(session: Session): Promise<string> {
   if (Array.isArray(capabilities.features)) {
     serverFeatures = capabilities.features;
     featuresByServer.set(session.serverUrl, capabilities.features);
+    capabilityFeatures.set(session.serverUrl, capabilities.features);
   }
   featuresServer = session.serverUrl;
   probeSettings.set(key, {
@@ -117,7 +118,7 @@ async function playbackInstallationId(session: Session): Promise<string> {
 /** What the server's playback supports (`features` from /playback/capabilities), reading the capabilities once. */
 export async function serverPlaybackFeatures(session: Session): Promise<string[]> {
   await playbackInstallationId(session);
-  return featuresByServer.get(session.serverUrl) ?? [];
+  return capabilityFeatures.get(session.serverUrl) ?? [];
 }
 
 /**
@@ -753,6 +754,11 @@ export function getMarkers(session: Session, itemId: string): Promise<FileMarker
 let serverFeatures: string[] = [];
 /** Each server's last feature list, and the server `serverFeatures` belongs to. */
 const featuresByServer = new Map<string, string[]>();
+/**
+ * The capability document's own list. A plan's `server_features` replaces featuresByServer, and
+ * leaves out the Watch Party features, so the lobby's check after a party played reads this one.
+ */
+const capabilityFeatures = new Map<string, string[]>();
 let featuresServer: string | null = null;
 let bufferingMode: BufferingQualityMode = "always";
 /** The step-down estimate this playback attempt's Auto was last lowered with (see withKeptStepDownEstimate). */
