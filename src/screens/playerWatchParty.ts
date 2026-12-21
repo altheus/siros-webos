@@ -72,6 +72,30 @@ export function partyStatusLines(room: RoomSnapshot | null, connected: boolean, 
 }
 
 /** Why the player leaves a party, or the new selection it must play. */
+/** How long a playing video's position may stand still before it counts as buffering. */
+export const FROZEN_AFTER_MS = 500;
+
+/**
+ * Whether a video that should be playing has stopped moving. The TV's own player reports
+ * readyState 4 for seconds after a seek while its position stands still, so the room is told
+ * from progress, as ExoPlayer's buffering state tells it on Android.
+ */
+export class ProgressWatch {
+  private time = Number.NaN;
+  private sinceMs = 0;
+
+  /** Notes the position, and returns true when a moving video has stood still past FROZEN_AFTER_MS. */
+  frozen(currentTime: number, moving: boolean, nowMs: number): boolean {
+    // A paused or seeking video isn't expected to move; the wait starts again once it should.
+    if (!moving || currentTime !== this.time) {
+      this.time = currentTime;
+      this.sinceMs = nowMs;
+      return false;
+    }
+    return nowMs - this.sinceMs > FROZEN_AFTER_MS;
+  }
+}
+
 export type PartyExit = { kind: "lobby" } | { kind: "ended" } | { kind: "selection"; room: RoomSnapshot };
 
 /** What the room's latest state means for a player opened for `playback`, or null to stay. */
