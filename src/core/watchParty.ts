@@ -10,6 +10,13 @@
 import {
   closeRoom,
   createRoom,
+  createSuggestion,
+  deleteSuggestion,
+  errorStatus,
+  listSuggestions,
+  promoteSuggestion,
+  setSelectionMode,
+  setVote,
   getMemberStates,
   getRoom,
   getRoomPicker,
@@ -25,10 +32,14 @@ import {
   type RoomProof,
   type RoomSelection,
   type RoomSnapshot,
+  type SelectionMode,
+  type Suggestion,
+  type SuggestionDraft,
   type WatchPartyCapabilities
 } from "../api/watchParty";
 import { connectRoomSocket, type RoomConnection, type RoomEvent } from "../api/watchPartySocket";
 import type { Session } from "../types";
+import { rankSuggestions } from "./watchPartyLobby";
 
 /** Shown in development builds only, until the synchronised player lands. */
 export function watchPartyEnabled(): boolean {
@@ -48,6 +59,13 @@ export type PartyState = {
   connection: PartyConnection;
   /** The server refused one request over the socket, in its words. */
   notice?: string;
+  /** Suggestions in vote order, with this profile's own votes merged in. */
+  suggestions: Suggestion[];
+  /**
+   * Whether this profile's own votes are known. The socket's broadcasts never carry them, so
+   * they are unknown until a read over HTTP, and voting waits for it.
+   */
+  votesKnown: boolean;
 };
 
 export type PartyEnded = { roomId: string; reason: PartyEndReason };
@@ -58,6 +76,11 @@ let party: PartyState | null = null;
 let ended: PartyEnded | null = null;
 let socket: RoomConnection | null = null;
 let partySession: Session | null = null;
+/** The suggestion rows as the server last sent them, and this profile's own votes. */
+let rawSuggestions: Suggestion[] = [];
+let votedIds = new Set<string>();
+/** Counts socket suggestion broadcasts, so an HTTP read that overlapped one keeps its newer tallies. */
+let socketSuggestionsSeq = 0;
 const listeners = new Set<Listener>();
 const capabilities = new Map<string, WatchPartyCapabilities>();
 
@@ -106,7 +129,9 @@ function adopt(session: Session, proof: RoomProof, room: RoomSnapshot) {
   socket?.close();
   ended = null;
   partySession = session;
-  party = { owner: ownerKey(session), proof, room, connection: "connecting" };
+  party = { owner: ownerKey(session), proof, room, connection: "connecting", suggestions: [], votesKnown: false };
+  rawSuggestions = [];
+  votedIds = new Set();
   const caps = knownCapabilities(session);
   // Hopper takes part in no party upgrades yet; next-episode preparation comes with the player.
   socket = connectRoomSocket(session, proof, onEvent, caps?.partyUpgrades ? { partyFeatures: { preparation: false } } : {});
@@ -118,6 +143,13 @@ function onEvent(event: RoomEvent) {
   switch (event.type) {
     case "opened":
       party = { ...party, connection: "open", notice: undefined };
+      // Suggestions made before this connection aren't replayed on it.
+      void refreshSuggestions();
+      break;
+    case "suggestions":
+      socketSuggestionsSeq += 1;
+      rawSuggestions = event.suggestions.filter(suggestion => !suggestion.roomId || suggestion.roomId === party?.proof.roomId);
+      party = { ...party, suggestions: merged() };
       break;
     case "snapshot":
       if (event.room.roomId !== party.proof.roomId) return;
@@ -272,4 +304,85 @@ export function readMemberStates(contentId: string): Promise<MemberStates> {
 /** The room this TV is in, or null; for a screen to tell whether an answer is still current. */
 export function currentRoomId(): string | null {
   return party?.proof.roomId ?? null;
+}
+
+// ---------------------------------------------------------------------------
+// Suggestions and votes (#329), as Android's WatchTogetherRepository keeps them
+
+function merged(): Suggestion[] {
+  return rankSuggestions(rawSuggestions).map(suggestion =>
+    votedIds.has(suggestion.id) === suggestion.votedByMe ? suggestion : { ...suggestion, votedByMe: votedIds.has(suggestion.id) });
+}
+
+/**
+ * Reads every suggestion over HTTP, which alone carries this profile's own votes. A socket
+ * broadcast that arrived during the read has newer tallies, so then only the votes are taken.
+ */
+export async function refreshSuggestions(): Promise<void> {
+  const current = party;
+  const session = partySession;
+  if (!current || !session) return;
+  const seqAtStart = socketSuggestionsSeq;
+  let list: Suggestion[];
+  try {
+    list = await listSuggestions(session, current.proof);
+  } catch {
+    return;
+  }
+  if (!party || party.proof.roomId !== current.proof.roomId) return;
+  votedIds = new Set(list.filter(suggestion => suggestion.votedByMe).map(suggestion => suggestion.id));
+  if (socketSuggestionsSeq === seqAtStart) rawSuggestions = list;
+  party = { ...party, suggestions: merged(), votesKnown: true };
+  publish();
+}
+
+/** Runs a suggestion call with this party's proof, then reads the list again whatever happened. */
+async function suggestionAction<T>(call: (session: Session, proof: RoomProof) => Promise<T>): Promise<T> {
+  const current = party;
+  const session = partySession;
+  if (!current || !session) throw new Error("You're not in a Watch Party.");
+  try {
+    return await call(session, current.proof);
+  } finally {
+    if (party?.proof.roomId === current.proof.roomId) await refreshSuggestions();
+  }
+}
+
+/** Suggests a title. A retry of the same draft keeps its id, so it is never suggested twice. */
+export function suggestTitle(draft: SuggestionDraft): Promise<string> {
+  return suggestionAction((session, proof) => createSuggestion(session, proof, draft));
+}
+
+/** Votes for a suggestion, or takes the vote back. */
+export async function voteFor(suggestion: Suggestion, voted: boolean): Promise<void> {
+  const roomId = party?.proof.roomId;
+  await suggestionAction((session, proof) => setVote(session, proof, suggestion.id, voted));
+  if (!party || party.proof.roomId !== roomId) return;
+  if (voted) votedIds.add(suggestion.id); else votedIds.delete(suggestion.id);
+  party = { ...party, suggestions: merged() };
+  publish();
+}
+
+/** Removes a suggestion (the host, or its suggester). One already gone counts as removed. */
+export async function removeSuggestion(suggestion: Suggestion): Promise<void> {
+  try {
+    await suggestionAction((session, proof) => deleteSuggestion(session, proof, suggestion.id));
+  } catch (cause) {
+    if (errorStatus(cause) !== 404) throw cause;
+  }
+}
+
+/** Host of a vote room: starts a suggestion now. */
+export function startSuggestion(suggestion: Suggestion): Promise<void> {
+  return roomAction((session, proof) => promoteSuggestion(session, proof, suggestion.id));
+}
+
+/** Host of a host-pick room: stages a suggestion as the next pick. Nothing starts playing. */
+export function queueSuggestion(suggestion: Suggestion): Promise<void> {
+  return stageTitle({ contentId: suggestion.contentId });
+}
+
+/** Host: whether the host chooses or everyone votes. */
+export function chooseSelectionMode(mode: SelectionMode): Promise<void> {
+  return roomAction((session, proof) => setSelectionMode(session, proof, mode));
 }

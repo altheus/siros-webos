@@ -11,14 +11,19 @@ const api = {
   stageSelection: vi.fn(),
   closeRoom: vi.fn(),
   getRoom: vi.fn(),
-  getWatchPartyCapabilities: vi.fn()
+  getWatchPartyCapabilities: vi.fn(),
+  listSuggestions: vi.fn(),
+  setVote: vi.fn(),
+  deleteSuggestion: vi.fn(),
+  createSuggestion: vi.fn()
 };
 
 vi.mock("../api/watchParty", () => ({
   ...api,
   startPlayback: vi.fn(),
   stopPlayback: vi.fn(),
-  updatePolicy: vi.fn()
+  updatePolicy: vi.fn(),
+  errorStatus: (error: { status?: number }) => error?.status
 }));
 vi.mock("../api/watchPartySocket", () => ({
   connectRoomSocket: (_session: unknown, _proof: unknown, handler: (event: RoomEvent) => void) => {
@@ -40,6 +45,58 @@ beforeEach(() => {
   Object.values(api).forEach(fn => fn.mockReset());
   api.createRoom.mockResolvedValue({ room: snapshot(), proof: { roomId: "r1", token: "t" } });
   api.joinRoom.mockResolvedValue({ room: snapshot(), proof: { roomId: "r1", token: "t" } });
+  api.listSuggestions.mockResolvedValue([]);
+});
+
+const suggestion = (id: string, voteCount: number, extra: Record<string, unknown> = {}) => ({
+  id, roomId: "r1", suggesterUserId: "u", suggesterProfileId: "p", contentId: `c-${id}`, contentType: "movie",
+  title: id, subtitle: "", posterUrl: "", note: "", voteCount, votedByMe: false, createdAt: "2026-12-21T00:00:00Z", ...extra
+});
+const tick = () => new Promise(resolve => setTimeout(resolve, 0));
+
+describe("suggestions and votes", () => {
+  it("ranks the socket's suggestions and keeps this profile's votes from the HTTP read", async () => {
+    await party.joinParty(session, "ABCD2345");
+    api.listSuggestions.mockResolvedValue([suggestion("a", 1, { votedByMe: true }), suggestion("b", 0)]);
+    onEvent?.({ type: "opened" });
+    await tick();
+    expect(party.currentParty()?.votesKnown).toBe(true);
+    expect(party.currentParty()?.suggestions.map(s => [s.id, s.votedByMe])).toEqual([["a", true], ["b", false]]);
+    // A broadcast never carries personal votes; the vote read over HTTP stays.
+    onEvent?.({ type: "suggestions", suggestions: [suggestion("a", 1), suggestion("b", 3), suggestion("x", 9, { roomId: "other" })] as never });
+    expect(party.currentParty()?.suggestions.map(s => [s.id, s.voteCount, s.votedByMe])).toEqual([["b", 3, false], ["a", 1, true]]);
+  });
+
+  it("keeps a broadcast's newer tallies when it lands during the HTTP read", async () => {
+    await party.joinParty(session, "ABCD2345");
+    let answer: (list: unknown[]) => void = () => undefined;
+    api.listSuggestions.mockReturnValue(new Promise(resolve => { answer = resolve; }));
+    const read = party.refreshSuggestions();
+    onEvent?.({ type: "suggestions", suggestions: [suggestion("a", 5)] as never });
+    answer([suggestion("a", 2, { votedByMe: true })]);
+    await read;
+    expect(party.currentParty()?.suggestions.map(s => [s.voteCount, s.votedByMe])).toEqual([[5, true]]);
+  });
+
+  it("records a vote, and a vote taken back", async () => {
+    await party.joinParty(session, "ABCD2345");
+    onEvent?.({ type: "suggestions", suggestions: [suggestion("a", 0)] as never });
+    api.setVote.mockResolvedValue(undefined);
+    api.listSuggestions.mockRejectedValue(new Error("offline"));
+    await party.voteFor(party.currentParty()!.suggestions[0], true);
+    expect(api.setVote).toHaveBeenCalledWith(session, { roomId: "r1", token: "t" }, "a", true);
+    expect(party.currentParty()?.suggestions[0].votedByMe).toBe(true);
+    await party.voteFor(party.currentParty()!.suggestions[0], false);
+    expect(party.currentParty()?.suggestions[0].votedByMe).toBe(false);
+  });
+
+  it("counts a suggestion already gone as removed", async () => {
+    await party.joinParty(session, "ABCD2345");
+    api.deleteSuggestion.mockRejectedValue({ status: 404 });
+    await expect(party.removeSuggestion(suggestion("a", 0) as never)).resolves.toBeUndefined();
+    api.deleteSuggestion.mockRejectedValue({ status: 403 });
+    await expect(party.removeSuggestion(suggestion("a", 0) as never)).rejects.toEqual({ status: 403 });
+  });
 });
 
 describe("the party store", () => {
