@@ -23,10 +23,10 @@ export type TemporaryLane = {
   onRefused(): void;
 };
 
-/** One later episode of a multi-episode file (#261): its own number, title and description. */
 /** One external rating as a title page shows it (the server's CatalogRating): "IMDb" and "8.5". */
 export type DisplayRating = { source: string; name: string; display: string };
 
+/** One later episode of a multi-episode file (#261): its own number, title and description. */
 export type SpannedEpisode = { Id: string; IndexNumber: number; Name: string; Overview?: string };
 
 export type SiloItem = {
