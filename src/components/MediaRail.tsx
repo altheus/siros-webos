@@ -92,7 +92,26 @@ export const MediaRail = memo(function MediaRail({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isContinueWatching, rail.id, items.length, session]);
 
+  /**
+   * A row without its cards offers one stand-in, where Up or Down lands on a row (its first
+   * rendered card), so a held key can pass through rows without mounting them (#353). When the
+   * row mounts with focus still on the stand-in, focus moves to the card in its place.
+   */
+  const standinSlot = Math.max(0, anchor - reach);
+  const standinFocused = useRef(false);
+  useLayoutEffect(() => {
+    if (!live || !standinFocused.current) return;
+    standinFocused.current = false;
+    const active = document.activeElement;
+    if (active && active !== document.body && active.isConnected) return;
+    stripRef.current?.children[standinSlot]?.querySelector<HTMLElement>("[data-tv-focusable='true']")?.focus({ preventScroll: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [live]);
+
   function followFocus(event: FocusEvent<HTMLDivElement>) {
+    standinFocused.current = (event.target as HTMLElement).classList.contains("media-card-standin");
+    // The stand-in stays where it is until the row is built: moving the window would move it.
+    if (standinFocused.current) return;
     const wrap = (event.target as HTMLElement).closest<HTMLElement>(".media-card-wrap");
     const strip = stripRef.current;
     if (!wrap || !strip || wrap.parentElement !== strip) return;
@@ -109,6 +128,7 @@ export const MediaRail = memo(function MediaRail({
         data-slide={slide ? "true" : undefined}
         style={!live && liveHeight.current ? { minHeight: liveHeight.current } : undefined}
         onFocusCapture={followFocus}
+        onBlurCapture={event => { if (event.relatedTarget) standinFocused.current = false; }}
       >
         {/* The strip is the row's cards. Without `slide` it is display: contents and the track
             lays the cards out and scrolls as before. */}
@@ -123,7 +143,21 @@ export const MediaRail = memo(function MediaRail({
               landscape={landscape}
               onOpen={openHandlers.get(item.Id)!}
             />
-          ) : <div key={`${rail.id}-${item.Id}`} className="media-card-wrap" />
+          ) : (
+            <div key={`${rail.id}-${item.Id}`} className="media-card-wrap">
+              {!live && index === standinSlot ? (
+                <div
+                  className={`media-card media-card-standin ${landscape ? "landscape" : ""}`}
+                  data-tv-focusable="true"
+                  data-media-id={item.Id}
+                  tabIndex={-1}
+                  aria-label={item.Name}
+                >
+                  <div className="media-card-art" />
+                </div>
+              ) : null}
+            </div>
+          )
         ))}
         {explorable ? (
           <div className="media-card-wrap">

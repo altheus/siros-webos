@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { backdropUrl } from "../api/silo";
-import { focusFirstContentCard, focusNavigationTarget } from "../navigation/spatial";
+import { endKeyRepeat, focusFirstContentCard, focusNavigationTarget, keyRepeating } from "../navigation/spatial";
 import { focusFromPointer } from "../navigation/pointer";
 import { subscribeWatchState } from "../core/watchState";
 import { noteLaunchStep } from "../core/bootSplash";
@@ -58,6 +58,24 @@ const IDLE_BELOW = 4;
 const LIVE_IDLE_MS = 450;
 const MAX_LIVE_ROWS = 9;
 
+/** Row indexes from `above` rows above `centre` to `below` rows below it. */
+function rowRange(centre: number, above: number, below: number): Set<number> {
+  const rows = new Set<number>();
+  for (let index = Math.max(0, centre - above); index <= centre + below; index++) rows.add(index);
+  return rows;
+}
+
+/** `current` with `rows` added; `current` itself when nothing is new, so React skips the render. */
+function withRows(current: ReadonlySet<number>, rows: Set<number>): ReadonlySet<number> {
+  let next: Set<number> | undefined;
+  rows.forEach(index => {
+    if (current.has(index)) return;
+    next ??= new Set(current);
+    next.add(index);
+  });
+  return next ?? current;
+}
+
 export function FeaturedRailsScreen({
   rails,
   session,
@@ -85,34 +103,52 @@ export function FeaturedRailsScreen({
     return railIndex >= 0 ? { ...remembered, railIndex } : undefined;
   });
   const restorePending = useRef(Boolean(restore));
-  /** Rows that render their cards, by index (inclusive). */
-  const [live, setLive] = useState(() => {
-    const centre = restore?.railIndex ?? 0;
-    return { from: centre - IDLE_ABOVE, to: centre + IDLE_BELOW };
-  });
+  /** Rows that render their cards, by index. */
+  const [live, setLive] = useState<ReadonlySet<number>>(() => rowRange(restore?.railIndex ?? 0, IDLE_ABOVE, IDLE_BELOW));
   const liveTimer = useRef<number | undefined>(undefined);
   useEffect(() => () => window.clearTimeout(liveTimer.current), []);
 
+  /** The row focus reached during a held key, built when the key is let go (#353). */
+  const heldRow = useRef<number | undefined>(undefined);
+  useEffect(() => {
+    // The key's release, or the app losing focus with no keyup. This listener can run before
+    // spatial navigation's own keyup, so it ends the hold itself before building.
+    const release = () => {
+      endKeyRepeat();
+      const index = heldRow.current;
+      heldRow.current = undefined;
+      if (index != null) rowFocused(index);
+    };
+    window.addEventListener("keyup", release);
+    window.addEventListener("blur", release);
+    return () => {
+      window.removeEventListener("keyup", release);
+      window.removeEventListener("blur", release);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   function rowFocused(index: number) {
-    // Grow at once if the rows on screen are not all live; never shrink during a key press.
-    setLive(current => {
-      const from = Math.min(current.from, index - NEEDED_ABOVE);
-      const to = Math.max(current.to, index + NEEDED_BELOW);
-      return from === current.from && to === current.to ? current : { from, to };
-    });
+    // A held key mounts nothing: each row it passes would cost a frame or more on a TV, so focus
+    // moves over the rows' stand-ins (MediaRail) and the row it stops on fills in on release.
+    if (keyRepeating()) {
+      heldRow.current = index;
+      window.clearTimeout(liveTimer.current);
+      return;
+    }
+    heldRow.current = undefined;
+    // Build the rows on screen at once; never take any down during a key press.
+    setLive(current => withRows(current, rowRange(index, NEEDED_ABOVE, NEEDED_BELOW)));
     window.clearTimeout(liveTimer.current);
     liveTimer.current = window.setTimeout(() => {
+      // Grow towards the idle range and keep what is already built: taking rows down costs
+      // as much as putting them up, and a row left alone is free to return to. Past
+      // MAX_LIVE_ROWS, drop the rows farthest from focus.
       setLive(current => {
-        // Grow towards the idle range and keep what is already built: taking rows down costs
-        // as much as putting them up, and a row left alone is free to return to. Past
-        // MAX_LIVE_ROWS, drop rows from the end farther from focus.
-        let from = Math.min(current.from, index - IDLE_ABOVE);
-        let to = Math.max(current.to, index + IDLE_BELOW);
-        while (to - from + 1 > MAX_LIVE_ROWS) {
-          if (index - from > to - index) from += 1;
-          else to -= 1;
-        }
-        return from === current.from && to === current.to ? current : { from, to };
+        const next = withRows(current, rowRange(index, IDLE_ABOVE, IDLE_BELOW));
+        if (next.size <= MAX_LIVE_ROWS) return next;
+        const kept = Array.from(next).sort((a, b) => Math.abs(a - index) - Math.abs(b - index)).slice(0, MAX_LIVE_ROWS);
+        return new Set(kept);
       });
     }, LIVE_IDLE_MS);
   }
@@ -213,7 +249,7 @@ export function FeaturedRailsScreen({
     const active = document.activeElement;
     const focusHeld = active instanceof HTMLElement && active !== document.body && active.isConnected;
     if ((focusHeld && !returning) || pendingExploreReturn) {
-      setLive({ from: -IDLE_ABOVE, to: IDLE_BELOW });
+      setLive(rowRange(0, IDLE_ABOVE, IDLE_BELOW));
       return;
     }
     const railElement = mainRef.current?.querySelectorAll<HTMLElement>(".media-rail")[restore.railIndex];
@@ -370,7 +406,7 @@ export function FeaturedRailsScreen({
             session={session}
             onOpen={openFromRow}
             onExplore={onExplore ? exploreRail : undefined}
-            live={index >= live.from && index <= live.to}
+            live={live.has(index)}
             initialAnchor={restore && restore.railIndex === index ? restore.index : 0}
             slide
           />
