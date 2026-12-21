@@ -204,6 +204,11 @@ export async function endParty(): Promise<void> {
     await closeRoom(session, current.proof);
   } finally {
     leaveParty();
+    // The server's room_closed may have come first; the host ended it, so there's nothing to explain.
+    if (ended?.roomId === current.proof.roomId) {
+      ended = null;
+      publish();
+    }
   }
 }
 

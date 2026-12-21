@@ -101,10 +101,12 @@ describe("the party store", () => {
 
   it("ends the room for everyone, then leaves", async () => {
     await party.hostParty(session);
-    api.closeRoom.mockResolvedValue(undefined);
+    api.closeRoom.mockImplementation(async () => { onEvent?.({ type: "room_closed", reason: "host_left" }); });
     await party.endParty();
     expect(api.closeRoom).toHaveBeenCalled();
     expect(party.currentParty()).toBeNull();
+    // The host ended it: the hub has nothing to explain.
+    expect(party.lastEnded()).toBeNull();
   });
 
   it("keeps the last capability answer when a read fails", async () => {

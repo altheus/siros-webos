@@ -211,16 +211,27 @@ function PartyLobby({ session, party, onBrowse }: { session: Session; party: Par
 
   // Entry focus goes to the one action that matters now, and follows it when it changes
   // while the viewer is still on the old one (a pick lands, the capability read answers).
+  // The screen that opened the lobby may still move focus for a moment after it goes, so entry
+  // asks again a little later, until the viewer presses a key.
   const primaryKind = primary.kind;
+  const moved = useRef(false);
+  useEffect(() => {
+    const onKey = () => { moved.current = true; };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, []);
   useEffect(() => {
     if (modal) return;
-    const frame = requestAnimationFrame(() => {
+    const claim = () => {
       const active = document.activeElement;
-      const inLobby = active instanceof HTMLElement && active.closest(".party-lobby") && active !== document.body;
-      if (inLobby && !active.classList.contains("party-primary")) return;
+      const onPrimary = active instanceof HTMLElement && active.classList.contains("party-primary");
+      const inLobby = active instanceof HTMLElement && !!active.closest(".party-lobby");
+      if (moved.current && inLobby && !onPrimary) return;
       (primaryRef.current ?? document.querySelector<HTMLElement>(".party-lobby [data-tv-focusable='true']"))?.focus();
-    });
-    return () => cancelAnimationFrame(frame);
+    };
+    const frame = requestAnimationFrame(claim);
+    const later = window.setTimeout(() => { if (!moved.current) claim(); }, 300);
+    return () => { cancelAnimationFrame(frame); window.clearTimeout(later); };
   }, [primaryKind, modal]);
 
   const run = async (action: () => Promise<void>, fallback: string) => {
@@ -305,8 +316,8 @@ function PartyLobby({ session, party, onBrowse }: { session: Session; party: Par
               return (
                 <div key={`${member.userId}:${member.profileId}`} className={`party-seat ${state}`}>
                   <span className={`party-avatar tone-${avatarIndex(member, 6)}`} aria-hidden="true">{memberName(member).slice(0, 1).toUpperCase()}</span>
-                  <span className="party-seat-name">{member.isSelf ? `${memberName(member)} (you)` : memberName(member)}</span>
-                  {member.isHost ? <span className="party-seat-tag">HOST</span> : status ? <span className="party-seat-status">{status}</span> : null}
+                  <span className="party-seat-name">{memberName(member)}</span>
+                  {member.isHost ? <span className="party-seat-tag">HOST</span> : member.isSelf && !status ? <span className="party-seat-status">you</span> : status ? <span className="party-seat-status">{status}</span> : null}
                 </div>
               );
             })}
