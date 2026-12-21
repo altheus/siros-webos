@@ -5,7 +5,7 @@ permalink: /privacy/
 
 # Hopper privacy policy
 
-*Last updated: 19 December 2026*
+*Last updated: 22 December 2026*
 
 Hopper is an app for LG webOS TVs that plays media from a Silo media server. It is developed
 independently and is not affiliated with Silo or LG. This policy covers the Hopper app only.
@@ -52,9 +52,6 @@ server is up to its operator. For the Silo server software, see
 
 ## Other services
 
-- **Profile pictures:** the preset avatars are loaded from DiceBear (`api.dicebear.com`). The
-  request names the avatar style and a preset word such as "falcon". It contains nothing about
-  you, though like any web request it reaches DiceBear from your network's IP address.
 - **Request posters:** when your server lists titles you can request, their posters are loaded
   from The Movie Database's image service (`image.tmdb.org`).
 - **Trailers:** trailer thumbnails are loaded from YouTube (`i.ytimg.com`). Opening a trailer
