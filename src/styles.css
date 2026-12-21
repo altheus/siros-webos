@@ -4884,7 +4884,7 @@ body {
 .settings-pane { display: flex; flex-direction: column; min-width: 0; height: 100%; overflow: hidden; }
 .settings-pane-body { flex: 1; min-height: 0; overflow-y: auto; padding-bottom: 40px; scrollbar-width: none; }
 .settings-pane-body::-webkit-scrollbar { display: none; }
-.settings-caption-bar { flex: none; max-width: 1080px; min-height: 72px; margin: 0; padding-top: 16px; border-top: 1px solid rgba(255,255,255,.09); font-size: 1.75rem; line-height: 36px; color: rgba(255,255,255,.62); }
+.settings-caption-bar { flex: none; max-width: 1080px; min-height: 89px; /* two 36px lines, the padding and the border */ margin: 0; padding-top: 16px; border-top: 1px solid rgba(255,255,255,.09); font-size: 1.75rem; line-height: 36px; color: rgba(255,255,255,.62); }
 .settings-pane-header { display: flex; align-items: center; gap: 24px; margin-bottom: 28px; }
 .settings-pane-header h2 { margin: 0; font-size: 2.625rem; line-height: 50px; font-weight: calc(700 + var(--font-weight-boost)); }
 .settings-pane-header p { margin: 4px 0 0; font-size: 1.75rem; line-height: 36px; color: rgba(255,255,255,.62); }

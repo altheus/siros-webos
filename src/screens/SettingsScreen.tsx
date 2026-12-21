@@ -1451,7 +1451,8 @@ export function SettingsScreen({
     if (!key) return undefined;
     const group = [...keysByCategory.general, ...keysByCategory.subtitles].find(entry => entry.keys.includes(key));
     if (group?.footer) return group.footer;
-    if (key.startsWith("subtitle-appearance-") || key === "subtitle-device-only" || key === "subtitle-match-device") {
+    if (key === "subtitle-match-device") return "Uses this TV's own caption settings instead of the appearance below. Kept on this TV.";
+    if (key.startsWith("subtitle-appearance-") || key === "subtitle-device-only") {
       return subtitleDeviceOnly ? "Subtitle appearance is saved only on this device." : "Subtitle appearance is saved for this profile on all devices.";
     }
     if (key.startsWith("subtitle-brightness-")) {
@@ -1589,7 +1590,7 @@ export function SettingsScreen({
         <small className="settings-version">Hopper {clientIdentity.version}</small>
       </nav>
 
-      <section className="settings-pane" aria-label={categories.find(entry => entry.id === category)?.label} onFocus={event => setFocusedKey((event.target as HTMLElement).closest("[data-setting-key]")?.getAttribute("data-setting-key") ?? null)}>
+      <section className="settings-pane" aria-label={categories.find(entry => entry.id === category)?.label} onFocus={event => setFocusedKey((event.target as HTMLElement).closest("[data-setting-key]")?.getAttribute("data-setting-key") ?? null)} onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setFocusedKey(null); }}>
         <header className="settings-pane-header">
           <span className="settings-pane-tile"><SettingsGlyph name={category} /></span>
           <span>
