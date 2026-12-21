@@ -43,6 +43,23 @@ import { ACCENT_PRESETS, cachedAccent, profileAccentChoice, setProfileAccentChoi
 
 /** Hopper's own policy (docs/privacy.md, published with GitHub Pages). It links to Silo's for the server. */
 const PRIVACY_POLICY_URL = "https://wjbeckett.github.io/hopper-webos/privacy/";
+const SOURCE_CODE_URL = "https://github.com/wjbeckett/hopper-webos";
+type QrLink = { title: string; text: string; url: string; returnKey: string };
+const PRIVACY_LINK: QrLink = { title: "Privacy Policy", text: "Scan this code with your phone, or type the address below, to read the full policy.", url: PRIVACY_POLICY_URL, returnKey: "privacy-policy" };
+const SOURCE_LINK: QrLink = { title: "Source Code", text: "Scan this code with your phone, or type the address below, to view the source code.", url: SOURCE_CODE_URL, returnKey: "source-code" };
+/**
+ * Acknowledgements (#334): the outside services whose data Hopper shows through Silo, with
+ * Android TV's descriptions (`SettingsAcknowledgements.serviceCredits`) and TMDB's notice.
+ */
+const SERVICE_CREDITS: Array<{ name: string; description: string; notice?: string }> = [
+  { name: "TMDB", description: "Ratings, and the search results, discovery rows, and artwork in Requests.", notice: "This product uses the TMDB API but is not endorsed or certified by TMDB." },
+  { name: "IMDb", description: "Ratings shown on titles, when your server provides them." },
+  { name: "Rotten Tomatoes", description: "Critic and audience scores shown on titles, when your server provides them." },
+  { name: "Common Sense Media & MDBList", description: "Suggested minimum viewer ages, when your server provides them." },
+  { name: "OpenSubtitles, SubDL & Subsource", description: "Subtitle search results, found through your server." },
+  { name: "YouTube", description: "Trailer thumbnails. Trailers open in the YouTube app." },
+  { name: "DiceBear", description: "Generated profile avatars, loaded from DiceBear when shown." }
+];
 
 /** Android TV's six categories (#334, Theatre Glass). */
 type Category = "general" | "appearance" | "playback" | "subtitles" | "account" | "support";
@@ -429,8 +446,10 @@ export function SettingsScreen({
   const phones = useSyncExternalStore(subscribeAllowedPhones, allowedPhones);
   const [debugLogs, setDebugLogs] = useState(getClientLogEntries);
   const [showDebugLogs, setShowDebugLogs] = useState(false);
-  const [showPrivacyPolicy, setShowPrivacyPolicy] = useState(false);
-  const [privacyQr, setPrivacyQr] = useState("");
+  /** The link shown as a QR code: Privacy Policy or Source Code. */
+  const [qrLink, setQrLink] = useState<QrLink | null>(null);
+  const [linkQr, setLinkQr] = useState("");
+  const [showAcknowledgements, setShowAcknowledgements] = useState(false);
   const [showReport, setShowReport] = useState(false);
   // Whether the code carries the playback summary. GitHub receives what the link carries as soon as
   // the phone opens it, so the viewer chooses here, before scanning (#269).
@@ -477,13 +496,14 @@ export function SettingsScreen({
     "catalog.hide_unwatched_episode_images", "catalog.hide_unwatched_episode_overviews"], []);
 
   useEffect(() => {
-    if (!showPrivacyPolicy) return;
+    if (!qrLink) return;
     let alive = true;
-    QRCode.toDataURL(PRIVACY_POLICY_URL, { width: 320, margin: 2, errorCorrectionLevel: "M" })
-      .then(value => { if (alive) setPrivacyQr(value); })
-      .catch(() => { if (alive) setPrivacyQr(""); });
+    setLinkQr("");
+    QRCode.toDataURL(qrLink.url, { width: 320, margin: 2, errorCorrectionLevel: "M" })
+      .then(value => { if (alive) setLinkQr(value); })
+      .catch(() => { if (alive) setLinkQr(""); });
     return () => { alive = false; };
-  }, [showPrivacyPolicy]);
+  }, [qrLink]);
 
   // Report a Problem (#234): a QR code for the GitHub bug form, with the version and TV filled in.
   useEffect(() => {
@@ -1635,6 +1655,8 @@ export function SettingsScreen({
       case "reset-playback": return "Use your profile's playback defaults here. Subtitles and the settings under Advanced stay as they are.";
       case "playback-advanced": return "HDR, Dolby Vision and black bars.";
       case "playback-advanced-back": return "Back to Playback. The Back button does the same.";
+      case "acknowledgements": return "The services whose data Hopper shows, and Hopper's license.";
+      case "source-code": return "Hopper is open source. Shows a code to open its source on your phone.";
       case "report-problem": return "Opens Hopper's bug report form on your phone, with the version and TV model filled in. Nothing is sent from the TV.";
       case "diag-debug-logging":
       case "diag-view-logs":
@@ -1654,7 +1676,9 @@ export function SettingsScreen({
         <section className="settings-group">
           <h3>About</h3>
           <div className="option-row settings-static"><span>App Version</span><strong>{versionLabel(clientIdentity)}</strong></div>
-          <button data-tv-focusable="true" data-setting-key="privacy-policy" className="option-row settings-row" onClick={() => setShowPrivacyPolicy(true)}><span>Privacy Policy</span></button>
+          <button data-tv-focusable="true" data-setting-key="acknowledgements" className="option-row settings-row" onClick={() => setShowAcknowledgements(true)}><span>Acknowledgements</span></button>
+          <button data-tv-focusable="true" data-setting-key="privacy-policy" className="option-row settings-row" onClick={() => setQrLink(PRIVACY_LINK)}><span>Privacy Policy</span></button>
+          <button data-tv-focusable="true" data-setting-key="source-code" className="option-row settings-row" onClick={() => setQrLink(SOURCE_LINK)}><span>Source Code</span></button>
         </section>
       </>
     );
@@ -1751,18 +1775,47 @@ export function SettingsScreen({
         <p className="settings-caption-bar">{captionFor(focusedKey) ?? categories.find(entry => entry.id === category)?.blurb}</p>
       </section>
 
-      {showPrivacyPolicy ? (
-        <div className="details-more-scrim" data-modal="true" onClick={() => setShowPrivacyPolicy(false)} onKeyDown={event => {
+      {qrLink ? (
+        <div className="details-more-scrim" data-modal="true" onClick={() => setQrLink(null)} onKeyDown={event => {
           if (["Escape", "Backspace", "Back", "GoBack", "BrowserBack"].includes(event.key) || event.keyCode === 461 || event.keyCode === 10009) {
-            event.preventDefault(); event.stopPropagation(); setShowPrivacyPolicy(false); refocus("privacy-policy");
+            event.preventDefault(); event.stopPropagation(); setQrLink(null); refocus(qrLink.returnKey);
           }
         }}>
-          <div className="details-more settings-privacy-dialog" role="dialog" aria-label="Privacy Policy" onClick={event => event.stopPropagation()}>
-            <h2>Privacy Policy</h2>
-            <p>Scan this code with your phone, or type the address below, to read the full policy.</p>
-            {privacyQr ? <img className="settings-privacy-qr" src={privacyQr} alt="QR code for the Hopper privacy policy" /> : <LoadingState />}
-            <strong>{PRIVACY_POLICY_URL}</strong>
-            <TvButton autoFocus onClick={() => { setShowPrivacyPolicy(false); refocus("privacy-policy"); }}>Done</TvButton>
+          <div className="details-more settings-privacy-dialog" role="dialog" aria-label={qrLink.title} onClick={event => event.stopPropagation()}>
+            <h2>{qrLink.title}</h2>
+            <p>{qrLink.text}</p>
+            {linkQr ? <img className="settings-privacy-qr" src={linkQr} alt={`QR code for ${qrLink.url}`} /> : <LoadingState />}
+            <strong>{qrLink.url}</strong>
+            <TvButton autoFocus onClick={() => { setQrLink(null); refocus(qrLink.returnKey); }}>Done</TvButton>
+          </div>
+        </div>
+      ) : null}
+
+      {showAcknowledgements ? (
+        <div className="details-more-scrim" data-modal="true" onClick={() => setShowAcknowledgements(false)} onKeyDown={event => {
+          if (["Escape", "Backspace", "Back", "GoBack", "BrowserBack"].includes(event.key) || event.keyCode === 461 || event.keyCode === 10009) {
+            event.preventDefault(); event.stopPropagation(); setShowAcknowledgements(false); refocus("acknowledgements");
+          }
+        }}>
+          <div className="details-more settings-acknowledgements" role="dialog" aria-label="Acknowledgements and open-source licenses" onClick={event => event.stopPropagation()}>
+            <h2>Acknowledgements</h2>
+            {/* Short enough to show whole, so Done is the only focus stop: nothing has to scroll. */}
+            <div className="settings-acknowledgements-body">
+              <h3>Services</h3>
+              <div className="settings-credits">
+                {SERVICE_CREDITS.map(credit => (
+                  <div key={credit.name} className="settings-credit">
+                    <strong>{credit.name}</strong>
+                    <p>{credit.description}</p>
+                    {credit.notice ? <p className="settings-credit-notice">{credit.notice}</p> : null}
+                  </div>
+                ))}
+              </div>
+              <p className="settings-credit-notice">These names and logos belong to their owners. Hopper is not affiliated with or endorsed by them.</p>
+              <h3>Open Source</h3>
+              <p>Hopper is free software under the GNU Affero General Public License. Its source code is at {SOURCE_CODE_URL}.</p>
+            </div>
+            <TvButton autoFocus onClick={() => { setShowAcknowledgements(false); refocus("acknowledgements"); }}>Done</TvButton>
           </div>
         </div>
       ) : null}

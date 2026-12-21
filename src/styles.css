@@ -4986,6 +4986,16 @@ body {
 .settings-confirm h2 { margin: 0; font-size: 2.625rem; line-height: 50px; }
 .settings-confirm p { margin: 0 0 12px; font-size: 1.75rem; line-height: 38px; color: rgba(255,255,255,.7); }
 .settings-confirm-actions { display: flex; gap: 16px; }
+/* #334: Android TV's Acknowledgements dialog, in two columns so it shows whole and Done is its one focus stop. */
+.settings-acknowledgements { width: 1320px; max-width: 90vw; padding: 36px !important; display: grid; gap: 20px; }
+.settings-acknowledgements h2 { margin: 0; font-size: 2.625rem; line-height: 50px; }
+.settings-acknowledgements .tv-button { justify-self: start; }
+.settings-acknowledgements-body h3 { margin: 12px 0 8px; font-size: 1.25rem; letter-spacing: 2px; text-transform: uppercase; color: rgba(255,255,255,.62); }
+.settings-credits { display: grid; grid-template-columns: 1fr 1fr; column-gap: 40px; }
+.settings-credit { margin-bottom: 16px; }
+.settings-credit strong { display: block; font-size: 1.5rem; line-height: 32px; }
+.settings-acknowledgements-body p { margin: 0; font-size: 1.25rem; line-height: 30px; color: rgba(255,255,255,.72); }
+.settings-acknowledgements-body p.settings-credit-notice { margin-top: 4px; color: rgba(255,255,255,.5); }
 .settings-privacy-dialog { width: 760px; max-width: 80vw; padding: 36px !important; display: grid; justify-items: center; gap: 16px; text-align: center; }
 .settings-privacy-dialog h2 { margin: 0; font-size: 2.625rem; line-height: 50px; }
 .settings-privacy-dialog p { margin: 0; max-width: 620px; font-size: 1.625rem; line-height: 36px; color: rgba(255,255,255,.7); }
