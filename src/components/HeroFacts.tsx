@@ -25,7 +25,7 @@ function TmdbLogo() {
 }
 
 /** "IMDb 8.5": the source's name as a dimmed mark, TMDB's logo in its place, then the score. */
-function RatingEntry({ rating }: { rating: DisplayRating }) {
+export function RatingEntry({ rating }: { rating: DisplayRating }) {
   return (
     <span className="hero-rating" aria-label={`${rating.name} ${rating.display}`}>
       {isTmdb(rating) ? <TmdbLogo /> : <span className="hero-rating-mark">{rating.name}</span>}

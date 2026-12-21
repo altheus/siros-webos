@@ -36,6 +36,14 @@ export function titleRatings(item: Pick<SiloItem, "Ratings" | "ImdbRating" | "Tm
   return [outOfTen("imdb", "IMDb", item.ImdbRating), outOfTen("tmdb", "TMDB", item.TmdbRating)].filter((rating): rating is DisplayRating => Boolean(rating));
 }
 
+/**
+ * The one rating Home's hero has room for: TMDB's, else IMDb's. The maintainer's choice
+ * (docs/DECISIONS.md); a title's page shows every rating the server sends, in its order.
+ */
+export function homeRating(item: Pick<SiloItem, "ImdbRating" | "TmdbRating">): DisplayRating | undefined {
+  return outOfTen("tmdb", "TMDB", item.TmdbRating) ?? outOfTen("imdb", "IMDb", item.ImdbRating);
+}
+
 export function isTmdb(rating: DisplayRating) {
   return rating.source.toLowerCase() === "tmdb";
 }

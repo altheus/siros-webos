@@ -2,6 +2,8 @@ import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "re
 import { backdropUrl, mediaLogoUrl } from "../api/silo";
 import { isResumable, ResumeProgress } from "./ResumeProgress";
 import type { HomeRail, Session, SiloItem } from "../types";
+import { homeRating } from "../core/heroMetadata";
+import { RatingEntry } from "./HeroFacts";
 import { cornerGradient, renderCornerWash, thumbhashCorners, type Corners } from "../core/cornerWash";
 import { episodeLabel } from "../core/episodeLabel";
 
@@ -455,6 +457,7 @@ function FeaturedCopy({
   const hasLogo = Boolean(logo && failedLogoFor !== item.Id);
   const isEpisode = item.Type?.toLowerCase() === "episode";
   const title = isEpisode ? item.SeriesName ?? item.Name : item.Name;
+  const rating = homeRating(item);
   const genre = item.Genres?.find(value => value.trim());
   // Time-left ring (as on Details) for anything with an unfinished resume point.
   const position = (item.UserData?.PlaybackPositionTicks ?? 0) / 10_000_000;
@@ -494,8 +497,7 @@ function FeaturedCopy({
             {item.RuntimeMinutes && item.RuntimeMinutes > 0
               ? <span>{Math.floor(item.RuntimeMinutes / 60)}h {item.RuntimeMinutes % 60}m</span>
               : null}
-            {item.ImdbRating ? <span>IMDb {item.ImdbRating.toFixed(1)}</span> : null}
-            {item.TmdbRating && !item.ImdbRating ? <span>TMDB {item.TmdbRating.toFixed(1)}</span> : null}
+            {rating ? <RatingEntry rating={rating} /> : null}
             {genre ? <span>{genre}</span> : null}
           </>
         )}
