@@ -58,6 +58,12 @@ describe("skip markers", () => {
     expect(markerAction("credits", "always", false)).toBe("offer");
     expect(markerAction("credits", "never", true)).toBe("skip");
   });
+
+  it("skips recaps only with Auto-skip recaps on", () => {
+    expect(markerAction("recap", "always", true)).toBe("offer");
+    expect(markerAction("recap", "never", false, true)).toBe("skip");
+    expect(markerAction("credits", "ask", false, true)).toBe("offer");
+  });
 });
 
 describe("playlist token", () => {

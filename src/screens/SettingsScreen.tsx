@@ -121,7 +121,7 @@ const RESOLUTION_OPTIONS: Array<{ label: string; value: string }> = [
 const profileLayeredKeys = [
   "playback.preferred_quality", "playback.max_bitrate_kbps", "playback.audio_language",
   "playback.buffering_quality_mode", "playback.next_up_prompt_seconds", "playback.next_up_enabled", "playback.intro_skip_mode",
-  "playback.auto_play_next", "playback.auto_skip_credits", "ui.theme_music_enabled", "ui.theme_music_loop"
+  "playback.auto_play_next", "playback.auto_skip_credits", "playback.auto_skip_recap", "ui.theme_music_enabled", "ui.theme_music_loop"
 ];
 /**
  * What Reset playback for this device clears (Android's `PlaybackResetDeviceSettings`, #334): playback
@@ -1053,6 +1053,10 @@ export function SettingsScreen({
           {definitions.has("playback.audio_language") ? valueRow("playback.audio_language", "Audio Language", describe(definitions.get("playback.audio_language")!, settingValue("playback.audio_language"), contract), () => activate(definitions.get("playback.audio_language")!)) : null}
           {renderNextEpisode()}
           {enumPills("playback.intro_skip_mode", "Skip Intros")}
+          {definitions.has("playback.auto_skip_recap") ? <>
+            {deviceToggle("playback.auto_skip_recap", "Auto-skip recaps")}
+            {useProfileRow("use-profile-playback.auto_skip_recap", "playback.auto_skip_recap", ["playback.auto_skip_recap"])}
+          </> : null}
           {deviceToggle("playback.auto_skip_credits", "Skip Credits")}
           {layered("playback.auto_skip_credits") && isDeviceOverridden("playback.auto_skip_credits") ? valueRow("use-profile-auto-skip-credits", "Use Profile Setting", "", () => void useProfileSetting("playback.auto_skip_credits")) : null}
           {valueRow("player.resume_rewind_seconds", "Rewind on Resume", resumeRewindLabel(settingValue("player.resume_rewind_seconds")), () => openLocalPicker("player.resume_rewind_seconds", "Rewind on Resume", RESUME_REWIND_OPTIONS.map(seconds => ({ label: resumeRewindLabel(seconds), value: seconds }))))}
@@ -1610,6 +1614,7 @@ export function SettingsScreen({
       case "playback-connection-speed": return "Measures how fast this TV reaches your server. Auto uses it to choose a quality.";
       case "playback.audio_language": return "Used to pick a matching audio track when one is available.";
       case "next-episode": return "What happens when an episode ends.";
+      case "playback.auto_skip_recap": return "Skip \"previously on\" recaps automatically when Silo can detect them.";
       case "playback.intro_skip_mode": return "Skip an intro by itself, offer a Skip Intro button, or neither.";
       case "playback.next_up_prompt_seconds": return "How long before the end Next Up appears.";
       case "player.resume_rewind_seconds": return "Skips back when you return to a partly watched title.";
