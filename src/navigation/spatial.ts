@@ -745,8 +745,8 @@ export function installSpatialNavigation() {
   const onKeyDown = (event: KeyboardEvent) => {
     // The player owns the remote end to end (its key map is the Android TV
     // player's); spatial navigation would double-drive its scrubber and
-    // transport focus.
-    if (document.querySelector(".player-shell")) return;
+    // transport focus. The Watch Party lobby over the player is an ordinary screen (#329).
+    if (document.querySelector(".player-shell") && !document.querySelector(".party-over-player")) return;
     keyHeld = event.repeat;
     if (event.repeat && (event.key === "ArrowLeft" || event.key === "ArrowRight") && performance.now() < railStepUntil) {
       event.preventDefault();

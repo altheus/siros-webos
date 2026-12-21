@@ -6117,3 +6117,6 @@ html[data-poster-size="large"] .rail-track.wide-rail { grid-auto-columns: clamp(
   line-height: 44px;
 }
 .party-player-notice span { font-size: 28px; font-weight: 400; color: rgba(255, 255, 255, .7); }
+
+/* The Watch Party lobby over a running party player (#329): covers the picture, which plays on underneath. */
+.party-over-player { position: fixed; top: 0; right: 0; bottom: 0; left: 0; z-index: 30; background: var(--background); font-family: var(--font-body); }

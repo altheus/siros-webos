@@ -188,7 +188,36 @@ function endedText(ended: PartyEnded): string {
 
 type Modal = null | "options" | "invite" | "confirm-end" | "confirm-leave";
 
-function PartyLobby({ session, party, onWatch }: { session: Session; party: PartyState; onWatch: (watch: PartyWatch) => void }) {
+/**
+ * The lobby over a running party player (#329), as Android TV and tvOS do it: Back in the player
+ * opens it while the player keeps going underneath. Return to playback and Back close it. Leave,
+ * End and Return everyone to lobby act through the room, which the player follows.
+ */
+export function WatchPartyOverPlayer({ session, onClose }: { session: Session; onClose: () => void }) {
+  const party = useParty();
+  const close = useRef(onClose);
+  close.current = onClose;
+  // Back closes the layer unless one of the lobby's own layers is up: those take Back first.
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (!isBack(event)) return;
+      if (document.querySelector(".party-over-player [data-modal='true'], .party-over-player .party-picker")) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      if (!event.repeat) close.current();
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, []);
+  if (!party) return null;
+  return (
+    <div className="party-over-player">
+      <PartyLobby key={party.proof.roomId} session={session} party={party} onWatch={() => close.current()} onReturnToPlayback={() => close.current()} />
+    </div>
+  );
+}
+
+function PartyLobby({ session, party, onWatch, onReturnToPlayback }: { session: Session; party: PartyState; onWatch: (watch: PartyWatch) => void; onReturnToPlayback?: () => void }) {
   const room = party.room;
   const caps = knownCapabilities(session);
   const [staged, setStaged] = useState<SiloItem | null>(null);
@@ -303,7 +332,7 @@ function PartyLobby({ session, party, onWatch }: { session: Session; party: Part
         if (winner) void run(() => startSuggestion(winner), `Couldn't start ${winner.title}.`);
         else void run(startForEveryone, "Couldn't start. Check the room and try again.");
         break;
-      case "return-to-playback": void watch(); break;
+      case "return-to-playback": if (onReturnToPlayback) onReturnToPlayback(); else void watch(); break;
       case "choose-title": openPicker("stage"); break;
       case "waiting-for-votes": if (rights.canSuggest) openPicker("suggest"); break;
       case "ready": if (!setLobbyReady(!primary.isReady)) setError("Couldn't reach the party. Try again in a moment."); break;
