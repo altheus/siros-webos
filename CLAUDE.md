@@ -28,7 +28,7 @@ GitHub issues are the only list of work. Do not keep to-do lists in docs.
 | Store submission | What must happen before Hopper is submitted to the LG Content Store, including features the maintainer wants in the first store release (closed) |
 | v1.1 | The first update after the 1.0 store release (closed 18 December 2026) |
 | v1.2 | Released as 1.2.670 (closed 20 December 2026) |
-| v1.3 | The next update: picture and sound only (frame rate and HDR matching, DTS, audio choices, quality and speed), plus the next LG store update |
+| v1.3 | Released as 1.3.0 (21 December 2026): picture and sound. Open only for the next LG store update (#259), which waits for LG's answer on 1.0.518 |
 | v1.4 | Watch Party and the Theatre Glass settings redesign |
 | After store release | Features and improvements not yet planned for a release |
 
