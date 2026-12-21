@@ -325,6 +325,16 @@ Where the time went when the countdown ran out:
 - **Most of the gap is the TV opening the file,** 2.9 to 4.2 s here, which can't begin until there is a session. It varied from run to run on the demo server; a server on the home network should be faster, but was not measured, because playing episodes to their end marks them watched.
 - **The player is not kept mounted between episodes.** It is mounted again about 0.12 s before its first request, and a new file needs a new media pipeline either way.
 
+## Watch Party corrections (#329)
+
+How the TV's own player takes a playback-rate change and a seek, on the LG 50UQ9000PSD (webOS 22), direct-playing a 1080p H.264 MP4 from a Silo server on the home network. Read with `currentTime` every 500 ms (seeks every 250 ms) from the inspector.
+
+- **Every change of `playbackRate` throws the position back about a second.** Going from 1 to 1.04, the position went from 16.88 s to 16.09 s, with half a second standing still. Going back to 1, it went from 25.48 s to 24.18 s. In between it honoured the rate: 8.76 s of video in 8.53 s. A nudge that gains 0.4 s over 10 s loses more than that when it starts and again when it stops, and Android's catch-up changes the rate in 0.005 steps. In a party the player fell further behind with every correction, until the room seeked it again.
+- **A seek costs less.** It lands on the keyframe before the target (0.4 to 1.7 s early here) within 0.75 s, then plays at 1x.
+- **For seconds after a seek, readyState says 4 while the position stands still.** The TV's position also jitters back and forth by fractions of a second while it stands, so a stall is judged from forward progress: 0.1 s gained in 500 ms (`ProgressWatch` in `src/screens/playerWatchParty.ts`).
+
+So in a party, the TV's own player (direct play and its HLS) is kept on the room by seeks alone (`rateCorrects` on the player port), with the binding's seek fallback aiming ahead by the last keyframe shortfall. After a 10 s skip back, two corrections brought it inside the room's 0.4 s band within 5 s, and 40 s of play needed none. hls.js still corrects with the rate. Whether a rate change costs the same there has not been measured.
+
 ## Cold launch (#208)
 
 Before #208 every screen was in one 815 kB script (248 kB gzipped), which the TV parses and compiles before the first screen. Screens that no launch opens now load the first time they open (`src/core/lazyScreen.tsx`): the player, a title's page, the library grid, Settings, Search, Requests, Calendar and the rest. The screens a launch can show stay in the main script: Home, the profile picker, phone setup, device sign-in and server setup. Four seconds after launch, once the page is idle, the likely next screens are fetched in the background, so opening one doesn't wait for its code.
@@ -388,6 +398,7 @@ Cold launch, seven launches each, when the splash lifted (median): 4264 ms befor
 - Keep focus-driven state out of components that render lists.
 - A screen no launch opens is loaded when it opens (`lazyScreen` in `src/App.tsx`). Keep the launch path's screens in the main script, or the first screen waits for a second file.
 - Never seek the video unless the viewer asked to. On a TV even a one-millisecond seek costs seconds.
+- Don't change `playbackRate` on the TV's own player to correct drift. Each change throws the position back about a second.
 - One animation per property per element: two animations of `transform` on one element run on the main thread.
 - Nothing new may be drawn while a launch animation plays: the first draw of a screen ties up the TV's GPU thread.
 - Measure on the TV before and after. Changes chosen by eye have gone both ways. Measure with the lightest tool that answers the question: tracing and the Network domain change the result.
