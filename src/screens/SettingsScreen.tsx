@@ -130,7 +130,6 @@ const DEVICE_DEFAULTS: Record<string, unknown> = {
   "player.hdr_enabled": true,
   "player.dolby_vision_enabled": true,
   "player.dv_profile7_hdr10_fallback": false,
-  "player.match_frame_rate": false,
   "player.force_hdr_passthrough": false,
   "player.true_black_bars": false
 };
@@ -447,7 +446,7 @@ export function SettingsScreen({
   const railRef = useRef<HTMLDivElement | null>(null);
   const activeServer = serverRegistry.active();
 
-  const allKeys = useMemo(() => [...Object.values(keysByCategory).flat().flatMap(group => group.keys), "ui.card_presentation", "ui.title_art", "ui.theme_music_enabled", "ui.theme_music_loop", "playback.subtitle_appearance", "playback.preferred_quality", "playback.max_bitrate_kbps", "playback.audio_language", "playback.buffering_quality_mode", "playback.next_up_prompt_seconds", "playback.intro_skip_mode", "playback.auto_play_next", "playback.auto_skip_credits", "playback.auto_skip_recap", "player.hdr_enabled", "player.dolby_vision_enabled", "player.dv_profile7_hdr10_fallback", "player.match_frame_rate", "player.resume_rewind_seconds", "player.passout_threshold", "player.video_skip_back_seconds", "player.video_skip_forward_seconds", "player.audiobook_skip_back_seconds", "player.audiobook_skip_forward_seconds",
+  const allKeys = useMemo(() => [...Object.values(keysByCategory).flat().flatMap(group => group.keys), "ui.card_presentation", "ui.title_art", "ui.theme_music_enabled", "ui.theme_music_loop", "playback.subtitle_appearance", "playback.preferred_quality", "playback.max_bitrate_kbps", "playback.audio_language", "playback.buffering_quality_mode", "playback.next_up_prompt_seconds", "playback.intro_skip_mode", "playback.auto_play_next", "playback.auto_skip_credits", "playback.auto_skip_recap", "player.hdr_enabled", "player.dolby_vision_enabled", "player.dv_profile7_hdr10_fallback", "player.resume_rewind_seconds", "player.passout_threshold", "player.video_skip_back_seconds", "player.video_skip_forward_seconds", "player.audiobook_skip_back_seconds", "player.audiobook_skip_forward_seconds",
     // Shown under Playback by hand (not from a contract group), so they must be loaded here too,
     // or both rows start as Off and a press can only ever turn them on.
     "catalog.hide_unwatched_episode_images", "catalog.hide_unwatched_episode_overviews"], []);
@@ -926,7 +925,6 @@ export function SettingsScreen({
           {deviceToggle("player.hdr_enabled", "HDR")}
           {deviceToggle("player.dolby_vision_enabled", "Dolby Vision")}
           {dolbyOn ? deviceToggle("player.dv_profile7_hdr10_fallback", "Profile 7 HDR10 Fallback") : null}
-          {deviceToggle("player.match_frame_rate", "Match Content Frame Rate")}
           {deviceToggle("player.force_hdr_passthrough", "Force HDR Passthrough")}
           {deviceToggle("player.true_black_bars", "True Black Bars")}
           <p className="settings-footer">{qualityDescription(settingValue("playback.preferred_quality"), settingValue("playback.max_bitrate_kbps"))} HDR and Dolby Vision apply from the next title you start. With HDR off, Hopper stops telling Silo that this screen shows HDR. Force HDR Passthrough tells Silo this screen shows HDR10 and HLG even when the TV doesn't say so, so HDR titles aren't converted to SDR. It does not force the TV into HDR; webOS may still convert the picture to SDR. Turn it on only if you know your TV shows HDR. Otherwise HDR titles may look dark or washed out. True Black Bars stops Silo from drawing the bars around the picture during playback. Try it if they look grey in HDR or Dolby Vision, and turn it off again if they get lighter or show a thin line.</p>

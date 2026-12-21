@@ -70,4 +70,11 @@ describe("playbackSummary (#269)", () => {
     expect(lines[1]).toBe("Frames: direct: decoded 25.00 fps, title 25 fps, dropped 2");
     expect(lines[2]).toMatch(/stream failed$/);
   });
+
+  it("drops the last plan's decode rate when another plan starts", () => {
+    notePlan({ delivery: "server_transcode_hls" }, []);
+    noteCadence("hls: decoded 23.98 fps, title 23.976 fps, dropped 0");
+    notePlan({ delivery: "original_http" }, []);
+    expect(playbackSummaryLines().some(line => line.startsWith("Frames:"))).toBe(false);
+  });
 });
