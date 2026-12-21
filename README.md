@@ -47,7 +47,7 @@ Hopper is an independent, community-built client. It is not affiliated with or e
 - Phone pairing: the TV advertises itself on your network over mDNS. In the Silo phone app, choose "Sign in on TV" and pick the TV. The phone sends the server and approves the sign-in, so there's nothing to type with the remote. This is the first screen whenever the TV is signed out; a button on it leads to code sign-in.
 - Sign in with a QR code or a code on another device, or with a username and password. If your server allows it, create an account on the TV with an invite code.
 - First-run setup for a brand-new Silo server.
-- Several accounts, on one server or several: Change Account in the profile menu switches between them, and Settings → Accounts signs out of any of them. Signing out clears what the TV kept for that account's profiles and ends the session on the server; if the server can't be reached or doesn't accept the sign-out, the account still leaves the TV but its session may stay open on the server.
+- Several accounts, on one server or several: Change Account in the profile menu switches between them, and Settings → Account & Server signs out of any of them. Signing out clears what the TV kept for that account's profiles and ends the session on the server; if the server can't be reached or doesn't accept the sign-out, the account still leaves the TV but its session may stay open on the server.
 
 **Profiles**
 - "Who's watching?" profile picker with PIN-protected profiles.
@@ -62,8 +62,8 @@ Hopper is an independent, community-built client. It is not affiliated with or e
 - Audiobook pages with a Chapters list (a book's files, for a book of several), other narrations of the same book, the rest of its series, more by the author and similar books, when the server has that information.
 - Search, calendar, watchlist, favorites, history and media requests. Requests are in the profile menu, where you can also remove a request that failed; a household manager can turn requests off for one profile. Home and library pages show rows of collections when the server has them. Rate movies and series with stars, and mark titles Not Interested from the For You and Recommended pages to tune your recommendations. Movie box sets show on a movie's page and in search, with a page of their own, and a title's page lists the other collections it's in. Add a movie or series to one of your own collections, or take it out, from More → Add to Collection on its page.
 - Hold OK on a card for quick actions: mark watched, favorite and watchlist.
-- Poster badges for resolution, HDR, audio, ratings and more, following the card overlay settings on your Silo server. Settings → General → Poster Badges turns them off for the profile.
-- An accent colour on progress bars and switches, with a soft glow of it behind the screens: your server's, set by its admin, or one each profile picks for itself in Settings → General.
+- Poster badges for resolution, HDR, audio, ratings and more, following the card overlay settings on your Silo server. Settings → Appearance → Poster Badges turns them off for the profile.
+- An accent colour on progress bars and switches, with a soft glow of it behind the screens: your server's, set by its admin, or one each profile picks for itself in Settings → Appearance.
 
 **Playback**
 - Silo decides direct play, remux or transcode for each file, based on what the TV can play.
@@ -80,7 +80,7 @@ Hopper is an independent, community-built client. It is not affiliated with or e
 - Dolby Digital and Dolby Digital Plus audio is sent to the TV untouched, so the TV can pass it to a soundbar or receiver. If the stream fails, playback starts again where it stopped, and the server converts the audio if it fails a second time.
 
 **Built for the TV**
-- Phone remote: the Silo phone app on the same network finds the TV and controls what's playing (play, pause, seek, audio and subtitles, quality, mute, next episode), and can start a title on the TV. A title started from a phone on another profile plays as that profile, once the phone approves it, and the TV shows "Playing as <profile> · From <phone>". If another profile's title is playing, the phone asks before replacing it. The TV has to be showing Hopper, with a profile open. The first time a phone connects, the TV asks whether to allow it; Settings → Accounts lists the allowed phones, and you can forget one there.
+- Phone remote: the Silo phone app on the same network finds the TV and controls what's playing (play, pause, seek, audio and subtitles, quality, mute, next episode), and can start a title on the TV. A title started from a phone on another profile plays as that profile, once the phone approves it, and the TV shows "Playing as <profile> · From <phone>". If another profile's title is playing, the phone asks before replacing it. The TV has to be showing Hopper, with a profile open. The first time a phone connects, the TV asks whether to allow it; Settings → Account & Server lists the allowed phones, and you can forget one there.
 - Every screen works with arrows, OK and Back on the LG remote, and the remote's media keys control playback.
 - The Magic Remote pointer works too: point at a control to select it, use the arrows at the ends of a row to see more of it, scroll with the wheel, and click the timeline to seek.
 - Press Home during a video and Hopper stops it with its position saved; when you come back you're on its page, ready to resume.

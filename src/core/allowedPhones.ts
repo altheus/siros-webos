@@ -1,6 +1,6 @@
 /**
  * The phones the viewer has allowed to control this TV (#162), by the deviceId each phone's
- * SiloControl hello carries. Kept on the TV only. Settings → Phone remote lists and forgets them.
+ * SiloControl hello carries. Kept on the TV only. Settings → Account & Server lists and forgets them.
  */
 const STORAGE_KEY = "silo-webos-allowed-phones-v1";
 const MAX_PHONES = 50;

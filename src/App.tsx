@@ -818,7 +818,7 @@ export default function App() {
     setAuthRoute(savedAccountCount() ? "change-account" : signedOutEntry());
   }
 
-  /** Settings → Accounts: Sign Out on an account. The open one signs out as the menu does. */
+  /** Settings → Account & Server: Sign Out on an account. The open one signs out as the menu does. */
   function signOutSavedAccount(server: ServerEntry, account: Account) {
     if (!session) return;
     const open = normalizeServerUrl(session.serverUrl) === normalizeServerUrl(effectiveServerUrl(server.url)) && session.userId === account.userId;

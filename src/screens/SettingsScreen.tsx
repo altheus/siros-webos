@@ -395,7 +395,7 @@ export function SettingsScreen({
   const [missingEpisodes, setMissingEpisodes] = useState(showMissingEpisodes);
   const [accentChoice, setAccentChoice] = useState(() => profileAccentChoice(session.serverUrl, session.profileId));
   const [confirmSignOut, setConfirmSignOut] = useState(false);
-  /** Settings → Accounts: the account whose Sign Out is being confirmed (#181). */
+  /** Settings → Account & Server: the account whose Sign Out is being confirmed (#181). */
   const [confirmAccount, setConfirmAccount] = useState<{ server: ServerEntry; account: Account; index: number } | null>(null);
   /** Goes up when an account is signed out here, so the list is read again. */
   const [, setAccountsVersion] = useState(0);
@@ -1420,7 +1420,7 @@ export function SettingsScreen({
   }
 
   /**
-   * Settings → Accounts (#181, Android TvAccountsScreen): each saved server with its accounts.
+   * Settings → Account & Server (#181, Android TvAccountsScreen): each saved server with its accounts.
    * OK on an account asks to sign out of it; Change Account and Manage Servers follow.
    */
   function renderAccounts() {

@@ -938,7 +938,7 @@ export function preparationReady(snapshot: RoomSnapshot, obs: RoomPlayerObservat
   return (obs.bufferedAheadSeconds ?? 0) >= target || deadline - serverNowMs <= 2_000;
 }
 
-/** Binding decisions for the debug log (Settings → Diagnostics), for checking a party on a TV. */
+/** Binding decisions for the debug log (Settings → Support & About), for checking a party on a TV. */
 function trace(event: string, data: Record<string, unknown>) {
   console.info(`[Hopper] party ${event}`, data);
 }
