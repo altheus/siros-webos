@@ -1314,6 +1314,8 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     seekTo: seconds => seekToPosition(seconds),
     setPlaying: play => { if (play) playVideo(); else pauseVideo(); },
     setCorrectionRate: rate => { if (videoRef.current) videoRef.current.playbackRate = rate ?? 1; },
+    // The TV's own player (direct play, its HLS) jumps back about a second on every rate change.
+    rateCorrects: () => hlsRef.current != null,
     isBuffered: seconds => {
       const video = videoRef.current;
       const offset = stateRef.current?.plan.timeline.timeline_offset_seconds ?? 0;
