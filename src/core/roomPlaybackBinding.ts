@@ -452,6 +452,7 @@ export class RoomPlaybackBinding {
       rateCapable: !this.rateUnsupported,
       host: snapshot.selfRole === "host"
     });
+    trace("command", { action: command.action, state: command.playbackState, target: round(target), local: round(obs.sourcePositionSeconds), drift: round(drift), decision: decision.kind });
     // Only a playing member keeps or starts a nudge; anything else runs at exactly 1x.
     const keepsRate = decision.kind === "nudge" || (decision.kind === "none" && memberPlaying && commandPlays);
     if (!keepsRate) this.setRate(null);
@@ -586,6 +587,7 @@ export class RoomPlaybackBinding {
       if (this.stallStartedAtMs == null) this.stallStartedAtMs = now;
       if (!this.stallReported && now - this.stallStartedAtMs >= this.timing.bufferingGraceMs) {
         this.stallReported = true;
+        trace("stall", { local: round(obs.sourcePositionSeconds) });
         this.room.buffering(sessionId, obs.sourcePositionSeconds, false);
       }
     } else if (!stalled) {
@@ -676,6 +678,7 @@ export class RoomPlaybackBinding {
     }
     const reachable = this.rateUnsupported && (this.player.isBuffered(target) || (this.fallbackLeadSeconds > 0 && this.player.isBuffered(target + this.fallbackLeadSeconds)));
     const decision = loopDecision(drift, this.rateApplied != null, !this.rateUnsupported, reachable);
+    if (decision.kind !== "none" || this.rateApplied != null) trace("drift", { target: round(target), local: round(obs.sourcePositionSeconds), drift: round(drift), decision: decision.kind, rate: decision.kind === "nudge" ? decision.rate : null });
     if (decision.kind === "nudge") this.setRate(decision.rate);
     else if (decision.kind === "seek") {
       if (now - Math.max(this.lastBusyMs, this.lastLoopSeekMs) >= this.fallbackIntervalMs) this.fallbackSeek(target, now);
@@ -767,6 +770,7 @@ export class RoomPlaybackBinding {
 
   private markRateUnsupported() {
     this.rateUnsupported = true;
+    trace("rate ignored", {});
     this.setRate(null);
   }
 
@@ -851,3 +855,10 @@ export class RoomPlaybackBinding {
     return now + (pending.executeAtServerMs - (this.clocks.wallNowMs() + offset));
   }
 }
+
+/** Binding decisions for the debug log (Settings → Diagnostics), for checking a party on a TV. */
+function trace(event: string, data: Record<string, unknown>) {
+  console.info(`[Hopper] party ${event}`, data);
+}
+
+function round(seconds: number) { return Math.round(seconds * 100) / 100; }
