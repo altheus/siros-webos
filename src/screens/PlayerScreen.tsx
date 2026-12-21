@@ -10,6 +10,7 @@ import { nextSeekStep, type SeekStep } from "../core/seekLanding";
 import { decideSeek, mountedFileRange } from "../core/seekPolicy";
 import { allowDirectPlay, pinMediaFile, PlaybackRefused, serverPlaybackFeatures, isAudioOnlyFile, pickedQualityCap, pickedQualityOf, startCapKbps, type PickedQuality, recoveryFeatureOn, planSummaryDiagnostics, reportPlanSummary, type ReportedPlan, degradationCodes, elementAudioTrack, playingFileId, playingVersion, syncProgress, isDirectPlay, allowDolbyAudio, playbackServerEnd, playbackServerEndNotice, setBufferingQualityMode, selectPlaybackVersion, getMarkers, isDolbyAudio, getTrickplay, getWatchDetail, prefetchWatchDetail, playbackUrl, replanPlaybackV3, reportProgress, saveAudioPreference, saveSubtitlePreference, startPlaybackV3, startQuality, stopPlayback, stopPlaybackKeepalive, type AudioTrack, type FileMarkers, subtitleUnplayable, type PlaybackChoices, type PlaybackFailure, type PlaybackPlan, type Quality, type SubtitleInventory, type Trickplay, type WatchDetail } from "../api/playback";
 import { ProgressWatch, usePartyBinding, type PartyExit, type PartyPlayback } from "./playerWatchParty";
+import { WatchPartyOverPlayer } from "./WatchPartyScreen";
 import { IDLE_OBSERVATION, roomTransportAuthorized, type RoomPlayerObservation } from "../core/roomPlaybackBinding";
 import { currentParty, requestSourceFallback } from "../core/watchParty";
 import type { RoomSnapshot } from "../api/watchParty";
@@ -302,6 +303,18 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
   // seek previews, track ids and restarts follow the one playing.
   const playingFile = playingVersion(detail?.versions, plan, version);
   const [hud, setHud] = useState(true);
+  /** The Watch Party lobby over this player (#329): Back opens it, and the player steps aside while it shows. */
+  const [partyLobby, setPartyLobby] = useState(false);
+  const partyLobbyRef = useRef(false);
+  partyLobbyRef.current = partyLobby;
+  /** The key of a press that began while the lobby showed, so its key-up never reaches the player. */
+  const lobbyPress = useRef<string | null>(null);
+  useEffect(() => {
+    // Capture phase, ahead of spatial navigation, whose keydown may close the lobby.
+    const onKeyDown = (event: KeyboardEvent) => { if (partyLobbyRef.current && !event.repeat) lobbyPress.current = event.key; };
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, []);
   const [panel, setPanel] = useState<PanelName | null>(null);
   const [hudPicker, setHudPicker] = useState<{ title: string; choices: Array<{ label: string; value: string }>; selected: string; returnKey: string; onSelect: (value: string) => void } | null>(null);
   const hudPickerRef = useRef(hudPicker);
@@ -470,7 +483,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
   useEffect(() => {
     if (bufferingPillKind === "hidden") return;
     const frame = requestAnimationFrame(() => {
-      if (ui.current.panel || ui.current.scrubPreview != null || ui.current.cleanSeek) return;
+      if (ui.current.panel || ui.current.scrubPreview != null || ui.current.cleanSeek || partyLobbyRef.current) return;
       bufferingPillRef.current?.querySelector<HTMLButtonElement>("button.primary")?.focus();
     });
     return () => cancelAnimationFrame(frame);
@@ -1242,6 +1255,17 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     if (focus === "scrubber") scrubberRef.current?.focus();
   }, []);
 
+  const openPartyLobby = useCallback(() => {
+    if (hideTimer.current) window.clearTimeout(hideTimer.current);
+    setHud(false);
+    setPartyLobby(true);
+  }, []);
+  const closePartyLobby = useCallback(() => {
+    setPartyLobby(false);
+    // Focus comes back to the player once its controls are drawn again.
+    requestAnimationFrame(() => revealHud("transport"));
+  }, [revealHud]);
+
   const focusTransport = useCallback(() => {
     const current = document.activeElement;
     if (current instanceof HTMLElement && transportRef.current?.contains(current)) return;
@@ -1469,11 +1493,13 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
   // The timed pill takes focus when it appears, unless a scrub owns attention. The returned pill
   // never does; when the timer runs out on a focused pill, focus goes to the timeline.
   useEffect(() => {
+    // The Watch Party lobby over the player keeps focus; the pill takes it once the lobby closes.
+    if (partyLobby) return;
     const focusInPill = document.activeElement instanceof HTMLElement && pillRef.current?.contains(document.activeElement) === true;
     if (pill?.secondsRemaining != null && scrubPreview == null && document.activeElement !== pillRef.current) pillRef.current?.focus();
     else if (pill && pill.secondsRemaining == null && focusInPill) scrubberRef.current?.focus();
     if (!pill && focusInPill) focusTransport();
-  }, [pill?.key, pill?.secondsRemaining == null, focusTransport]);
+  }, [pill?.key, pill?.secondsRemaining == null, focusTransport, partyLobby]);
 
   // Which skip pill (if any) the position calls for. A resolved marker never shows again this
   // session; an expired offer comes back untimed until the position leaves the range.
@@ -1626,7 +1652,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
       } else {
         setPanel(null);
         revealHud();
-        focusTransport();
+        if (!partyLobbyRef.current) focusTransport();
       }
     } catch (reason) {
       if (pick) bufferQuality.controller.onQualityPickRefused();
@@ -2197,6 +2223,8 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     }
 
     const onKeyDown = (event: KeyboardEvent) => {
+      // The Watch Party lobby over the player takes every key while it shows.
+      if (partyLobbyRef.current) return;
       // The buffering pill (Android TvBufferingPillCard): Left and Right move between its actions
       // and never leave it, OK acts on key-up, Back is Keep quality on the prompt and hides the
       // undo. Back reaches it from anywhere while it shows.
@@ -2384,6 +2412,8 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
         if (!event.repeat) {
           if (snapshot.cleanSeek) stopCleanSeek();
           else if (snapshot.scrubPreview != null) cancelScrub();
+          // In a party, Back opens the lobby over the player, as on Android TV and tvOS (#329).
+          else if (partyRef.current) openPartyLobby();
           else exitPlayer();
         }
         return;
@@ -2489,6 +2519,13 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     };
 
     const onKeyUp = (event: KeyboardEvent) => {
+      // A press that began in the Watch Party lobby ends there, even when its keydown closed it.
+      if (lobbyPress.current === event.key) {
+        lobbyPress.current = null;
+        event.preventDefault(); event.stopPropagation();
+        return;
+      }
+      if (partyLobbyRef.current) return;
       const bufferingCard = bufferingPillRef.current;
       if (bufferingCard && document.activeElement instanceof HTMLElement && bufferingCard.contains(document.activeElement) && (event.key === "Enter" || event.key === "OK" || event.key === " ")) {
         event.preventDefault(); event.stopPropagation();
@@ -2582,7 +2619,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
       stopAutoSeek();
       stopCleanSeek();
     };
-  }, [cancelScrub, commitCleanSeek, commitScrub, focusTransport, performRelativeSeek, revealHud, stopAutoSeek, stopCleanSeek]);
+  }, [cancelScrub, commitCleanSeek, commitScrub, focusTransport, openPartyLobby, performRelativeSeek, revealHud, stopAutoSeek, stopCleanSeek]);
 
   // First focus lands on the transport's Play/Pause once the shell is
   // interactive, matching the overlay's default focus target.
@@ -2728,7 +2765,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
 
   return <main className="player-shell" onMouseMove={() => revealHud()}>
     {subtitleCss ? <style>{subtitleCss}</style> : null}
-    {party && (partyPlayback.lines.length || partyPlayback.notice) ? (
+    {party && !partyLobby && (partyPlayback.lines.length || partyPlayback.notice) ? (
       <div className="party-player-status" aria-live="off">
         {partyPlayback.lines.map(line => <div key={line.title} className="party-player-notice"><strong>{line.title}</strong>{line.detail ? <span>{line.detail}</span> : null}</div>)}
         {partyPlayback.notice ? <div className="party-player-notice"><strong>{partyPlayback.notice}</strong></div> : null}
@@ -2860,7 +2897,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
         </div>
       </div> : null}
     </div> : null}
-    {pill && !panel && !upNextCard && (pill.secondsRemaining != null || hud) ? <div className="skip-pill" data-controls={hud}>
+    {pill && !panel && !upNextCard && !partyLobby && (pill.secondsRemaining != null || hud) ? <div className="skip-pill" data-controls={hud}>
       {pill.undo ? <small className="skip-pill-caption">Intro skipped</small> : null}
       <div ref={pillRef} className="skip-pill-capsule" tabIndex={-1} role="button" onClick={selectPill} data-prompt={pill.kind}>
         {pillFill != null ? <b className="skip-pill-fill" style={{ width: `${Math.max(0, Math.min(1, pillFill)) * 100}%` }} /> : null}
@@ -2994,6 +3031,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
       </div>
       {hudPicker ? <div className="player-hud-picker-scrim" onClick={event => { if (event.target === event.currentTarget) { setHudPicker(null); requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-hud-row="${hudPicker.returnKey}"]`)?.focus()); } }}><section className="player-hud-picker" role="dialog" aria-label={hudPicker.title}><h2>{hudPicker.title}</h2><div className="player-hud-picker-hint">Choose an option</div>{hudPicker.choices.map(choice => <button key={choice.value} data-tv-focusable="true" data-picker-value={choice.value} className={`option-row ${choice.value === hudPicker.selected ? "selected" : ""}`} onClick={() => chooseHudPicker(choice.value)}><span>{choice.label}</span>{choice.value === hudPicker.selected ? <small>✓</small> : null}</button>)}</section></div> : null}
     </section> : null}
+    {party && partyLobby ? <WatchPartyOverPlayer session={session} onClose={closePartyLobby} /> : null}
   </main>;
 }
 
