@@ -1,5 +1,6 @@
 import { deviceCaptioningAppearance, getSubtitleMatchesDevice, setSubtitleMatchesDevice } from "../platform/captions";
 import { setTitleArtEnabled } from "../core/titleArt";
+import { ADVISORY_AGE_KEY, setAdvisoryAgeShown } from "../core/advisoryAge";
 import { setThemeMusicPreferences } from "../core/themeMusic";
 import { nextEpisodeMode, nextEpisodeWrites, segmentStep, themeMusicMode, themeMusicWrites, type NextEpisodeMode, type ThemeMusicMode } from "../core/settingsModes";
 import { ProfileAvatar } from "../components/TopNav";
@@ -113,7 +114,7 @@ const USE_PROFILE = "use_profile_setting";
  * Keys newer servers added. An older server refuses a read that names a key it doesn't know (422),
  * which would fail every setting in that read, so each is read on its own once the contract has it.
  */
-const NEWER_KEYS = ["playback.next_up_enabled"];
+const NEWER_KEYS = ["playback.next_up_enabled", ADVISORY_AGE_KEY];
 const RESOLUTION_OPTIONS: Array<{ label: string; value: string }> = [
   { label: "Auto", value: "auto" }, { label: "4K", value: "2160p" }, { label: "1080p", value: "1080p" },
   { label: "720p", value: "720p" }, { label: "480p", value: "480p" }
@@ -1284,7 +1285,8 @@ export function SettingsScreen({
   function renderTitlePages() {
     const art = definitions.has("ui.title_art");
     const music = renderThemeMusic();
-    if (!art && !music) return null;
+    const advisory = definitions.get(ADVISORY_AGE_KEY);
+    if (!art && !music && !advisory) return null;
     const show = values.get("ui.title_art") !== false;
     const all = sources.get("ui.title_art") === "profile";
     return (
@@ -1295,6 +1297,10 @@ export function SettingsScreen({
           {toggleRow("ui.title_art.all", "Apply to all devices", all, () => void writeTitleArt(show, !all, all))}
         </> : null}
         {music}
+        {advisory ? toggleRow(ADVISORY_AGE_KEY, "Show Advisory Age", values.get(ADVISORY_AGE_KEY) === true, () => {
+          const next = values.get(ADVISORY_AGE_KEY) !== true;
+          void save(advisory, next).then(saved => { if (saved) setAdvisoryAgeShown(next); });
+        }) : null}
       </section>
     );
   }
@@ -1600,6 +1606,7 @@ export function SettingsScreen({
       case "ui.card_overlays_enabled": return "Resolution, HDR, audio and rating badges on posters, as set up on your server. Applies on every device on this profile.";
       case "ui.title_art": return "Show logo artwork instead of plain text.";
       case "ui.title_art.all": return sources.get("ui.title_art") === "profile" ? "On: every device on this profile uses this choice." : "Off: only affects this TV. Your other devices keep their own setting.";
+      case ADVISORY_AGE_KEY: return "Suggested viewer ages. Doesn't restrict playback.";
       case "theme-music": return "Play a title's theme music while its page is open. Loop repeats it until you leave the page.";
       case "catalog.hide_unwatched_episode_images":
       case "catalog.hide_unwatched_episode_overviews": return "Hides spoilers until you start an episode, on every device on this profile.";

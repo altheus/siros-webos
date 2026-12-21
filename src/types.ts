@@ -73,6 +73,9 @@ export type SiloItem = {
   MachineTranslatedFields?: string[];
   Genres?: string[];
   ContentRating?: string;
+  /** Suggested minimum viewer age from an advisory service, and which one (#334). */
+  AdvisoryAge?: number;
+  AdvisorySource?: string;
   ImdbRating?: number;
   TmdbRating?: number;
   RuntimeMinutes?: number;
