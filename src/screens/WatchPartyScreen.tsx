@@ -36,6 +36,7 @@ import {
   presenceSummary,
   primaryAction,
   seatOrder,
+  secondaryAction,
   seatState,
   seatStatus
 } from "../core/watchPartyLobby";
@@ -280,6 +281,7 @@ function PartyLobby({ session, party }: { session: Session; party: PartyState })
   const closePicker = () => { moved.current = false; setPicking(false); };
   if (picking) return <WatchPartyPicker session={session} caps={caps} members={room.members} onClose={closePicker} onChosen={closePicker} />;
 
+  const secondary = secondaryAction(room, primary);
   const hero = lobbyHero(room);
   const hint = lobbyHint(room);
   const dot = connectionLabel(room, connected, reconnecting);
@@ -331,8 +333,14 @@ function PartyLobby({ session, party }: { session: Session; party: PartyState })
           </div>
         </div>
         <div className="party-lobby-actions">
-          <PrimaryButton kind={primary.kind} isReady={primary.kind === "ready" && primary.isReady}
-            disabled={busy || (primary.kind === "start" && !connected)} buttonRef={primaryRef} onClick={onPrimary} />
+          <div className="party-lobby-buttons">
+            <PrimaryButton kind={primary.kind} isReady={primary.kind === "ready" && primary.isReady} hasSelection={!!room.selectedContentId}
+              disabled={busy || (primary.kind === "start" && !connected)} buttonRef={primaryRef} onClick={onPrimary} />
+            {secondary === "change-title" ? (
+              <button type="button" data-tv-focusable="true" className="tv-button secondary" aria-disabled={busy}
+                onClick={() => { if (!busy) { moved.current = false; setPicking(true); } }}>Change title</button>
+            ) : null}
+          </div>
           {hint ? <div className="party-hint">{hint}</div> : null}
         </div>
       </footer>
@@ -356,16 +364,17 @@ function PartyLobby({ session, party }: { session: Session; party: PartyState })
   );
 }
 
-function PrimaryButton({ kind, isReady, disabled, buttonRef, onClick }: {
+function PrimaryButton({ kind, isReady, hasSelection, disabled, buttonRef, onClick }: {
   kind: ReturnType<typeof primaryAction>["kind"];
   isReady: boolean;
+  hasSelection: boolean;
   disabled: boolean;
   buttonRef: React.RefObject<HTMLButtonElement | null>;
   onClick: () => void;
 }) {
   let label: string | null = null;
   if (kind === "start") label = "Start for everyone";
-  else if (kind === "choose-title") label = "Choose a title";
+  else if (kind === "choose-title") label = hasSelection ? "Change title" : "Choose a title";
   else if (kind === "ready") label = isReady ? "Ready ✓" : "I'm ready";
   else if (kind === "waiting-for-votes") label = "Waiting for votes";
   if (!label) return null;

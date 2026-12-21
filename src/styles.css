@@ -6022,7 +6022,7 @@ html[data-poster-size="large"] .rail-track.wide-rail { grid-auto-columns: clamp(
 .tone-3 { background: linear-gradient(135deg, #f2b33d, #f06a2b); }
 .tone-4 { background: linear-gradient(135deg, #3ccf7a, #1a9a8c); }
 .tone-5 { background: linear-gradient(135deg, #e05cc0, #7a5cff); }
-.party-lobby-actions { display: grid; justify-items: end; gap: 12px; max-width: 520px; }
+.party-lobby-actions { display: grid; justify-items: end; gap: 12px; max-width: 680px; }
 .party-primary { margin-top: 0; }
 .party-hint { color: rgba(255,255,255,.65); font-size: 1.25rem; text-align: right; }
 .party-options-label { margin: 6px 12px 0; color: rgba(255,255,255,.6); font-size: 1.25rem; }
@@ -6061,3 +6061,6 @@ html[data-poster-size="large"] .rail-track.wide-rail { grid-auto-columns: clamp(
 .party-confirm-buttons .tv-button { margin-top: 0; }
 .party-seen { display: grid; gap: 8px; width: 520px; margin-top: 8px; }
 .party-seen-row { display: flex; justify-content: space-between; gap: 20px; font-size: 1.25rem; }
+.party-picker::-webkit-scrollbar { display: none; }
+.party-lobby-buttons { display: flex; gap: 16px; }
+.party-lobby-buttons .tv-button { margin-top: 0; }

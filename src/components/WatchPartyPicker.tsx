@@ -3,6 +3,7 @@ import { backdropUrl, getCatalogItem, getContinueWatchingCards, getEpisodes, get
 import { errorStatus, type MemberStates, type RoomMember, type RoomPicker, type WatchPartyCapabilities } from "../api/watchParty";
 import { resolveNextUp } from "../core/episodeNavigation";
 import { episodeLabel } from "../core/episodeLabel";
+import { hidesEpisodeOverview, useEpisodeSpoilerPreferences } from "../core/episodeSpoilers";
 import { currentRoomId, readMemberStates, readPickerRows, stageTitle } from "../core/watchParty";
 import { memberName, partyErrorText } from "../core/watchPartyLobby";
 import { historyLabel, pickerShelves, sharedEpisode, togetherEntries } from "../core/watchPartyPicker";
@@ -216,6 +217,8 @@ function PickerConfirmation({ session, item, caps, members, onClose, onChosen }:
   onChosen: () => void;
 }) {
   const [detail, setDetail] = useState<SiloItem>(item);
+  const [series, setSeries] = useState<SiloItem | null>(null);
+  const spoilers = useEpisodeSpoilerPreferences(session);
   const [seen, setSeen] = useState<MemberStates | "loading" | null>(caps?.memberState ? "loading" : null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -231,6 +234,16 @@ function PickerConfirmation({ session, item, caps, members, onClose, onChosen }:
     let alive = true;
     getCatalogItem(session, item.Id, item.LibraryId)
       .then(full => { if (alive) setDetail({ ...item, ...full, LibraryId: full.LibraryId ?? item.LibraryId }); })
+      .catch(() => undefined);
+    return () => { alive = false; };
+  }, [session, item]);
+
+  // An episode shows its series' artwork: a still can give the episode away.
+  useEffect(() => {
+    if (item.Type !== "Episode" || !item.SeriesId) return;
+    let alive = true;
+    getCatalogItem(session, item.SeriesId, item.LibraryId)
+      .then(full => { if (alive) setSeries(full); })
       .catch(() => undefined);
     return () => { alive = false; };
   }, [session, item]);
@@ -259,8 +272,10 @@ function PickerConfirmation({ session, item, caps, members, onClose, onChosen }:
 
   const episode = detail.Type === "Episode";
   const title = episode ? detail.SeriesName ?? detail.Name : detail.Name;
-  const backdrop = backdropUrl(session, detail);
-  const poster = imageUrl(session, detail);
+  const art = episode ? series : detail;
+  const backdrop = art ? backdropUrl(session, art) : "";
+  const poster = art ? imageUrl(session, art) : "";
+  const overview = episode && hidesEpisodeOverview(detail, spoilers) ? "" : detail.Overview;
   const minutes = detail.RunTimeTicks ? Math.round(detail.RunTimeTicks / 600_000_000) : 0;
   const code = episode && detail.ParentIndexNumber != null && detail.IndexNumber != null
     ? episodeLabel(detail.EpisodeLabels, detail.AirDate, `S${detail.ParentIndexNumber} · E${detail.IndexNumber}`)
@@ -287,7 +302,7 @@ function PickerConfirmation({ session, item, caps, members, onClose, onChosen }:
             {facts ? <div className="party-facts">{facts}</div> : null}
           </div>
         </div>
-        {detail.Overview ? <p className="party-overview">{detail.Overview}</p> : null}
+        {overview ? <p className="party-overview">{overview}</p> : null}
         {error ? <div className="party-banner warning" role="alert">{error}</div> : null}
         <div className="party-confirm-buttons">
           <button ref={chooseRef} type="button" data-tv-focusable="true" className="tv-button party-primary" aria-disabled={busy} onClick={() => void choose()}>
