@@ -114,6 +114,24 @@ async function playbackInstallationId(session: Session): Promise<string> {
   return capabilities.installation_id;
 }
 
+/** What the server's playback supports (`features` from /playback/capabilities), reading the capabilities once. */
+export async function serverPlaybackFeatures(session: Session): Promise<string[]> {
+  await playbackInstallationId(session);
+  return featuresByServer.get(session.serverUrl) ?? [];
+}
+
+/**
+ * What a Watch Party player needs from the server (#329): the shared coordinator (command-aware
+ * readiness, member status) and starts that keep the requested file (`allow_alternate_versions`).
+ */
+export const WATCH_PARTY_PLAYBACK_FEATURES = ["watch_party_coordinator_v1", "fixed_media_file_v1"];
+
+/** True while a Watch Party plays: starts keep the room's file through every replan and recovery. */
+let pinnedFile = false;
+export function pinMediaFile(pin: boolean) {
+  pinnedFile = pin;
+}
+
 /** The server's speed-test settings for this sign-in, reading the capabilities once. */
 export async function bandwidthProbeSettings(session: Session): Promise<BandwidthProbeSettings> {
   await playbackInstallationId(session);
@@ -841,7 +859,7 @@ export async function startPlaybackV3(session: Session, detail: WatchDetail, ver
     ...(bandwidthEstimateKbps != null && bandwidthEstimateKbps > 0 ? { bandwidth_estimate_kbps: Math.round(bandwidthEstimateKbps), ...(bufferingFeatureOn() ? { bandwidth_estimate_source: "probe" } : {}) } : {}),
     ...(bufferingFeatureOn() && bufferingMode === "never" ? { learned_limit: LEARNED_LIMIT_IGNORE } : {})
   };
-  const body = { installation_id: installationId, protocol_version: 3, client_features: clientFeatures(), ...buffering, file_id: version.file_id, profile_id: session.profileId, playback_attempt_id: playbackAttemptId, quality_preference: quality, subtitle_fidelity_preference: "compatible", progress_persistence: progress, start_position: startPosition ?? detail.user_data?.position_seconds ?? 0, ...(audioIndex == null ? {} : { audio_track_id: `file:${version.file_id}:audio:${audioIndex}`, audio_track_index: audioIndex }), ...subtitle, metered: false, ...bandwidthCapField(cap), ...capabilities };
+  const body = { installation_id: installationId, protocol_version: 3, client_features: clientFeatures(), ...buffering, file_id: version.file_id, profile_id: session.profileId, playback_attempt_id: playbackAttemptId, quality_preference: quality, subtitle_fidelity_preference: "compatible", progress_persistence: progress, start_position: startPosition ?? detail.user_data?.position_seconds ?? 0, ...(audioIndex == null ? {} : { audio_track_id: `file:${version.file_id}:audio:${audioIndex}`, audio_track_index: audioIndex }), ...subtitle, metered: false, ...bandwidthCapField(cap), ...(pinnedFile ? { allow_alternate_versions: false } : {}), ...capabilities };
   await Promise.all([stopsSettled(), summariesSettled()]);
   const decision = await requestV2<Decision>(session, "/playback/start", { method: "POST", body: JSON.stringify(body) });
   noteServerFeatures(decision);

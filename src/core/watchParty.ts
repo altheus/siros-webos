@@ -37,9 +37,11 @@ import {
   type SuggestionDraft,
   type WatchPartyCapabilities
 } from "../api/watchParty";
-import { connectRoomSocket, type RoomConnection, type RoomEvent } from "../api/watchPartySocket";
+import { connectRoomSocket, type RoomConnection, type RoomEvent, type TransportAction } from "../api/watchPartySocket";
 import type { Session } from "../types";
 import { rankSuggestions } from "./watchPartyLobby";
+import { nextPingDelayMs, RoomClockEstimator } from "./roomClock";
+import type { RoomPlaybackRoom, ScheduledCommand } from "./roomPlaybackBinding";
 
 /** Shown in development builds only, until the synchronised player lands. */
 export function watchPartyEnabled(): boolean {
@@ -83,6 +85,16 @@ let votedIds = new Set<string>();
 let socketSuggestionsSeq = 0;
 const listeners = new Set<Listener>();
 const capabilities = new Map<string, WatchPartyCapabilities>();
+
+// Playback sync (#329). Every socket connection gets a number, so a command or an attachment echo
+// from an earlier connection can be told apart from this one's.
+let connectionEpoch = 0;
+/** The playback session the room last said is attached, and the connection that said it. */
+let attachEcho: { epoch: number; sessionId: string } | null = null;
+let clock = new RoomClockEstimator();
+let pingTimer: number | undefined;
+let latestCommand: ScheduledCommand | null = null;
+const commandListeners = new Set<(command: ScheduledCommand) => void>();
 
 export function ownerKey(session: Session): string {
   return `${session.serverUrl}|${session.userId}|${session.profileId ?? ""}`;
@@ -132,6 +144,10 @@ function adopt(session: Session, proof: RoomProof, room: RoomSnapshot) {
   party = { owner: ownerKey(session), proof, room, connection: "connecting", suggestions: [], votesKnown: false };
   rawSuggestions = [];
   votedIds = new Set();
+  stopPings();
+  clock = new RoomClockEstimator();
+  attachEcho = null;
+  latestCommand = null;
   const caps = knownCapabilities(session);
   // Hopper takes part in no party upgrades yet; next-episode preparation comes with the player.
   socket = connectRoomSocket(session, proof, onEvent, caps?.partyUpgrades ? { partyFeatures: { preparation: false } } : {});
@@ -143,6 +159,9 @@ function onEvent(event: RoomEvent) {
   switch (event.type) {
     case "opened":
       party = { ...party, connection: "open", notice: undefined };
+      connectionEpoch += 1;
+      attachEcho = null;
+      startPings();
       // Suggestions made before this connection aren't replayed on it.
       void refreshSuggestions();
       break;
@@ -154,11 +173,22 @@ function onEvent(event: RoomEvent) {
     case "snapshot":
       if (event.room.roomId !== party.proof.roomId) return;
       party = { ...party, room: event.room };
+      attachEcho = event.room.attachedSessionId ? { epoch: connectionEpoch, sessionId: event.room.attachedSessionId } : null;
       if (event.room.phase === "ended") { finish("ended"); return; }
       break;
     case "disconnected":
       party = { ...party, connection: "reconnecting" };
+      stopPings();
       break;
+    case "transport_command": {
+      const scheduled = { command: event.command, connectionEpoch };
+      latestCommand = scheduled;
+      for (const listener of [...commandListeners]) listener(scheduled);
+      return;
+    }
+    case "pong":
+      clock.record(Date.parse(event.clientSentAt), Date.parse(event.serverReceivedAt), Date.parse(event.serverSentAt), event.receivedAtMs, performance.now());
+      return;
     case "error":
       party = { ...party, notice: event.message || undefined };
       break;
@@ -183,6 +213,7 @@ function onEvent(event: RoomEvent) {
 function finish(reason: PartyEndReason) {
   if (!party) return;
   ended = { roomId: party.proof.roomId, reason };
+  stopPings();
   socket?.close();
   socket = null;
   party = null;
@@ -223,6 +254,7 @@ export async function joinParty(session: Session, code: string): Promise<void> {
 
 /** Leaves without ending the party for anyone else. */
 export function leaveParty() {
+  stopPings();
   socket?.close();
   socket = null;
   const had = party !== null;
@@ -455,4 +487,70 @@ export function queueSuggestion(suggestion: Suggestion): Promise<void> {
 /** Host: whether the host chooses or everyone votes. */
 export function chooseSelectionMode(mode: SelectionMode): Promise<void> {
   return roomAction((session, proof) => setSelectionMode(session, proof, mode));
+}
+
+// ---------------------------------------------------------------------------
+// Playback sync (#329)
+
+function stopPings() {
+  if (pingTimer !== undefined) window.clearTimeout(pingTimer);
+  pingTimer = undefined;
+}
+
+/** Pings on connect, every 2 s until four samples, then every 15 s (`roomClock.ts`). */
+function startPings() {
+  stopPings();
+  const ping = () => {
+    socket?.send({ type: "ping", client_sent_at: new Date().toISOString() });
+    pingTimer = window.setTimeout(ping, nextPingDelayMs(clock.sampleCount));
+  };
+  ping();
+}
+
+/** Hears every transport command from now on, after the latest one if it came on this connection. */
+export function onPartyCommand(listener: (command: ScheduledCommand) => void): () => void {
+  commandListeners.add(listener);
+  if (latestCommand && latestCommand.connectionEpoch === connectionEpoch) listener(latestCommand);
+  return () => { commandListeners.delete(listener); };
+}
+
+function sendFrame(frame: Parameters<RoomConnection["send"]>[0]): boolean {
+  return party?.connection === "open" ? socket?.send(frame) ?? false : false;
+}
+
+/** The room side of the player's binding (`roomPlaybackBinding.ts`), for the party this TV is in. */
+export const partyRoom: RoomPlaybackRoom = {
+  snapshot: () => party?.room ?? null,
+  connection: () => ({ epoch: connectionEpoch, writable: party?.connection === "open" && socket !== null }),
+  attachEcho: () => attachEcho,
+  clockOffsetMs: () => clock.estimate.offsetMs,
+  checkClockContinuity: () => { clock.checkContinuity(Date.now(), performance.now()); },
+  attachSession: sessionId => sendFrame({ type: "attach_session", session_id: sessionId }),
+  stateReport: (sessionId, positionSeconds, isPaused, commandId, isReady) => sendFrame({
+    type: "state_report",
+    session_id: sessionId,
+    position_seconds: Math.max(0, positionSeconds),
+    is_paused: isPaused,
+    ...(commandId ? { command_id: commandId } : {}),
+    ...(isReady ? { is_ready: true } : {})
+  }),
+  ready: (sessionId, positionSeconds, isPaused, commandId) => sendFrame({
+    type: "ready",
+    session_id: sessionId,
+    position_seconds: Math.max(0, positionSeconds),
+    is_paused: isPaused,
+    ...(commandId ? { command_id: commandId } : {})
+  }),
+  buffering: (sessionId, positionSeconds, isPaused) => sendFrame({ type: "buffering", session_id: sessionId, position_seconds: Math.max(0, positionSeconds), is_paused: isPaused }),
+  transportRequest: (action: TransportAction, positionSeconds, isPaused, intent) => sendFrame({
+    type: "transport_request",
+    action,
+    ...(positionSeconds != null ? { position_seconds: Math.max(0, positionSeconds) } : {}),
+    is_paused: isPaused,
+    ...(intent && knownPartyUpgrades() ? { intent } : {})
+  })
+};
+
+function knownPartyUpgrades(): boolean {
+  return partySession ? knownCapabilities(partySession)?.partyUpgrades === true : false;
 }

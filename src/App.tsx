@@ -73,6 +73,8 @@ const SignupScreen = lazyScreen(() => import("./screens/SignupScreen"), "SignupS
 const FirstRunSetupScreen = lazyScreen(() => import("./screens/FirstRunSetupScreen"), "FirstRunSetupScreen");
 const SettingsScreen = lazyScreen(() => import("./screens/SettingsScreen"), "SettingsScreen");
 const WatchPartyScreen = lazyScreen(() => import("./screens/WatchPartyScreen"), "WatchPartyScreen");
+import type { PartyWatch } from "./screens/WatchPartyScreen";
+import type { PartyPlayback } from "./screens/playerWatchParty";
 const LibraryScreen = lazyScreen(() => import("./screens/LibraryScreen"), "LibraryScreen");
 const SectionBrowseScreen = lazyScreen(() => import("./screens/SectionBrowseScreen"), "SectionBrowseScreen");
 
@@ -103,7 +105,7 @@ type DetailRoute =
   | { name: "person"; personId?: string; personName: string; back: DetailRoute }
   /** Watch Party (#329): the hub, or the lobby of the party this TV is in. */
   | { name: "watch-party"; back: DetailRoute }
-  | { name: "player"; item: SiloItem; startPosition?: number; autoAdvanceCount?: number; choices?: PlaybackChoices; returnTo?: { series: SiloItem; selectedEpisode: SiloItem }; back?: DetailRoute; shuffleId?: string; shuffleNext?: SiloItem; shuffleScope?: string; remoteLaunch?: number; borrowed?: BorrowedPlayback };
+  | { name: "player"; item: SiloItem; startPosition?: number; autoAdvanceCount?: number; choices?: PlaybackChoices; returnTo?: { series: SiloItem; selectedEpisode: SiloItem }; back?: DetailRoute; shuffleId?: string; shuffleNext?: SiloItem; shuffleScope?: string; remoteLaunch?: number; borrowed?: BorrowedPlayback; party?: PartyPlayback };
 
 /** A title's page. `chainStart`: the page a More Like This chain started from (#177). */
 type TitleRoute = Extract<DetailRoute, { name: "details" | "series" }>;
@@ -1062,6 +1064,13 @@ export default function App() {
   }
 
   /** `shown`: the title as the page should show it now; `landOn`: the episode to return to. */
+  /** The party's player (#329), at the room's position; Back returns to the lobby (`lobby`). */
+  function openPartyPlayer({ item, room }: PartyWatch, lobby: DetailRoute) {
+    const fileId = Number(room.selectedFileId);
+    if (!Number.isInteger(fileId) || fileId <= 0) return;
+    setRoute({ name: "player", item, startPosition: room.anchorPositionSeconds, party: { roomId: room.roomId, revision: room.selectionRevision, fileId }, back: lobby });
+  }
+
   function leavePlayer(current: Extract<DetailRoute, { name: "player" }>, shown = current.item, landOn?: SiloItem) {
     // Played from a box set's page (#171): back to it, read again.
     if (current.back && !current.borrowed) {
@@ -1239,12 +1248,21 @@ export default function App() {
     return (
       <>
       <PlayerScreen
-        key={`${route.item.Id}:${route.remoteLaunch ?? 0}`}
+        key={`${route.item.Id}:${route.remoteLaunch ?? 0}:${route.party?.revision ?? ""}`}
         session={borrowed?.session ?? session}
         item={route.item}
         startPosition={route.startPosition}
         choices={route.choices}
-        resolveNextEpisode={() => resolveNextEpisode(route.item, borrowed?.session ?? session)}
+        party={route.party}
+        onPartySelection={room => {
+          // The room moved to another title or file: play it, or back to the lobby if it can't be read.
+          const back = route.back ?? { name: "main" as const };
+          if (!room.selectedContentId) { setRoute(back); return; }
+          getCatalogItem(session, room.selectedContentId, room.selectedLibraryId)
+            .then(item => openPartyPlayer({ item, room }, back))
+            .catch(() => setRoute(back));
+        }}
+        resolveNextEpisode={route.party ? undefined : () => resolveNextEpisode(route.item, borrowed?.session ?? session)}
         autoAdvanceCount={route.autoAdvanceCount ?? 0}
         shuffle={route.shuffleId ? { id: route.shuffleId, scopeLabel: route.shuffleScope, next: route.shuffleNext } : undefined}
         onShuffleAdvance={(autoAdvanceCount) => {
@@ -1279,7 +1297,7 @@ export default function App() {
   if (route.name === "watch-party") {
     return (
       <>
-      <WatchPartyScreen key={connectionEpoch} session={session} />
+      <WatchPartyScreen key={connectionEpoch} session={session} onWatch={watch => openPartyPlayer(watch, route)} />
       {overlays}
       </>
     );
