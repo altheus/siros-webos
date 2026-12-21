@@ -8,10 +8,10 @@ import { noteCadence, notePlan, notePlaybackEvent } from "../core/playbackSummar
 import { frameRateLabel, nextCadence, NO_CADENCE, type Cadence } from "../core/frameRate";
 import { nextSeekStep, type SeekStep } from "../core/seekLanding";
 import { decideSeek, mountedFileRange } from "../core/seekPolicy";
-import { allowDirectPlay, pinMediaFile, isAudioOnlyFile, pickedQualityCap, pickedQualityOf, startCapKbps, type PickedQuality, recoveryFeatureOn, planSummaryDiagnostics, reportPlanSummary, type ReportedPlan, degradationCodes, elementAudioTrack, playingFileId, playingVersion, syncProgress, isDirectPlay, allowDolbyAudio, playbackServerEnd, playbackServerEndNotice, setBufferingQualityMode, selectPlaybackVersion, getMarkers, isDolbyAudio, getTrickplay, getWatchDetail, prefetchWatchDetail, playbackUrl, replanPlaybackV3, reportProgress, saveAudioPreference, saveSubtitlePreference, startPlaybackV3, startQuality, stopPlayback, stopPlaybackKeepalive, type AudioTrack, type FileMarkers, subtitleUnplayable, type PlaybackChoices, type PlaybackFailure, type PlaybackPlan, type Quality, type SubtitleInventory, type Trickplay, type WatchDetail } from "../api/playback";
+import { allowDirectPlay, pinMediaFile, PlaybackRefused, serverPlaybackFeatures, isAudioOnlyFile, pickedQualityCap, pickedQualityOf, startCapKbps, type PickedQuality, recoveryFeatureOn, planSummaryDiagnostics, reportPlanSummary, type ReportedPlan, degradationCodes, elementAudioTrack, playingFileId, playingVersion, syncProgress, isDirectPlay, allowDolbyAudio, playbackServerEnd, playbackServerEndNotice, setBufferingQualityMode, selectPlaybackVersion, getMarkers, isDolbyAudio, getTrickplay, getWatchDetail, prefetchWatchDetail, playbackUrl, replanPlaybackV3, reportProgress, saveAudioPreference, saveSubtitlePreference, startPlaybackV3, startQuality, stopPlayback, stopPlaybackKeepalive, type AudioTrack, type FileMarkers, subtitleUnplayable, type PlaybackChoices, type PlaybackFailure, type PlaybackPlan, type Quality, type SubtitleInventory, type Trickplay, type WatchDetail } from "../api/playback";
 import { usePartyBinding, type PartyExit, type PartyPlayback } from "./playerWatchParty";
 import { IDLE_OBSERVATION, roomTransportAuthorized, type RoomPlayerObservation } from "../core/roomPlaybackBinding";
-import { currentParty } from "../core/watchParty";
+import { currentParty, requestSourceFallback } from "../core/watchParty";
 import type { RoomSnapshot } from "../api/watchParty";
 import { audioChoiceLabel } from "../components/PlaybackOptions";
 import { classifyPlaybackFailure } from "./playbackFailure";
@@ -1172,7 +1172,17 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     }).catch((reason) => {
       if (!alive) return;
       if (reason instanceof NetworkError && beginOutage.current()) return;
-      setError(reason instanceof Error ? reason.message : "Playback failed.");
+      const message = reason instanceof Error ? reason.message : "Playback failed.";
+      // A party's file this TV can't play goes to the room first (#329): it may move everyone to
+      // another version, and this player then gives way to one for it. Otherwise it's this TV's error.
+      if (party && reason instanceof PlaybackRefused) {
+        void serverPlaybackFeatures(session)
+          .then(features => features.includes("watch_party_source_fallback_v1") && requestSourceFallback(party.revision, party.fileId, reason.reason))
+          .catch(() => false)
+          .then(tookOver => { if (alive && !tookOver) setError(message); });
+        return;
+      }
+      setError(message);
     })
       .finally(() => alive && setBusy(false));
     return () => {

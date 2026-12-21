@@ -15,6 +15,7 @@ import {
   errorStatus,
   listSuggestions,
   promoteSuggestion,
+  reportSourceFallback,
   setSelectionMode,
   setVote,
   getMemberStates,
@@ -33,6 +34,7 @@ import {
   type RoomSelection,
   type RoomSnapshot,
   type SelectionMode,
+  type SourceFallbackReason,
   type Suggestion,
   type SuggestionDraft,
   type WatchPartyCapabilities
@@ -553,4 +555,26 @@ export const partyRoom: RoomPlaybackRoom = {
 
 function knownPartyUpgrades(): boolean {
   return partySession ? knownCapabilities(partySession)?.partyUpgrades === true : false;
+}
+
+const FALLBACK_REASONS: SourceFallbackReason[] = ["no_alternate_version", "hdr_transcode_unsupported", "subtitle_conversion_unsupported", "transcoding_disabled"];
+
+/**
+ * This TV can't play the room's file: asks the room to move everyone to a lower-ranked version of
+ * the same edition (`source-fallback`, where the server lists `watch_party_source_fallback_v1`).
+ * Only the four reasons the server takes; no other file is ever chosen here. True when the room
+ * moved to another selection.
+ */
+export async function requestSourceFallback(selectionRevision: number, failedFileId: number, reason: string | undefined): Promise<boolean> {
+  const current = party;
+  const session = partySession;
+  const approved = FALLBACK_REASONS.find(candidate => candidate === reason?.trim().toLowerCase());
+  if (!current || !session || !approved || current.room.selectionRevision !== selectionRevision) return false;
+  try {
+    const room = await reportSourceFallback(session, current.proof, selectionRevision, String(failedFileId), approved);
+    applyRoom(room);
+    return room.selectionRevision !== selectionRevision;
+  } catch {
+    return false;
+  }
 }

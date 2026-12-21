@@ -656,8 +656,16 @@ export function selectPlaybackVersion(detail: Pick<WatchDetail, "versions" | "us
   return autoFile(edition.versions, cap, edition.serverOrdered);
 }
 
+/** Silo answered a start or replan with a terminal decision: its words, and its reason code. */
+export class PlaybackRefused extends Error {
+  constructor(message: string, readonly reason?: string) {
+    super(message);
+    this.name = "PlaybackRefused";
+  }
+}
+
 function requirePlan(decision: Decision): PlaybackPlan {
-  if (decision.outcome !== "playable" || !decision.playback_plan) throw new Error(decision.terminal?.message ?? decision.terminal?.reason ?? "Silo could not create a playback plan.");
+  if (decision.outcome !== "playable" || !decision.playback_plan) throw new PlaybackRefused(decision.terminal?.message ?? decision.terminal?.reason ?? "Silo could not create a playback plan.", decision.terminal?.reason);
   return decision.playback_plan;
 }
 
