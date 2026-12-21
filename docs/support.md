@@ -32,7 +32,7 @@ Open an issue at
 [github.com/wjbeckett/hopper-webos/issues](https://github.com/wjbeckett/hopper-webos/issues)
 (a free GitHub account is needed). Search the existing issues first: someone may have asked already.
 
-To report a problem from the TV, open Settings → Diagnostics → Report a Problem and scan the QR code
+To report a problem from the TV, open Settings → Support & About → Report a Problem and scan the QR code
 with your phone. It opens the bug report form with Hopper's version, your TV model and webOS
 version, and a short summary of recent playback already filled in. For a playback problem, play the
 title first, then open Report a Problem without closing Hopper.
@@ -41,13 +41,13 @@ When reporting a problem, include:
 
 - **What happened**, and what you expected instead.
 - **The steps**, screen by screen, including the remote buttons you pressed.
-- **Hopper's version**, shown under Settings → Accounts.
+- **Hopper's version**, shown under Settings → Support & About.
 - **Your TV model and webOS version.**
 - **Your Silo server version.**
 - **For playback problems:** the file's container and its video, audio and subtitle formats.
 
 Hopper keeps its diagnostics on the TV and never uploads them. You can view them under
-Settings → Diagnostics if you are asked for details.
+Settings → Support & About if you are asked for details.
 
 ## Privacy
 

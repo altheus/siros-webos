@@ -79,7 +79,7 @@ export function releaseBootSplashWhenDone(play: boolean) {
     window.clearTimeout(startFallback);
     window.clearTimeout(cap);
     window.removeEventListener("boot-splash-start", onStart);
-    // For checking a launch on a TV (the inspector console, or Settings > Diagnostics with
+    // For checking a launch on a TV (the inspector console, or Settings > Support & About with
     // debug logging on): the launch timeline in ms since navigation.
     const timeline = (window as SplashWindow).__bootSplashLog ?? [];
     timeline.push(["app-start", Math.round(appStartedAt)], ["lift", Math.round(performance.now())]);

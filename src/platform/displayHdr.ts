@@ -13,7 +13,7 @@ import { lunaAvailable, lunaCall, type LunaReply } from "./luna";
  * whose answer is lost is treated as SDR and every HDR or Dolby Vision title is tone-mapped
  * (#267). The question is asked at start-up through `lunaCall`, which holds the bridge until the
  * reply or a timeout, and asked once more if nothing came back; the first playback request waits
- * briefly for it (`displayHdrReady`). Every answer is logged for Settings → Diagnostics.
+ * briefly for it (`displayHdrReady`). Every answer is logged for Settings → Support & About.
  */
 const CONFIG_URI = "luna://com.webos.service.config/getConfigs";
 const CONFIG_KEY = "tv.model.supportHDR";

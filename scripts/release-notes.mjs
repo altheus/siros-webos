@@ -158,7 +158,7 @@ if (candidate) {
   // The Promote workflow removes everything between these markers when the candidate becomes the release.
   out.push(
     "<!-- candidate -->",
-    `> **Release candidate ${tag.slice(tag.lastIndexOf(".") + 1)}.** A test build of the next release. Please report problems in the app (Settings → Diagnostics → Report a Problem) or in an issue.`,
+    `> **Release candidate ${tag.slice(tag.lastIndexOf(".") + 1)}.** A test build of the next release. Please report problems in the app (Settings → Support & About → Report a Problem) or in an issue.`,
     ""
   );
   const last = candidates[candidates.length - 1];

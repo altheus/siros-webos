@@ -4857,6 +4857,8 @@ body {
   font: inherit;
 }
 
+/* Six categories, the account, Sign Out and the version fit the rail at 88 px a category (#334). */
+.settings-category { height: 88px; }
 .settings-account { margin-bottom: 12px; background: rgba(255,255,255,.045); border-color: rgba(255,255,255,.068); }
 .settings-glyph { flex: none; width: 34px; height: 34px; }
 .settings-chevron { flex: none; width: 28px; height: 28px; opacity: .55; }

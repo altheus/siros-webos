@@ -1,5 +1,5 @@
 /**
- * The link behind Settings → Diagnostics → Report a Problem (#234): Hopper's GitHub bug form with
+ * The link behind Settings → Support & About → Report a Problem (#234): Hopper's GitHub bug form with
  * the facts that are hard to look up on a TV already filled in: the app version with its build
  * number and commit (#339), the TV's model and webOS version, and this launch's playback summary
  * (#269, `core/playbackSummary`).

@@ -69,7 +69,7 @@ server is up to its operator. For the Silo server software, see
   can see it. A phone connects to the TV directly; that connection isn't encrypted, as with
   Silo's other TV apps, and stays on your local network. The first time a phone connects, the TV
   asks whether to allow it. The TV keeps the name and identifier of each phone you allow, so it
-  can let that phone in next time; Settings → Accounts lists them and forgets them. Because the
+  can let that phone in next time; Settings → Account & Server lists them and forgets them. Because the
   connection isn't encrypted, a device that can watch your network traffic could copy an allowed
   phone's identifier. When a phone starts a title for its own profile, the TV asks your server
   for a temporary sign-in to that profile, which the phone approves. It is kept in memory only,
@@ -80,7 +80,7 @@ server is up to its operator. For the Silo server software, see
 Hopper keeps a short log on the TV to help when something goes wrong. It is never uploaded,
 and Hopper does not send crash reports or usage data anywhere.
 
-Settings → Diagnostics → Report a Problem shows a QR code for Hopper's bug report form on GitHub.
+Settings → Support & About → Report a Problem shows a QR code for Hopper's bug report form on GitHub.
 The link in it carries the app's version, the TV's model and webOS version, and a short summary of
 how playback went since Hopper started: whether the TV said it can show HDR and play DTS audio, what Hopper told your
 server about the screen, and how the last few videos were delivered (for example played directly or
