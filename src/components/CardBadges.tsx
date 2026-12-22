@@ -81,7 +81,7 @@ function BadgeLayer({ item, prefs, custom }: { item: SiloItem; prefs: CardOverla
         if (!badges?.length) return null;
         return (
           <div key={position} className={`card-badge-stack card-badge-${position}`}>
-            {badges.map(badge => <BadgeView key={badge.wholeImage ?? badge.image ?? badge.id} badge={badge} preset={preset} style={style} />)}
+            {badges.map(badge => <BadgeView key={badge.id} badge={badge} preset={preset} style={style} />)}
           </div>
         );
       })}
