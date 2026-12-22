@@ -1129,6 +1129,21 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     return () => document.removeEventListener("visibilitychange", onVisibility);
   }, []);
 
+  // A closed player must unload its stream (#363): the TV keeps a video that still has a source, with
+  // its buffer and its connection to the server, and every film opened added one more. Later, because
+  // the player's own closing still reads the position, and StrictMode runs this with the video in place.
+  useEffect(() => {
+    const video = videoRef.current;
+    return () => {
+      window.setTimeout(() => {
+        if (!video || video.isConnected) return;
+        video.pause();
+        video.removeAttribute("src");
+        video.load();
+      });
+    };
+  }, []);
+
   useEffect(() => {
     const unload = () => closePlayback(true);
     window.addEventListener("pagehide", unload);
