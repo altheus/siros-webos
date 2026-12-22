@@ -51,6 +51,7 @@ import { installClientLogCapture } from "./core/clientLogs";
 import { DeviceLoginScreen } from "./screens/DeviceLoginScreen";
 import { ServerSetupScreen } from "./screens/ServerSetupScreen";
 import { ChangeAccountScreen } from "./screens/ChangeAccountScreen";
+import { audiobooksShown, menuLibraries } from "./core/audiobooksShown";
 import { lazyScreen } from "./core/lazyScreen";
 import { leavePartyUnlessOwnedBy, watchPartyEnabled } from "./core/watchParty";
 
@@ -337,7 +338,7 @@ export default function App() {
         setLibraries(next);
         setLibrariesLoaded(true);
         if (!["home", "forYou", "calendar", "requests", "search", "settings", "favorites", "watchlist", "history", "collections", "profiles"].includes(section)) {
-          const matches = librariesForSection(section, next);
+          const matches = librariesForSection(section, menuLibraries(next));
           if (matches.length === 0) setSection("home");
         }
       })
@@ -377,7 +378,7 @@ export default function App() {
       if (!saved || saved.serverUrl !== session.serverUrl || saved.profileId !== session.profileId) return;
 
       const allowedSection = ["home", "forYou", "calendar", "requests", "library", "search", "settings", "favorites", "watchlist"].includes(saved.section)
-        || librariesForSection(saved.section, libraries).length > 0;
+        || librariesForSection(saved.section, menuLibraries(libraries)).length > 0;
       if (!allowedSection) return;
 
       const savedRoute = safeBrowsingRoute(saved.route);
@@ -1498,16 +1499,19 @@ export default function App() {
     }
   }
 
+  // Read on every render: leaving Settings renders the app, so a change there shows at once.
+  const inMenu = menuLibraries(libraries, audiobooksShown());
+
   return (
     <div className={`app-shell ${section === "library" || (["movies", "series", "music", "audiobooks"].includes(section) && (libraryLanding === "browse" || libraryLanding === "alphabet" || libraryLanding === "genres" || browseDetail !== null)) ? "app-shell-library" : ""} ${section === "home" && route.name === "main" && !sectionBrowse ? "app-shell-home" : ""}`}>
       {section !== "settings" && section !== "profiles" && <TopNav
         active={section}
-        libraries={libraries}
+        libraries={inMenu}
         requestsAvailable={requestsAvailable}
         username={session.username}
         session={session}
         onSelect={(next, libraryId, landing = "recommended") => {
-          const nextLibraries = librariesForSection(next, libraries);
+          const nextLibraries = librariesForSection(next, inMenu);
           if (nextLibraries.length) {
             // The tab itself (no library chosen) keeps the open library, else opens the first.
             const keep = libraryId == null && next === section && nextLibraries.some(library => library.id === selectedLibraryId);
