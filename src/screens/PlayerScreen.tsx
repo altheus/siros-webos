@@ -83,6 +83,8 @@ const DEFAULT_SKIP_FORWARD_SECONDS = 30;
 const SKIP_CHOICES = [5, 10, 15, 30, 45, 60, 90];
 const validSkip = (value: unknown, fallback: number) => typeof value === "number" && SKIP_CHOICES.includes(value) ? value : fallback;
 const CONTROLS_AUTO_HIDE_MS = 5000;
+/** How long the message stays for something that failed without stopping playback. */
+const PASSING_ERROR_MS = 6000;
 const SKIP_FEEDBACK_HIDE_MS = 1200;
 const CLEAN_SEEK_HOLD_THRESHOLD_MS = 300;
 const NEXT_UP_COUNTDOWN_SECONDS = 10;
@@ -345,6 +347,14 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
   // installed, but the manifest fetch and first buffer still leave a black screen after that.
   const [buffering, setBuffering] = useState(true);
   const [error, setError] = useState("");
+  /**
+   * Something the viewer asked for failed, but the stream plays on: a quality or track change, a
+   * seek, a setting. The message goes by itself (#410), unless another has taken its place.
+   */
+  const setPassingError = useCallback((message: string) => {
+    setError(message);
+    window.setTimeout(() => setError(current => current === message ? "" : current), PASSING_ERROR_MS);
+  }, []);
   // Network loss (Android TvPlayerViewModel.waitOutOutage): the stream failed with no answer
   // from the server. The player waits for the server, then starts again from the same position.
   const [outage, setOutage] = useState(false);
@@ -1324,7 +1334,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
         .catch(reason => {
           onFailed?.();
           if (serverEnded.current(reason)) return;
-          if (generation === seekGeneration.current) setError(reason instanceof Error ? reason.message : "Silo could not seek to that position.");
+          if (generation === seekGeneration.current) setPassingError(reason instanceof Error ? reason.message : "Silo could not seek to that position.");
         })
         .finally(() => { if (generation === seekGeneration.current) setBusy(false); });
     } else {
@@ -1332,7 +1342,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
       video.currentTime = Math.max(0, localTarget);
     }
     setPosition(target);
-  }, [clearPendingSeek, installPlan, session]);
+  }, [clearPendingSeek, installPlan, session, setPassingError]);
 
   // The room's view of this player (core/roomPlaybackBinding): what it is really doing, never a seek target.
   const partyProgress = useRef(new ProgressWatch());
@@ -1728,7 +1738,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     } catch (reason) {
       if (pick) bufferQuality.controller.onQualityPickRefused();
       if (serverEnded.current(reason)) return false;
-      setError(reason instanceof Error ? reason.message : "Silo could not change playback.");
+      setPassingError(reason instanceof Error ? reason.message : "Silo could not change playback.");
       return false;
     }
     finally { setBusy(false); replanning.current = false; }
@@ -2067,7 +2077,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     else setCueAppearance(next);
     setStyleView("list");
     const save = appearanceDeviceOnly ? putDeviceSubtitleAppearance(session, next) : putProfileSubtitleAppearance(session, next);
-    void save.catch(() => setError("Could not save subtitle appearance."));
+    void save.catch(() => setPassingError("Could not save subtitle appearance."));
     requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-style-key='${key}']`)?.focus());
   }
 
@@ -2076,7 +2086,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     const previous = brightness;
     const next = { ...brightness.value, [range]: percent };
     setBrightness({ ...brightness, value: next });
-    void putSubtitleBrightness(session, next, brightness.deviceOnly).catch(() => { setBrightness(previous); setError("Couldn't save subtitle brightness. Try again."); });
+    void putSubtitleBrightness(session, next, brightness.deviceOnly).catch(() => { setBrightness(previous); setPassingError("Couldn't save subtitle brightness. Try again."); });
   }
 
   function exitPlayer(notice?: string) {
