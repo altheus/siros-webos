@@ -33,7 +33,7 @@ Open an issue at
 (a free GitHub account is needed). Search the existing issues first: someone may have asked already.
 
 For questions, help from other Hopper users and news about releases, join the
-[Hopper Discord server](https://discord.gg/yMeQqrZDQP). Please still report bugs as GitHub issues, so
+[Hopper Discord server](https://discord.gg/fS8RGChzRk). Please still report bugs as GitHub issues, so
 they are tracked and don't get lost in chat.
 
 To report a problem from the TV, open Settings → Support & About → Report a Problem and scan the QR code
