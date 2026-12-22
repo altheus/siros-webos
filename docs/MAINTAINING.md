@@ -143,6 +143,7 @@ A fork PR is code and text from someone outside the project, and the review runs
 Already done:
 
 - Claude GitHub App installed, and the `CLAUDE_CODE_OAUTH_TOKEN` secret added. The token comes from `claude setup-token` and uses the maintainer's Claude subscription.
+- `RELEASE_TOKEN`, `DISCORD_RELEASES_WEBHOOK` and `DISCORD_BETA_WEBHOOK` secrets added, and the `DISCORD_RELEASE_ROLE_ID` and `DISCORD_BETA_ROLE_ID` variables set. See "Discord".
 
 Recommended now:
 
@@ -150,9 +151,10 @@ Recommended now:
 
 ### Discord
 
-The Hopper Discord server gets every full release in #releases and every release candidate in #beta-testing, from the **Announce release** workflow through a webhook in each channel. Publishing a release or a candidate by hand starts it, so a draft is never posted. **Promote release candidate** calls it, because GitHub starts no workflow for a release a workflow edited with its own token. To post one again, or one published before this was set up, run **Announce release** by hand with its tag. To preview a post: `node scripts/discord-release.mjs v1.3.0 --print` (needs `gh`).
+The Hopper Discord server gets every full release in #releases and every release candidate in #beta-testing, from the **Announce release** workflow through a webhook in each channel. Publishing a release or a candidate by hand starts it, so a draft is never posted. That works only because the Release workflow creates the draft with `RELEASE_TOKEN` (below): GitHub sends no release event when a draft created by a workflow's own token is published, even by you. Without the token, run **Announce release** by hand after publishing. **Promote release candidate** calls it, because GitHub starts no workflow for a release a workflow edited with its own token. To post one again, or one published before this was set up, run **Announce release** by hand with its tag. To preview a post: `node scripts/discord-release.mjs v1.3.0 --print` (needs `gh`).
 
 - **Secrets `DISCORD_RELEASES_WEBHOOK` and `DISCORD_BETA_WEBHOOK`:** the URLs of the webhooks in #releases (Hopper Releases) and #beta-testing (Hopper Beta). Discord: the channel → Edit Channel → Integrations → Webhooks → Copy Webhook URL. Without one, that channel's posts are skipped with a notice. Anyone with a URL can post in its channel, so if one leaks, delete the webhook in Discord, make a new one and set the secret again (`gh secret set <name>`, which asks for the URL).
+- **Secret `RELEASE_TOKEN`:** a fine-grained personal access token of the maintainer's, for `hopper-webos` only, with **Contents: Read and write**. The Release workflow creates the draft with it, so the draft is the maintainer's and publishing it starts Announce release. It expires: when it does, drafts fall back to the workflow's own token and candidates stop being posted, with no error. Make a new one at https://github.com/settings/personal-access-tokens/new and set it with `gh secret set RELEASE_TOKEN`.
 - **Variables `DISCORD_RELEASE_ROLE_ID` and `DISCORD_BETA_ROLE_ID`:** the IDs of the Release Pings and Beta Tester roles, which members pick in Channels & Roles. A post pings its role and nothing else, never @everyone. Leave one unset to post without a ping.
 
 ### GitHub Pages (privacy policy and support)
