@@ -110,11 +110,15 @@ export function FeaturedRailsScreen({
 
   /** The row focus reached during a held key, built when the key is let go (#353). */
   const heldRow = useRef<number | undefined>(undefined);
+  /** The row focus was last on: a hold along one row keeps its cards. */
+  const lastRow = useRef(0);
+  const railsRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     // The key's release, or the app losing focus with no keyup. This listener can run before
     // spatial navigation's own keyup, so it ends the hold itself before building.
     const release = () => {
       endKeyRepeat();
+      railsRef.current?.classList.remove("rows-passing");
       const index = heldRow.current;
       heldRow.current = undefined;
       if (index != null) rowFocused(index);
@@ -128,12 +132,15 @@ export function FeaturedRailsScreen({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  function rowFocused(index: number) {
+  function rowFocused(index: number, moved = false) {
     // A held key mounts nothing: each row it passes would cost a frame or more on a TV, so focus
     // moves over the rows' stand-ins (MediaRail) and the row it stops on fills in on release.
     if (keyRepeating()) {
       heldRow.current = index;
       window.clearTimeout(liveTimer.current);
+      // Rows that are built are the slow ones to pass: the TV redraws every poster as they come
+      // into view. Only the focused card is drawn until the key is let go (styles.css).
+      if (moved) railsRef.current?.classList.add("rows-passing");
       return;
     }
     heldRow.current = undefined;
@@ -349,7 +356,10 @@ export function FeaturedRailsScreen({
         const railIndex = rail && container
           ? Array.from(container.children).indexOf(rail)
           : -1;
-        if (railIndex >= 0) rowFocused(railIndex);
+        if (railIndex >= 0) {
+          rowFocused(railIndex, railIndex !== lastRow.current);
+          lastRow.current = railIndex;
+        }
         // This row's copy of the item: another row's copy of the same title can lack the position.
         const cardWrap = card?.closest<HTMLElement>(".media-card-wrap");
         const cardSlot = cardWrap?.parentElement ? Array.prototype.indexOf.call(cardWrap.parentElement.children, cardWrap) as number : -1;
@@ -384,6 +394,7 @@ export function FeaturedRailsScreen({
       />
       {error ? <div className="error">{error}</div> : null}
       <div
+        ref={railsRef}
         className="home-rails"
         onWheel={event => {
           // The band has no scrollbar to drive, so a pointer wheel moves focus a row at a time.

@@ -28,7 +28,7 @@ const BUDGETS = {
   playHls: 5000,
   seekDirect: 3500,
   seekHls: 8000,
-  holdDown: 55,
+  holdDown: 40,
   holdRight: 25
 };
 
