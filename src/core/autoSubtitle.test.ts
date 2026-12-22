@@ -37,6 +37,28 @@ describe("Auto's subtitle pick (#422)", () => {
     }
   });
 
+  it("finds an untitled track picked in the player, which the server labels with its language code", () => {
+    const signs = track("en", { title: "Signs" });
+    const commentary = track("en", { title: "Director's commentary" });
+    for (const label of ["en", "eng", "", null]) {
+      const signature = { source: "embedded", language: "en", codec: "subrip", label };
+      expect(at([track("en"), signs, commentary], { signature })).toBe(0);
+      expect(at([commentary, signs, track("en")], { signature })).toBe(2);
+      // Without it, never the commentary.
+      expect(at([commentary, track("en", { title: "SDH" })], { signature })).toBe(1);
+      // Another codec in this episode, so only the score can find it.
+      expect(at([signs, track("en", { codec: "ass" })], { signature: { ...signature, codec: "mov_text" } })).toBe(1);
+    }
+  });
+
+  it("still needs a remembered title to match", () => {
+    const signature = { source: "embedded", language: "en", codec: "subrip", label: "Signs" };
+    const tracks = [track("en"), track("en", { title: "Songs" }), track("en", { title: "Signs" })];
+    expect(at(tracks, { signature })).toBe(2);
+    // On Auto with English audio only an exact match shows full subtitles.
+    expect(at(tracks.slice(0, 2), { signature, mode: "auto", audioLanguage: "en" })).toBeNull();
+  });
+
   it("doesn't take the French word comment for a commentary", () => {
     expect(catalog([
       track("fre", { title: "Comment tuer son boss.fr", external: true }),

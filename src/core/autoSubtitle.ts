@@ -92,12 +92,27 @@ function best(tracks: AutoSubtitleCandidate[], rank: (track: AutoSubtitleCandida
 
 const norm = (value: string | null | undefined) => value?.trim().toLowerCase() ?? "";
 
+/**
+ * A track's own name, or "" when it has none. In a session the server labels an untitled track with
+ * its language code, so a pick made in the player remembers "en" for a track with no title.
+ */
+function ownName(label: string | null | undefined, language: string | null | undefined) {
+  const code = (value: string | null | undefined) => ISO_639_1.get(norm(value)) ?? norm(value);
+  return code(label) === code(language) ? "" : norm(label);
+}
+
+/** A remembered name has to match; with none remembered, any track fits but a commentary, which was never the pick. */
+function matchesName(track: AutoSubtitleCandidate, signature: SubtitleTrackSignature) {
+  const name = ownName(signature.label, signature.language);
+  return name ? name === ownName(track.title, track.language) : !namesCommentary(track.title);
+}
+
 function matchesSignature(track: AutoSubtitleCandidate, signature: SubtitleTrackSignature) {
   const key = subtitleLanguageKey(signature.language);
   return norm(signature.source) === norm(track.source)
     && (norm(signature.language) === norm(track.language) || (key != null && key === subtitleLanguageKey(track.language)))
     && norm(signature.codec) === norm(track.codec)
-    && (!norm(signature.label) || norm(signature.label) === norm(track.title))
+    && matchesName(track, signature)
     && Boolean(signature.forced) === Boolean(track.forced)
     && signatureHearingImpaired(signature) === isHearingImpaired(track);
 }
@@ -107,7 +122,7 @@ function signatureScore(track: AutoSubtitleCandidate, signature: SubtitleTrackSi
     + (Boolean(signature.forced) === Boolean(track.forced) ? 2 : 0)
     + (signatureHearingImpaired(signature) === isHearingImpaired(track) ? 2 : 0)
     + (norm(signature.codec) === norm(track.codec) ? 1 : 0)
-    + (norm(signature.label) === norm(track.title) ? 1 : 0);
+    + (ownName(signature.label, signature.language) === ownName(track.title, track.language) ? 1 : 0);
 }
 
 /** The track Auto starts with, or null for none. */
@@ -122,7 +137,8 @@ export function resolveAutoSubtitle(candidates: AutoSubtitleCandidate[], context
   if (mode === "off") return forcedIn(audio);
 
   const signature = context.signature;
-  const chosen = signature && playable.find(track => matchesSignature(track, signature));
+  // Several fit only where no name was remembered: the track that has none either comes first.
+  const chosen = signature && best(playable.filter(track => matchesSignature(track, signature)), track => [Number(Boolean(ownName(track.title, track.language)))]);
   if (chosen) return chosen;
 
   if (context.preferredLanguage != null && !context.preferredLanguage.trim()) return null;
