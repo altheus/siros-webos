@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cardBadges, defaultPrefs, drawnPreset, formatOutOfTen, parseOverlayPrefs, resolveOverlayPrefs } from "./cardOverlays";
+import { cardBadges, customOverlays, defaultPrefs, drawnPreset, formatOutOfTen, parseOverlayPrefs, resolveOverlayPrefs } from "./cardOverlays";
 
 // A card from the live server: "Guarding Stars".
 const dv = { resolution: "2160p", hdr: "DV HDR10", audio: "Atmos", audioChannels: "5.1", videoCodec: "H.265", container: "MKV", aspectRatio: "16:9", multiSub: true, year: 2024, runtime: 125, ratingImdb: 7.35 };
@@ -58,5 +58,44 @@ describe("poster badges (#175)", () => {
   it("rounds ratings as the web does", () => {
     expect(formatOutOfTen(7.35)).toBe("7.4");
     expect(formatOutOfTen(8)).toBe("8.0");
+  });
+});
+
+describe("the administrator's own badges (#327)", () => {
+  const A = `${"a".repeat(64)}.webp`;
+  const B = `${"b".repeat(64)}.webp`;
+  const images = new Map([[A, "https://silo/a"], [B, "https://silo/b"]]);
+  const def = (fields: object) => ({ id: "custom:top", name: "Top 250", label_mode: "static", default_enabled: true, default_position: "bottom-left", sort_order: 1, ...fields });
+  const shown = (definition: object, entry: object, profile?: unknown) =>
+    cardBadges({ custom: [{ id: "custom:top", ...entry }] }, defaultPrefs(), customOverlays([def(definition)], profile, images));
+
+  it("shows a title's value, its rank, or the label", () => {
+    expect(shown({ label: "Top 250", default_accent: "#f5c518" }, {})).toEqual({ "bottom-left": [{ id: "custom:top", text: "Top 250", accent: "#f5c518" }] });
+    expect(shown({ label: "IMDb", label_mode: "rank" }, { rank: 14 })["bottom-left"]![0].text).toBe("IMDb #14");
+    expect(shown({ label_mode: "rank" }, { rank: 14 })["bottom-left"]![0].text).toBe("#14");
+    expect(shown({ label: "Oscars" }, { value: "Best Picture" })["bottom-left"]![0].text).toBe("Best Picture");
+    expect(shown({}, {})).toEqual({});
+  });
+
+  it("puts an image beside the words, or in the badge's place when it has none", () => {
+    expect(shown({ label: "Top", image: A }, {})["bottom-left"]![0]).toMatchObject({ text: "Top", image: "https://silo/a" });
+    expect(shown({ image: A }, {})["bottom-left"]![0]).toMatchObject({ text: "Top 250", wholeImage: "https://silo/a" });
+    expect(shown({ label: "Oscars", image: A, value_images: { Winner: B } }, { value: "Winner" })["bottom-left"]![0]).toMatchObject({ text: "Winner", wholeImage: "https://silo/b" });
+    expect(shown({ label: "Top", image: `${"c".repeat(64)}.webp` }, {})["bottom-left"]![0]).not.toHaveProperty("image");
+  });
+
+  it("follows the profile's changes, and the server where it made none", () => {
+    const change = (fields: object) => ({ version: 1, items: { "custom:top": fields } });
+    expect(shown({ label: "Top" }, {}, change({ enabled: false }))).toEqual({});
+    expect(shown({ label: "Top", default_enabled: false }, {}, change({ enabled: true, position: "right-edge" }))["right-edge"]).toHaveLength(1);
+    expect(shown({ label: "Top", image: A, default_accent: "#f5c518" }, {}, change({ image: null, accentColor: null }))["bottom-left"]).toEqual([{ id: "custom:top", text: "Top", accent: undefined }]);
+  });
+
+  it("comes after the built-in badges, in order, within the position's limit", () => {
+    const overlays = customOverlays([def({ id: "custom:b", label: "B", sort_order: 2 }), def({ id: "custom:a", label: "A", sort_order: 1 }), def({ id: "custom:c", label: "C", sort_order: 3 })], undefined, images);
+    const data = { releaseType: "WEB", custom: [{ id: "custom:c" }, { id: "custom:b" }, { id: "custom:a" }] };
+    expect(cardBadges(data, defaultPrefs(), overlays)["bottom-left"]!.map(badge => badge.text)).toEqual(["WEB", "A", "B"]);
+    const ordered = customOverlays([def({ id: "custom:b", label: "B" }), def({ id: "custom:a", label: "A" })], { version: 1, items: {}, order: ["custom:a"] }, images);
+    expect(ordered.map(overlay => overlay.label)).toEqual(["A", "B"]);
   });
 });

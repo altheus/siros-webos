@@ -4,7 +4,11 @@
  * (silo-android `shared/.../overlays`: OverlayRegistry, OverlaySchema, OverlayPresets), trimmed
  * to what Hopper draws: badges as text, in the five positions, in the Classic, Minimal, Vibrant,
  * Pill and Square looks (Plate and Edge band draw as Classic), with the style's colours and shape.
- * Uploaded badge images, icons and ribbons are not drawn yet.
+ * Uploaded images on those badges, icons and ribbons are not drawn yet.
+ *
+ * An administrator's own badges (custom overlays, #327) follow the built-in ones in each position,
+ * with their uploaded images. No official TV client draws them yet, so the web's rules are the
+ * reference (`web/src/lib/overlays/custom.ts` in silo-server).
  *
  * The document is the profile's `ui.card_overlays` when the profile set one, else the server's
  * `defaults` (`GET /settings/overlay-config`), else the registry's defaults, as on Android TV.
@@ -22,7 +26,11 @@ export type OverlayData = {
   multiAudio?: boolean; multiSub?: boolean;
   ratingImdb?: number; ratingTmdb?: number; ratingRtCritic?: number; ratingRtAudience?: number;
   contentRating?: string; year?: number; runtime?: number; originalLanguage?: string; studio?: string; network?: string;
+  /** The custom overlays this title has (`custom_overlays` on a card). */
+  custom?: CustomOverlayEntry[];
 };
+
+export type CustomOverlayEntry = { id: string; value?: string; rank?: number };
 
 type OverlayDef = {
   id: string;
@@ -167,14 +175,71 @@ export function resolveOverlayPrefs(profileValue: unknown, serverDefaults: unkno
   return profileValue != null ? parseOverlayPrefs(profileValue) : parseOverlayPrefs(serverDefaults);
 }
 
-export type Badge = { id: string; text: string; accent?: string };
+/** A custom overlay as this profile sees it: the server's definition with the profile's changes. */
+export type CustomOverlay = {
+  id: string; name: string; label?: string; ranked: boolean; enabled: boolean; position: OverlayPosition; accent?: string;
+  /** Image addresses, not refs: one beside the label, and ones that take a badge's place for a value. */
+  image?: string; valueImages: Record<string, string>;
+};
+
+/**
+ * The server's custom overlays (`custom_overlays` in `/settings/overlay-config`) with the profile's
+ * changes (`ui.custom_card_overlays`), in display order. A field the profile left out follows the
+ * server; null takes an accent or image off. `images` has the address of each uploaded image: a ref
+ * that isn't there was deleted, and is left out.
+ */
+export function customOverlays(definitions: unknown, profileValue: unknown, images: ReadonlyMap<string, string>): CustomOverlay[] {
+  const profile = rootObject(profileValue);
+  const changes = rootObject(profile?.items) ?? {};
+  const order = Array.isArray(profile?.order) ? profile.order : [];
+  const placed = (id: string) => { const at = order.indexOf(id); return at < 0 ? 999 : at; };
+  const string = (value: unknown) => (typeof value === "string" && value ? value : undefined);
+  return (Array.isArray(definitions) ? definitions : [])
+    .map(rootObject)
+    .filter((def): def is Record<string, unknown> => string(def?.id) !== undefined)
+    .sort((a, b) => placed(a.id as string) - placed(b.id as string) || (Number(a.sort_order) || 0) - (Number(b.sort_order) || 0))
+    .map(def => {
+      const change = rootObject(changes[def.id as string]) ?? {};
+      const own = typeof change.image === "string" ? images.get(change.image) : undefined;
+      const valueRefs = rootObject(change.valueImages) ?? rootObject(def.value_images) ?? {};
+      return {
+        id: def.id as string,
+        name: string(def.name) ?? "",
+        label: string(def.label),
+        ranked: def.label_mode === "rank",
+        enabled: typeof change.enabled === "boolean" ? change.enabled : def.default_enabled === true,
+        position: storedPosition(change.position) ?? storedPosition(def.default_position) ?? "bottom-left",
+        accent: change.accentColor === null ? undefined : hex(change.accentColor) ?? hex(def.default_accent),
+        image: change.image === null ? undefined : own ?? images.get(String(def.image)),
+        valueImages: Object.fromEntries(Object.entries(valueRefs).flatMap(([key, ref]) => {
+          const url = images.get(String(ref));
+          return url ? [[key, url]] : [];
+        }))
+      };
+    });
+}
+
+/** What a custom overlay shows for one title: its value, its rank, or its label (web `resolveMatch`). */
+function customBadge(overlay: CustomOverlay, entry: CustomOverlayEntry): Badge | undefined {
+  const rank = overlay.ranked && entry.rank && entry.rank > 0 ? entry.rank : undefined;
+  const valueImage = overlay.valueImages[entry.value || (rank ? String(rank) : overlay.label || "match")];
+  const label = entry.value || (rank ? joined(overlay.label, `#${rank}`) : overlay.label);
+  // An image with no words of its own is the whole badge.
+  const wholeImage = valueImage ?? (!label ? overlay.image : undefined);
+  const shown = label ?? (wholeImage ? overlay.name : undefined);
+  if (!shown) return undefined;
+  return { id: overlay.id, text: shown, accent: overlay.accent, ...(wholeImage ? { wholeImage } : overlay.image ? { image: overlay.image } : {}) };
+}
+
+/** `image` is drawn beside the text; `wholeImage` in the badge's place, with the text if it can't load. */
+export type Badge = { id: string; text: string; accent?: string; image?: string; wholeImage?: string };
 
 /**
  * The badges a card shows, by position: enabled, not hidden by a combined badge, with a value for
  * this card, in the document's order (registry order for the rest), at most three to a corner
- * and four to an edge.
+ * and four to an edge. Custom overlays come after the built-in badges.
  */
-export function cardBadges(data: OverlayData, prefs: CardOverlayPrefs): Partial<Record<OverlayPosition, Badge[]>> {
+export function cardBadges(data: OverlayData, prefs: CardOverlayPrefs, custom: CustomOverlay[] = []): Partial<Record<OverlayPosition, Badge[]>> {
   const suppressed = new Set(Object.entries(COMBINED).filter(([combined]) => prefs.items[combined]?.enabled).flatMap(([, covers]) => covers));
   const rank = new Map<string, number>();
   prefs.order.forEach((id, index) => { if (!rank.has(id)) rank.set(id, index); });
@@ -182,14 +247,21 @@ export function cardBadges(data: OverlayData, prefs: CardOverlayPrefs): Partial<
     .map((def, index) => ({ def, index }))
     .sort((a, b) => (rank.get(a.def.id) ?? Infinity) - (rank.get(b.def.id) ?? Infinity) || a.index - b.index);
   const out: Partial<Record<OverlayPosition, Badge[]>> = {};
+  const add = (position: OverlayPosition, badge: Badge) => {
+    const list = out[position] ?? (out[position] = []);
+    if (list.length < (position.endsWith("-edge") ? MAX_PER_RAIL : MAX_PER_CORNER)) list.push(badge);
+  };
   for (const { def } of ordered) {
     const item = prefs.items[def.id];
     if (!item?.enabled || suppressed.has(def.id)) continue;
     const value = def.value(data);
     if (!value) continue;
-    const list = out[item.position] ?? (out[item.position] = []);
-    const cap = item.position.endsWith("-edge") ? MAX_PER_RAIL : MAX_PER_CORNER;
-    if (list.length < cap) list.push({ id: def.id, text: value, accent: item.accentColor ?? def.accent });
+    add(item.position, { id: def.id, text: value, accent: item.accentColor ?? def.accent });
+  }
+  for (const overlay of data.custom?.length ? custom : []) {
+    const entry = overlay.enabled ? data.custom!.find(item => item.id === overlay.id) : undefined;
+    const badge = entry && customBadge(overlay, entry);
+    if (badge) add(overlay.position, badge);
   }
   return out;
 }

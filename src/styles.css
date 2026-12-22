@@ -5923,6 +5923,20 @@ html[data-poster-size="large"] .rail-track.wide-rail { grid-auto-columns: clamp(
   white-space: nowrap;
 }
 
+/* An administrator's uploaded image (#327): beside a badge's words, or the badge itself at the web's
+   1.6 times a badge's height. */
+.card-badge > img {
+  height: 1.1em;
+  margin-right: calc(var(--u) * 4);
+  vertical-align: -.18em;
+}
+.card-badge-image {
+  display: block;
+  height: calc(var(--u) * 22);
+  max-width: 100%;
+  object-fit: contain;
+}
+
 .card-badges-minimal .card-badge {
   padding: 0 calc(var(--u) * 4);
   border: 0;

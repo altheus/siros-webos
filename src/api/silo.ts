@@ -1,3 +1,4 @@
+import type { CustomOverlayEntry } from "../core/cardOverlays";
 import { titleArtEnabled } from "../core/titleArt";
 import type { ThemeSelection } from "../core/themeMusic";
 import type { DisplayRating, HomeRail, ItemsResponse, Session, TemporaryLane, SiloCalendarDay, SiloBoxSet, SiloCalendarItem, SiloCollection, SiloItem, SiloLibrary, SiloMediaRequest, SiloProfile, SiloRequestResult } from "../types";
@@ -290,6 +291,8 @@ type NativeItem = Record<string, unknown> & {
     resolution?: string; hdr?: string; audio?: string; audio_channels?: string; video_codec?: string; container?: string;
     aspect_ratio?: string; release_type?: string; edition?: string; multi_audio?: boolean; multi_sub?: boolean;
   };
+  /** The administrator's own badges this title has (#327); what they look like is in `/settings/overlay-config`. */
+  custom_overlays?: CustomOverlayEntry[];
   rating_rt_critic?: number;
   rating_rt_audience?: number;
   original_language?: string;
@@ -595,7 +598,7 @@ function toItem(item: NativeItem): SiloItem {
     ImdbRating: item.rating_imdb,
     TmdbRating: item.rating_tmdb,
     // What a poster's badges show (#175, Android OverlayDataExtractor).
-    Overlay: item.overlay_summary || item.rating_rt_critic != null || item.rating_rt_audience != null || item.original_language || item.studios?.length || item.networks?.length ? {
+    Overlay: item.overlay_summary || item.rating_rt_critic != null || item.rating_rt_audience != null || item.original_language || item.studios?.length || item.networks?.length || item.custom_overlays?.length ? {
       resolution: item.overlay_summary?.resolution,
       hdr: item.overlay_summary?.hdr,
       audio: item.overlay_summary?.audio,
@@ -611,7 +614,8 @@ function toItem(item: NativeItem): SiloItem {
       ratingRtAudience: item.rating_rt_audience,
       originalLanguage: item.original_language,
       studio: item.studios?.find(Boolean),
-      network: item.networks?.find(Boolean)
+      network: item.networks?.find(Boolean),
+      custom: item.custom_overlays
     } : undefined,
     RuntimeMinutes: typeof runtimeSeconds === "number" ? Math.round(runtimeSeconds / 60) : undefined,
     RunTimeTicks: typeof runtimeSeconds === "number" ? runtimeSeconds * 10_000_000 : undefined,

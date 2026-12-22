@@ -1,15 +1,15 @@
 import { useSyncExternalStore } from "react";
 import { getCardOverlaySettings } from "../api/settings";
 import type { Session } from "../types";
-import { resolveOverlayPrefs, type CardOverlayPrefs } from "./cardOverlays";
+import { customOverlays, resolveOverlayPrefs, type CardOverlayPrefs, type CustomOverlay } from "./cardOverlays";
 
 /**
  * The card overlay settings in force (#175), read once per server and profile and shared by every
  * card: no card makes a request of its own. Until they arrive (or if they can't be read) no
  * badges are drawn.
  */
-type State = { enabled: boolean; prefs: CardOverlayPrefs | null };
-let state: State = { enabled: false, prefs: null };
+type State = { enabled: boolean; prefs: CardOverlayPrefs | null; custom: CustomOverlay[] };
+let state: State = { enabled: false, prefs: null, custom: [] };
 let loadedFor = "";
 const RETRY_MS = 30_000;
 const listeners = new Set<() => void>();
@@ -23,10 +23,14 @@ export function loadCardOverlays(session: Session) {
   const key = `${session.serverUrl}|${session.profileId ?? ""}`;
   if (loadedFor === key) return;
   loadedFor = key;
-  set({ enabled: false, prefs: null });
+  set({ enabled: false, prefs: null, custom: [] });
   void getCardOverlaySettings(session).then(settings => {
     if (loadedFor !== key) return;
-    set({ enabled: settings.enabled, prefs: resolveOverlayPrefs(settings.profileValue, settings.serverDefaults) });
+    set({
+      enabled: settings.enabled,
+      prefs: resolveOverlayPrefs(settings.profileValue, settings.serverDefaults),
+      custom: customOverlays(settings.customDefinitions, settings.customProfileValue, settings.images)
+    });
   }).catch(() => {
     // Unreadable now (the server didn't answer): try again in a while, so badges don't stay off
     // until the profile changes.
