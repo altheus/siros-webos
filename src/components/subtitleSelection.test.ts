@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { combinedSubtitleIndexes } from "./PlaybackOptions";
+import { combinedSubtitleIndexes } from "../core/autoSubtitle";
 
 describe("title-page subtitle selection (#167)", () => {
   it("numbers externals first, then embedded tracks, as /playback/start does", () => {

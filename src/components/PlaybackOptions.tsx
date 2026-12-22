@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from "react";
-import { saveAudioChoice, saveSubtitleChoice } from "../api/playback";
+import { saveAudioChoice } from "../api/playback";
+import { autoSubtitleIndex, clearSubtitleChoice, saveSubtitleChoice } from "../api/subtitlePreference";
+import { combinedSubtitleIndexes } from "../core/autoSubtitle";
 import type { AudioTrack, FileVersion, PlaybackChoices, SubtitleTrack, WatchDetail } from "../api/playback";
 import { catalogSubtitleUnplayable, editionAutoVersion, getWatchDetail, hasEditionChoices, playbackEditions, prewarmPlayback, selectPlaybackVersion } from "../api/playback";
 import type { Session, SiloItem } from "../types";
@@ -154,18 +156,6 @@ function subtitleRowDetail(track: SubtitleTrack) {
   ].filter(Boolean).join(" · ");
 }
 
-/**
- * Each title-page subtitle row's selection index for `/playback/start` (Android's
- * combinedSubtitleSelectionIndexes): externals count up from 0 in catalog order, then the embedded
- * tracks. The catalog's own `index` is a different numbering and is never sent.
- */
-export function combinedSubtitleIndexes(tracks: SubtitleTrack[]) {
-  const externalCount = tracks.filter(track => track.external).length;
-  let externals = 0;
-  let embedded = 0;
-  return tracks.map(track => (track.external ? externals++ : externalCount + embedded++));
-}
-
 export function subtitleValueLabel(version: FileVersion | undefined, index?: number, off?: boolean) {
   if (off) return "Off";
   const tracks = version?.subtitle_tracks ?? [];
@@ -193,12 +183,21 @@ export function versionValueLabel(version: FileVersion | undefined, selectedFile
   return selectedFileId == null ? (version ? `Auto: ${detail}` : "Auto") : detail;
 }
 
-export function choiceSummary(detail: WatchDetail | null, choices: PlaybackChoices) {
+/** What Auto will start with, as Android TV's summary writes it ("Auto · English", "Auto · None"). */
+export function autoSubtitleLabel(version: FileVersion | undefined, index: number | undefined) {
+  if (index == null) return "Auto";
+  return `Auto · ${index < 0 ? "None" : subtitleValueLabel(version, index)}`;
+}
+
+export function choiceSummary(session: Session, detail: WatchDetail | null, choices: PlaybackChoices) {
   const current = detail ? selectPlaybackVersion(detail, choices) : undefined;
+  const automatic = choices.subtitleIndex == null && !choices.subtitleOff;
   return {
     version: versionValueLabel(current, choices.fileId),
     audio: audioValueLabel(current, choices.audioIndex),
-    subtitles: subtitleValueLabel(current, choices.subtitleIndex, choices.subtitleOff)
+    subtitles: automatic
+      ? autoSubtitleLabel(current, detail && current ? autoSubtitleIndex(session, detail, current, choices.audioIndex) : undefined)
+      : subtitleValueLabel(current, choices.subtitleIndex, choices.subtitleOff)
   };
 }
 
@@ -223,13 +222,13 @@ export function useWatchDetail(session: Session, item: SiloItem | undefined, ref
 
 const summaryLabels = ["VERSION", "AUDIO", "SUBTITLES"] as const;
 
-export function PlaybackSummary({ detail, choices }: { detail: WatchDetail | null; choices: PlaybackChoices }) {
+export function PlaybackSummary({ session, detail, choices }: { session: Session; detail: WatchDetail | null; choices: PlaybackChoices }) {
   // Retain the last rendered values while the next episode's detail resolves,
   // so the row neither collapses nor reflows (mirrors Android's
   // TvPlaybackSummary, which keeps the previous presentation during the
   // transition). Skeleton bars show only before the first value arrives.
   const lastValues = useRef<[string, string, string] | null>(null);
-  const summary = choiceSummary(detail, choices);
+  const summary = choiceSummary(session, detail, choices);
   const values: [string, string, string] | null = detail ? [summary.version, summary.audio, summary.subtitles] : null;
   if (values) lastValues.current = values;
   const shown = values ?? lastValues.current;
@@ -249,7 +248,7 @@ export function PlaybackOptionsDialog({ session, detail, choices, onChange, onCl
   session: Session;
   detail: WatchDetail | null;
   choices: PlaybackChoices;
-  onChange: (next: PlaybackChoices) => void;
+  onChange: (next: PlaybackChoices | ((current: PlaybackChoices) => PlaybackChoices)) => void;
   onClose: () => void;
 }) {
   const firstRef = useRef<HTMLButtonElement>(null);
@@ -286,15 +285,26 @@ export function PlaybackOptionsDialog({ session, detail, choices, onChange, onCl
         const track = target?.audio_tracks?.[next.audioIndex];
         if (track) void saveAudioChoice(session, seriesKey, track, next.audioIndex).catch(() => undefined);
       }
-      if (next.subtitleIndex !== choices.subtitleIndex || next.subtitleOff !== choices.subtitleOff) {
-        const tracks = target?.subtitle_tracks ?? [];
-        // subtitleIndex is the selection index; the row it came from is found through it.
-        const row = next.subtitleIndex == null ? -1 : combinedSubtitleIndexes(tracks).indexOf(next.subtitleIndex);
-        const track = row >= 0 ? tracks[row] : undefined;
-        void saveSubtitleChoice(session, seriesKey, next.subtitleOff ? undefined : track, next.subtitleOff || next.subtitleIndex == null ? -1 : next.subtitleIndex).catch(() => undefined);
-      }
     }
     onChange(next);
+  }
+
+  /**
+   * A subtitle row's pick, remembered for the series or movie. Only these rows save one: another
+   * version clears the pick here without touching what is remembered. Auto forgets it even when
+   * Auto is already ticked, because it may be showing a track remembered from an earlier visit.
+   */
+  function pickSubtitle(pick: Pick<PlaybackChoices, "subtitleIndex" | "subtitleOff">) {
+    if (seriesKey) {
+      // subtitleIndex is the selection index; the row it came from is found through it.
+      const track = pick.subtitleIndex == null ? undefined : subtitleTracks[selectionIndexes.indexOf(pick.subtitleIndex)];
+      const saved = pick.subtitleOff ? saveSubtitleChoice(session, seriesKey, undefined, -1)
+        : track && pick.subtitleIndex != null ? saveSubtitleChoice(session, seriesKey, track, pick.subtitleIndex)
+        : clearSubtitleChoice(session, seriesKey);
+      // Not saved: the earlier choice stands again, so the summary behind this has to be drawn again.
+      void saved.catch(() => onChange(current => ({ ...current })));
+    }
+    onChange({ ...choices, ...pick });
   }
 
   let first = true;
@@ -349,8 +359,8 @@ export function PlaybackOptionsDialog({ session, detail, choices, onChange, onCl
               `a-${ordinal}`
             ))}
             <div className="browse-panel-section-heading">SUBTITLES</div>
-            {row(choices.subtitleIndex == null && !choices.subtitleOff, "Auto", "Use your subtitle preferences", () => apply({ ...choices, subtitleIndex: undefined, subtitleOff: false }), "s-auto")}
-            {row(Boolean(choices.subtitleOff), "Off", "Start without subtitles", () => apply({ ...choices, subtitleIndex: undefined, subtitleOff: true }), "s-off")}
+            {row(choices.subtitleIndex == null && !choices.subtitleOff, "Auto", "Use your subtitle preferences", () => pickSubtitle({ subtitleIndex: undefined, subtitleOff: false }), "s-auto")}
+            {row(Boolean(choices.subtitleOff), "Off", "Start without subtitles", () => pickSubtitle({ subtitleIndex: undefined, subtitleOff: true }), "s-off")}
             {subtitleTracks.map((track, ordinal) => {
               // Rows stay in place; one the server can't show is never picked (#167). A row sends its
               // selection index (externals first), not its place in the list.
@@ -360,7 +370,7 @@ export function PlaybackOptionsDialog({ session, detail, choices, onChange, onCl
                 choices.subtitleIndex === selection,
                 subtitleTitle(track, ordinal),
                 unplayable ? "Unsupported format" : subtitleRowDetail(track),
-                () => { if (!unplayable) apply({ ...choices, subtitleIndex: selection, subtitleOff: false }); },
+                () => { if (!unplayable) pickSubtitle({ subtitleIndex: selection, subtitleOff: false }); },
                 `s-${ordinal}`,
                 unplayable
               );

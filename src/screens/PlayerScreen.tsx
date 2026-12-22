@@ -8,7 +8,9 @@ import { noteCadence, notePlan, notePlaybackEvent } from "../core/playbackSummar
 import { frameRateLabel, nextCadence, NO_CADENCE, type Cadence } from "../core/frameRate";
 import { nextSeekStep, type SeekStep } from "../core/seekLanding";
 import { decideSeek, mountedFileRange } from "../core/seekPolicy";
-import { allowDirectPlay, pinMediaFile, PlaybackRefused, serverPlaybackFeatures, isAudioOnlyFile, pickedQualityCap, pickedQualityOf, startCapKbps, type PickedQuality, recoveryFeatureOn, planSummaryDiagnostics, reportPlanSummary, type ReportedPlan, degradationCodes, elementAudioTrack, playingFileId, playingVersion, syncProgress, isDirectPlay, allowDolbyAudio, playbackServerEnd, playbackServerEndNotice, setBufferingQualityMode, selectPlaybackVersion, getMarkers, isDolbyAudio, getTrickplay, getWatchDetail, prefetchWatchDetail, playbackUrl, replanPlaybackV3, reportProgress, saveAudioPreference, saveSubtitlePreference, startPlaybackV3, startQuality, stopPlayback, stopPlaybackKeepalive, type AudioTrack, type FileMarkers, subtitleUnplayable, type PlaybackChoices, type PlaybackFailure, type PlaybackPlan, type Quality, type SubtitleInventory, type Trickplay, type WatchDetail } from "../api/playback";
+import { allowDirectPlay, invalidateWatchDetail, pinMediaFile, PlaybackRefused, serverPlaybackFeatures, isAudioOnlyFile, pickedQualityCap, pickedQualityOf, startCapKbps, type PickedQuality, recoveryFeatureOn, planSummaryDiagnostics, reportPlanSummary, type ReportedPlan, degradationCodes, elementAudioTrack, playingFileId, playingVersion, syncProgress, isDirectPlay, allowDolbyAudio, playbackServerEnd, playbackServerEndNotice, setBufferingQualityMode, selectPlaybackVersion, getMarkers, isDolbyAudio, getTrickplay, getWatchDetail, prefetchWatchDetail, playbackUrl, replanPlaybackV3, reportProgress, saveAudioPreference, startPlaybackV3, startQuality, stopPlayback, stopPlaybackKeepalive, type AudioTrack, type FileMarkers, subtitleUnplayable, type PlaybackChoices, type PlaybackFailure, type PlaybackPlan, type Quality, type SubtitleInventory, type Trickplay, type WatchDetail } from "../api/playback";
+import { autoSubtitleIndex, saveSubtitlePreference, subtitlePreferencesReady } from "../api/subtitlePreference";
+import { refusedForSubtitle } from "../core/autoSubtitle";
 import { lowerQualityOfferText, lowerQualityOption, ProgressWatch, RebufferWatch, usePartyBinding, type PartyExit, type PartyPlayback } from "./playerWatchParty";
 import { WatchPartyOverPlayer } from "./WatchPartyScreen";
 import { IDLE_OBSERVATION, roomTransportAuthorized, type RoomPlayerObservation } from "../core/roomPlaybackBinding";
@@ -1201,6 +1203,8 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     // A party plays the room's file and nothing else: every start and recovery keeps it. A player
     // opened during a next-episode transition prepares it, until its first frame after release.
     pinMediaFile(!!party, party?.transitionId && preparingParty.current ? { roomId: party.roomId, transitionId: party.transitionId } : undefined);
+    // Beside /watch, so a start waits for the settings only where they weren't read at launch (#422).
+    const subtitlesReady = subtitlePreferencesReady(session);
     getWatchDetail(session, item).then(async (watch) => {
       if (!alive) return;
       // The same rule Details used to show this file (#197).
@@ -1222,8 +1226,23 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
       setVersion(startVersion);
       bufferQuality.controller.reset();
       pickedQuality.current = null;
+      // Off or a track the viewer chose, else Auto's pick from the settings and the series' choice (#422).
+      let subtitleIndex = choices?.subtitleOff ? -1 : choices?.subtitleIndex;
+      const automaticSubtitle = subtitleIndex == null;
+      if (automaticSubtitle && startVersion.subtitle_tracks?.length) {
+        await subtitlesReady;
+        if (!alive) return;
+        subtitleIndex = autoSubtitleIndex(session, watch, startVersion, choices?.audioIndex);
+      }
       // The profile's Resolution for a video, "auto" for music and audiobooks (#344).
-      const started = await startPlaybackV3(session, watch, startVersion, undefined, choices?.audioIndex, choices?.subtitleOff ? -1 : choices?.subtitleIndex, at ? at.local : playbackStart, undefined, book.current ? "client" : "server");
+      const start = (subtitle: number | undefined) => startPlaybackV3(session, watch, startVersion, undefined, choices?.audioIndex, subtitle, at ? at.local : playbackStart, undefined, book.current ? "client" : "server");
+      const started = await start(subtitleIndex).catch(reason => {
+        // Silo refuses the whole start for a subtitle it can't show. Nobody asked for this one: play
+        // without it. Any other refusal is the answer, at once: a party acts on it.
+        if (!alive || !automaticSubtitle || subtitleIndex == null || subtitleIndex < 0 || !(reason instanceof PlaybackRefused) || !refusedForSubtitle(reason.reason)) throw reason;
+        clientDiagnostic("start refused with Auto's subtitle; starting without it", { reason: reason.reason });
+        return start(-1);
+      });
       if (!alive) { void stopPlayback(session, started.plan.session_id); return; }
       qualityRef.current = started.quality;
       qualityFromSettings.current = true;
@@ -1764,7 +1783,8 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     // The file whose tracks are listed: the playing one when the watch detail has it, else the one asked for.
     const fileId = playingFile?.file_id;
     if (index == null || fileId == null) return;
-    if (detail?.series_id) void saveAudioPreference(session, detail.series_id, track).catch(console.error);
+    // The next episode's /watch may be read already (#255), with the audio from before this pick.
+    if (detail?.series_id) void saveAudioPreference(session, detail.series_id, track).then(() => invalidateWatchDetail()).catch(console.error);
     audioPicked.current = true;
     // The id names the file playing: Silo ignores a track id for any other (#277).
     const audio = { id: `file:${fileId}:audio:${index}`, index };

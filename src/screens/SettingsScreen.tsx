@@ -13,7 +13,8 @@ import { clearDeviceSubtitleAppearance, clearDeviceSubtitleBrightness, clearScop
 import { SUBTITLE_APPEARANCE_CHOICES, settingsAppearanceChoices, subtitleChoiceLabel } from "../core/subtitleStyle";
 import type { SettingDefinition, SettingOption, SettingsContract, SubtitleAppearance } from "../api/settings";
 import { brightnessChoices, dimmedRgba, isDefaultBrightness, DEFAULT_SUBTITLE_BRIGHTNESS, SUBTITLE_BRIGHTNESS_KEY, SUBTITLE_RANGE_LABELS, SUBTITLE_RANGES, type SubtitleBrightness, type SubtitleRange } from "../core/subtitleBrightness";
-import { loadPreferredResolution, loadSavedBitrateCap } from "../api/playback";
+import { invalidateWatchDetail, loadPreferredResolution, loadSavedBitrateCap } from "../api/playback";
+import { isSubtitlePreferenceKey, loadSubtitlePreferences } from "../api/subtitlePreference";
 import { audioLanguageLeadChoices, audioLanguagePickerValue, audioLanguageSpecialLabel, isOriginalLanguage } from "../api/audioLanguage";
 import { getPlaybackConnection, resetLearnedLimit, runSpeedTest } from "../api/playbackConnection";
 import type { PlaybackConnection } from "../api/playbackConnection";
@@ -679,6 +680,8 @@ export function SettingsScreen({
       if (value == null) await clearSetting(session, definition);
       else await putSetting(session, definition, value);
       mirrorForPlayer([[definition.key, value ?? DEVICE_DEFAULTS[definition.key]]]);
+      // Auto's subtitle pick reads these, some of them from /watch answers kept from before the change (#422).
+      if (isSubtitlePreferenceKey(definition.key)) { invalidateWatchDetail(); void loadSubtitlePreferences(session); }
       return true;
     } catch (reason) {
       setValues(current => new Map(current).set(definition.key, previous));
@@ -767,6 +770,8 @@ export function SettingsScreen({
     if (definition.key === "playback.preferred_quality") void loadPreferredResolution(session);
     // Every video start sends Maximum Bitrate as its cap (#330).
     if (definition.key === "playback.max_bitrate_kbps") void loadSavedBitrateCap(session);
+    // /watch names the audio that will play, which Auto's subtitle pick goes by (#422).
+    if (definition.key === AUDIO_LANGUAGE_KEY) invalidateWatchDetail();
     return saved;
   }
 
@@ -804,6 +809,7 @@ export function SettingsScreen({
     bumpWrite(key);
     try {
       await clearScopedSetting(session, key, "profile_device");
+      if (key === AUDIO_LANGUAGE_KEY) invalidateWatchDetail();
       await refreshPlaybackValue(key);
       return true;
     } catch (reason) {
@@ -851,6 +857,7 @@ export function SettingsScreen({
         // before deciding there is nothing to clear, or the reset would report success over it.
         const source = sources.has(definition.key) ? sources.get(definition.key) : (await getEffectiveSettings(session, [definition.key])).get(definition.key)?.source;
         if (source === "profile_device" || source === "device") await clearScopedSetting(session, definition.key, "profile_device");
+        if (definition.key === AUDIO_LANGUAGE_KEY) invalidateWatchDetail();
       }
       const effective = await getEffectiveSettings(session, allKeys);
       const resolved = new Map(Array.from(effective.entries()).map(([key, entry]) => [key, entry.value]));

@@ -12,12 +12,17 @@ import { freshProbeKbps, notePlaybackStarted, speedTestSettled } from "../core/b
 import { RECOVERY_FEATURE, type RecoveryEvidence } from "../core/connectionRecovery";
 import { BUFFERING_QUALITY_V1_FEATURE, LEARNED_LIMIT_IGNORE, withKeptStepDownEstimate, type BufferingPlanSummary, type BufferingQualityMode, type BufferingQualityReplan, type KeptStepDownEstimate } from "../core/bufferingQuality";
 import { dtsAudioReady, dtsDirectPlay } from "../platform/dtsAudio";
+import type { SubtitleTrackSignature } from "../core/autoSubtitle";
 
 export type AudioTrack = { index?: number; codec?: string; channels?: number; layout?: string; language?: string; title?: string; embedded_title?: string; default?: boolean };
 export type SubtitleTrack = { index?: number; codec?: string; language?: string; title?: string; embedded_title?: string; forced?: boolean; hearing_impaired?: boolean; default?: boolean; external?: boolean; source?: string; file_name?: string };
 export type Chapter = { index: number; title?: string; start_seconds: number; end_seconds?: number; source?: string; thumbnail_url?: string; thumbnail_thumbhash?: string };
-export type FileVersion = { file_id: number; resolution?: string; codec_video?: string; codec_audio?: string; container?: string; edition_raw?: string; edition_key?: string; bitrate?: number; hdr?: boolean; file_size?: number; duration?: number; duration_seconds?: number; audio_tracks?: AudioTrack[]; subtitle_tracks?: SubtitleTrack[]; chapters?: Chapter[]; effective_audio_track_index?: number; presentation_kind?: string; presentation_group_key?: string; presentation_part_index?: number; presentation_part_total?: number };
-export type WatchDetail = { content_id: string; title: string; overview?: string; series_id?: string; series_title?: string; season_number?: number; episode_number?: number; air_date?: string; episode_labels?: string; versions: FileVersion[]; playback_variants?: PlaybackVariant[]; user_data?: { position_seconds?: number; last_file_id?: number; last_edition_key?: string } };
+export type FileVersion = { file_id: number; resolution?: string; codec_video?: string; codec_audio?: string; container?: string; edition_raw?: string; edition_key?: string; bitrate?: number; hdr?: boolean; file_size?: number; duration?: number; duration_seconds?: number; audio_tracks?: AudioTrack[]; subtitle_tracks?: SubtitleTrack[]; chapters?: Chapter[]; effective_audio_track_index?: number; effective_audio_language?: string; presentation_kind?: string; presentation_group_key?: string; presentation_part_index?: number; presentation_part_total?: number };
+/**
+ * `effective_subtitle_*` is what the profile's settings and the series' remembered choice come to on this
+ * TV (#422); a setting nobody has set is left out. `readAt` is Hopper's own: when the read was sent.
+ */
+export type WatchDetail = { readAt?: number; effective_subtitle_language?: string; effective_subtitle_mode?: string; effective_show_forced_subtitles?: boolean; effective_subtitle_track_signature?: SubtitleTrackSignature; content_id: string; title: string; overview?: string; series_id?: string; series_title?: string; season_number?: number; episode_number?: number; air_date?: string; episode_labels?: string; versions: FileVersion[]; playback_variants?: PlaybackVariant[]; user_data?: { position_seconds?: number; last_file_id?: number; last_edition_key?: string } };
 /**
  * One edition of a title as the server orders them (#228): `playback_variants[0]` is the edition the
  * server recommends for this viewer, and each part's `versions` are in its preference order.
@@ -689,9 +694,11 @@ export function getWatchDetail(session: Session, item: SiloItem, options?: { fre
   const key = watchKey(session, item);
   const cached = watchCache.get(key);
   if (!options?.fresh && cached && performance.now() - cached.at < WATCH_CACHE_MS) return cached.value;
-  const value = requestV2<WatchDetail>(session, `/watch/${encodeURIComponent(item.Id)}${item.LibraryId ? `?library_id=${encodeURIComponent(item.LibraryId)}` : ""}`)
-    .then(detail => ({ ...detail, versions: (detail.versions ?? []).map(version => ({ ...version, duration: version.duration_seconds ?? version.duration })) }));
-  watchCache.set(key, { at: performance.now(), value });
+  const readAt = performance.now();
+  // The device ID makes the answer count this TV's own settings, such as a subtitle language (#422).
+  const value = requestV2<WatchDetail>(session, `/watch/${encodeURIComponent(item.Id)}${item.LibraryId ? `?library_id=${encodeURIComponent(item.LibraryId)}` : ""}`, { headers: { "X-Silo-Device-Id": getDeviceId() } })
+    .then(detail => ({ ...detail, readAt, versions: (detail.versions ?? []).map(version => ({ ...version, duration: version.duration_seconds ?? version.duration })) }));
+  watchCache.set(key, { at: readAt, value });
   value.catch(() => watchCache.delete(key));
   return value;
 }
@@ -1071,7 +1078,7 @@ export function playbackUrl(session: Session, url: string) {
   return path.startsWith("/api/") ? `${root}${path}` : `${root}/api/v2${path}`;
 }
 
-function serverLanguageTag(language?: string) {
+export function serverLanguageTag(language?: string) {
   const key = language?.trim().toLowerCase();
   return !key || key === "und" || key === "undetermined" ? "" : key;
 }
@@ -1080,13 +1087,6 @@ export function saveAudioChoice(session: Session, seriesId: string, track: Audio
   return requestV2<void>(session, `/audio-prefs/${encodeURIComponent(seriesId)}`, { method: "PUT", body: JSON.stringify({ audio_track_index: Math.max(0, ordinal), audio_language: serverLanguageTag(track.language), track_signature: { language: serverLanguageTag(track.language) || null, title: track.title?.trim() || null, embedded_title: track.embedded_title?.trim() || null, codec: track.codec?.trim() || null, layout: track.layout?.trim() || null, channels: track.channels && track.channels > 0 ? track.channels : null } }) });
 }
 
-export function saveSubtitleChoice(session: Session, seriesId: string, track: SubtitleTrack | undefined, index: number) {
-  return requestV2<void>(session, `/subtitle-prefs/${encodeURIComponent(seriesId)}`, { method: "PUT", body: JSON.stringify({ subtitle_language: track ? serverLanguageTag(track.language) : "", subtitle_track_index: track ? Math.max(0, index) : -1, external_subtitle_path: "", subtitle_mode: track ? "always" : "off", track_signature: track ? { source: track.source ?? (track.external ? "external" : "embedded"), language: serverLanguageTag(track.language) || null, codec: track.codec?.trim() || null, label: track.title?.trim() || null, forced: track.forced ?? false, hearing_impaired: track.hearing_impaired ?? false } : null }) });
-}
-
 export function saveAudioPreference(session: Session, seriesId: string, track: AudioTrack) {
   return requestV2<void>(session, `/audio-prefs/${encodeURIComponent(seriesId)}`, { method: "PUT", body: JSON.stringify({ audio_track_index: track.index ?? -1, audio_language: track.language ?? "", track_signature: { language: track.language, title: track.title, embedded_title: track.embedded_title, codec: track.codec, layout: track.layout, channels: track.channels, default: track.default ?? false } }) });
-}
-export function saveSubtitlePreference(session: Session, seriesId: string, track?: SubtitleInventory) {
-  return requestV2<void>(session, `/subtitle-prefs/${encodeURIComponent(seriesId)}`, { method: "PUT", body: JSON.stringify({ subtitle_language: track?.language ?? "", subtitle_track_index: track?.combined_index ?? -1, external_subtitle_path: "", subtitle_mode: track ? "always" : "off", track_signature: track ? { source: track.source, language: track.language, codec: track.codec, label: track.label, forced: track.forced, hearing_impaired: track.hearing_impaired } : null, show_forced_subtitles: false }) });
 }
