@@ -48,6 +48,10 @@ Options:
   --play <row:col>         Home card to play; repeat for more (default 0:0). Pick one title the
                            TV plays directly and one it plays over HLS: the output says which.
   --seeks <n>              Seeks per play (default 2), each a skip forward.
+  --soak <minutes>         A long session instead of the steps above (#363): opens a title, plays the
+                           next --play card for --watch seconds with its skips, and samples memory on
+                           Home, over and over. Held keys are measured at the start and the end.
+  --watch <s>              Seconds each title plays in a soak, on top of its skips (default 60).
   --row <n>                Home row to hold Right along (default: the first with 10 cards).
   --hold <ms>             How long Down and Right are held (default 3000).
   --repeat <ms>            Key repeat interval while held (default 80).
@@ -61,7 +65,7 @@ Options:
 // Arguments
 
 const args = process.argv.slice(2);
-const options = { row: null, only: null, runs: 3, details: "0:0", play: [], seeks: 2, hold: 3000, repeat: 80, synthetic: false, compare: null, out: null, verbose: false, cdp: null, target: null };
+const options = { row: null, only: null, runs: 3, details: "0:0", play: [], seeks: 2, hold: 3000, repeat: 80, synthetic: false, compare: null, soak: null, watch: 60, out: null, verbose: false, cdp: null, target: null };
 for (let i = 0; i < args.length; i++) {
   const arg = args[i];
   const value = () => { const next = args[++i]; if (next == null) fail(`${arg} needs a value`); return next; };
@@ -73,6 +77,8 @@ for (let i = 0; i < args.length; i++) {
   else if (arg === "--details") options.details = cardSpec(value(), arg);
   else if (arg === "--play") options.play.push(cardSpec(value(), arg));
   else if (arg === "--seeks") options.seeks = positive(value(), arg, true);
+  else if (arg === "--soak") options.soak = positive(value(), arg);
+  else if (arg === "--watch") options.watch = positive(value(), arg);
   else if (arg === "--row") options.row = positive(value(), arg, true);
   else if (arg === "--hold") options.hold = positive(value(), arg);
   else if (arg === "--repeat") options.repeat = positive(value(), arg);
@@ -418,7 +424,7 @@ async function focusCard(spec) {
 // ---------------------------------------------------------------------------------------------
 // Steps
 
-const results = { launch: [], details: [], back: [], play: [], frames: { down: [], right: [] } };
+const results = { launch: [], details: [], back: [], play: [], memory: [], frames: { down: [], right: [] } };
 const notes = [];
 /** A failed measurement: noted, and the run exits with 1 once the other steps have run and the report is written. */
 const failed = note => { notes.push(note); exitCode = 1; };
@@ -499,6 +505,9 @@ async function detailsOnce(run) {
   await sleep(1000);
 }
 
+/** Seconds from the playhead to the end of the title, or null when its length is unknown. */
+const secondsLeft = () => tv.evaluate("(function () { var s = document.querySelector('.player-shell [role=slider][aria-valuemax]'); var max = s ? Number(s.getAttribute('aria-valuemax')) : NaN; var now = s ? Number(s.getAttribute('aria-valuenow')) : NaN; if (isFinite(max) && max > 0 && isFinite(now)) return max - now; var v = document.querySelector('.player-shell video') || document.querySelector('video'); return v && isFinite(v.duration) ? v.duration - v.currentTime : null; })()");
+
 async function playOnce(spec, run) {
   await focusCard(spec);
   await arm();
@@ -524,7 +533,7 @@ async function playOnce(spec, run) {
         // towards the end would mark the title watched or open Up Next.
         // The seek bar first: it has the title's length from its details, where the TV's own HLS
         // player reports Infinity for a playlist Silo is still writing (#365).
-        const left = await tv.evaluate("(function () { var s = document.querySelector('.player-shell [role=slider][aria-valuemax]'); var max = s ? Number(s.getAttribute('aria-valuemax')) : NaN; var now = s ? Number(s.getAttribute('aria-valuenow')) : NaN; if (isFinite(max) && max > 0 && isFinite(now)) return max - now; var v = document.querySelector('.player-shell video') || document.querySelector('video'); return v && isFinite(v.duration) ? v.duration - v.currentTime : null; })()");
+        const left = await secondsLeft();
         if (left == null || left < 180) { notes.push(`Card ${spec}: seeks skipped, ${left == null ? "the stream's length is unknown" : "under 3 minutes are left"}.`); break; }
         await sleep(3000);
         await arm();
@@ -534,6 +543,16 @@ async function playOnce(spec, run) {
         log(`seek ${i + 1}:`, JSON.stringify(seek));
         if (seek.timedOut) { failed(`Card ${spec}: a seek didn't resume within 20 s.`); break; }
         row.seeks.push({ ms: seek.resumed, jump: seek.jump, steps: seek.steps ?? 0, delivery: seek.delivery?.kind ?? "unknown" });
+      }
+    }
+    // A soak plays on for a while, stopping short of the end as the skips do.
+    if (options.soak && !row.timedOut && row.error == null) {
+      const until = Date.now() + options.watch * 1000;
+      while (Date.now() < until) {
+        const left = await secondsLeft();
+        // Room for the wait below, so the last three minutes never play.
+        if (left != null && left < 195) { notes.push(`Card ${spec}: stopped early, near its last 3 minutes.`); break; }
+        await sleep(Math.min(5000, Math.max(0, until - Date.now())));
       }
     }
   } catch (error) {
@@ -583,6 +602,41 @@ async function framesOnce(run) {
     await sleep(800);
   }
   await firstCard();
+}
+
+/**
+ * What the page holds on Home, after a forced garbage collection: anything that climbs from one
+ * sample to the next is being kept. `page` is the page's start time: a new one means the app was
+ * closed or reloaded in between.
+ */
+async function sampleMemory(round) {
+  await goHome();
+  await firstCard(); // the same place each time: Home comes back to the card just played
+  await sleep(3000);
+  await tv.send("HeapProfiler.collectGarbage", {}, 60000);
+  await sleep(500);
+  const { metrics } = await tv.send("Performance.getMetrics");
+  const metric = name => metrics.find(m => m.name === name)?.value ?? null;
+  const row = { round, minutes: Math.round((Date.now() - soakStart) / 6000) / 10, heapMb: Math.round(metric("JSHeapUsedSize") / 104857.6) / 10, nodes: metric("Nodes"), listeners: metric("JSEventListeners"), documents: metric("Documents"), onPage: await tv.evaluate("document.querySelectorAll('*').length"), page: await tv.evaluate("Math.round(performance.timeOrigin)") };
+  results.memory.push(row);
+  console.error(`speed-budget: round ${round}, ${row.minutes} min: heap ${row.heapMb} MB, ${row.nodes} nodes (${row.onPage} elements on the page), ${row.listeners} listeners`);
+  return row;
+}
+
+let soakStart = 0;
+async function soak() {
+  soakStart = Date.now();
+  await tv.send("Performance.enable");
+  const first = await sampleMemory(0);
+  await framesOnce(1);
+  let page = first.page;
+  for (let run = 1; Date.now() - soakStart < options.soak * 60000; run++) {
+    await detailsOnce(run);
+    await playOnce(options.play[(run - 1) % options.play.length], run);
+    const row = await sampleMemory(run);
+    if (row.page !== page) { failed(`The app was closed or reloaded during round ${run}.`); page = row.page; }
+  }
+  await framesOnce(2);
 }
 
 function round(object) {
@@ -647,11 +701,14 @@ try {
   console.error(`speed-budget: ${ON_TV ? "TV" : "desktop Chrome"}, Chrome ${chrome}${webos ? ", webOS" : ""}, build ${build ? JSON.parse(build).version : "unknown"}`);
 
   const step = async (name, label, fn) => {
-    if (!wants(name)) return;
+    if (name && !wants(name)) return;
     console.error(`speed-budget: ${label}`);
     try { await fn(); }
     catch (error) { notes.push(`${label}: ${error.message}`); exitCode = 1; console.error(`speed-budget: ${label} stopped: ${error.message}`); try { await install(); } catch { /* page gone */ } }
   };
+  if (options.soak) {
+    await step(null, `a ${options.soak}-minute session`, soak);
+  } else {
   await step("launch", "cold launches", async () => {
     await goHome(); // the app reopens its last screen, so leave it on Home
     for (let run = 1; run <= options.runs; run++) await launchOnce(run);
@@ -659,6 +716,7 @@ try {
   await step("details", "opening a title from Home", async () => { for (let run = 1; run <= options.runs; run++) await detailsOnce(run); });
   await step("play", "playback start and seeks", async () => { let run = 0; for (const spec of options.play) await playOnce(spec, ++run); await goHome(); });
   await step("frames", "held keys on Home", async () => { for (let run = 1; run <= options.runs; run++) await framesOnce(run); });
+  }
 
   const rows = summary();
   const report = {
@@ -667,7 +725,7 @@ try {
     date: new Date().toISOString(),
     build: build ? JSON.parse(build) : null,
     device: { target: ON_TV ? "tv" : "desktop", webos, chrome: Number(chrome) || null },
-    settings: { runs: options.runs, details: options.details, play: options.play, seeks: options.seeks, holdMs: options.hold, repeatMs: options.repeat, keys: options.synthetic ? "synthetic" : HOLD_SYNTHETIC ? "input; held keys synthetic" : "input" },
+    settings: { runs: options.runs, details: options.details, play: options.play, seeks: options.seeks, holdMs: options.hold, repeatMs: options.repeat, ...(options.soak ? { soakMinutes: options.soak, watchSeconds: options.watch } : {}), keys: options.synthetic ? "synthetic" : HOLD_SYNTHETIC ? "input; held keys synthetic" : "input" },
     summary: rows,
     results,
     notes
@@ -679,6 +737,10 @@ try {
   if (results.play.length) {
     console.log("\nPlays:");
     for (const p of results.play) console.log(`  card ${p.card}: ${p.delivery}${p.audioOnly ? " (audio only)" : ""}, first frame ${p.firstFrame ?? "-"} ms (${p.firstFrameSource ?? "not seen"}), playing event ${p.playing ?? "-"} ms, seeks ${p.seeks.map(s => `${s.ms} ms (${s.jump >= 0 ? "+" : ""}${s.jump} s${s.steps ? `, ${s.steps} more seek${s.steps > 1 ? "s" : ""}` : ""})`).join(", ") || "-"}`);
+  }
+  if (results.memory.length) {
+    console.log("\nOn Home after each round (after a garbage collection):");
+    for (const m of results.memory) console.log(`  round ${m.round}, ${m.minutes} min: heap ${m.heapMb} MB, ${m.nodes} nodes (${m.onPage} elements on the page), ${m.listeners} listeners, ${m.documents} documents`);
   }
   if (results.frames.down.length || results.frames.right.length) {
     console.log("\nHeld keys (counted to 500 ms after the last move; row:position):");
