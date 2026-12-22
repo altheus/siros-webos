@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { NEW_STREAM_RULE, SkipWatch, type SkipOutcome, type SkipSample } from "./skipWatch";
+import { IN_PLACE_RULES, NEW_STREAM_RULE, skipLanded, SkipWatch, type SkipOutcome, type SkipSample } from "./skipWatch";
 
 /** Samples every 250 ms until there is an outcome or `seconds` have passed. */
 function run(seconds: number, at: (second: number) => Partial<SkipSample>, watch = new SkipWatch(NEW_STREAM_RULE, 0)): SkipOutcome | null {
@@ -43,5 +43,25 @@ describe("SkipWatch", () => {
   it("doesn't take the seek itself for playback, and reports the keyframe it fell back to", () => {
     // The old position, then the target, then playback from the keyframe before it.
     expect(run(30, s => ({ bufferedEnd: 60, currentTime: s < 1 ? 10 : s < 2 ? 40 : 36 + (s - 2) }))).toEqual({ kind: "moved", afterMs: 2000, landed: 36 });
+  });
+});
+
+describe("a skip in place", () => {
+  it("gives up soon when a buffered target never plays", () => {
+    expect(run(30, () => ({ currentTime: 50, bufferedEnd: 55 }), new SkipWatch(IN_PLACE_RULES.buffered, 0))).toEqual({ kind: "stuck", reason: "standing", afterMs: 4000 });
+  });
+  it("gives listed segments time to arrive while they do", () => {
+    const watch = () => new SkipWatch(IN_PLACE_RULES.seekable, 0);
+    expect(run(30, () => ({ currentTime: 90 }), watch())).toEqual({ kind: "stuck", reason: "nothing-buffered", afterMs: 8000 });
+    expect(run(30, s => ({ currentTime: 90, bufferedEnd: 90 + Math.min(s, 12) * 0.5 }), watch())).toEqual({ kind: "stuck", reason: "standing", afterMs: 16000 });
+  });
+  it("checks that the skip went at least half the way", () => {
+    expect(skipLanded(20, 50, 44)).toBe(true);
+    expect(skipLanded(20, 50, 21)).toBe(false);
+    expect(skipLanded(20, 10, 6)).toBe(true);
+    expect(skipLanded(20, 10, 20)).toBe(false);
+  });
+  it("doesn't judge a small correction", () => {
+    expect(skipLanded(20, 20.8, 19)).toBe(true);
   });
 });

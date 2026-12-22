@@ -22,6 +22,27 @@ export type SkipRule = {
  */
 export const NEW_STREAM_RULE: SkipRule = { minMs: 12_000, stillMs: 6_000, emptyMs: 20_000 };
 
+/**
+ * A skip inside the stream that is playing (#425), by what said the target was there. Short, because
+ * the way out is the new stream every skip used to ask for: `buffered` needs nothing fetched,
+ * `seekable` needs the listed segments. `plan` is a seek the plan itself allows, possibly past what
+ * Silo has converted, where the server starts its encoder again: that gets a new stream's time.
+ */
+export const IN_PLACE_RULES: Record<"buffered" | "seekable" | "plan", SkipRule> = {
+  buffered: { minMs: 4_000, stillMs: 3_000, emptyMs: 5_000 },
+  seekable: { minMs: 6_000, stillMs: 4_000, emptyMs: 8_000 },
+  plan: NEW_STREAM_RULE
+};
+
+/** Seeks shorter than this aren't judged by where they landed: a keyframe can be as far away. */
+const JUDGED_SECONDS = 5;
+
+/** Whether a seek in place went where it was sent: at least half the way, as for direct play (seekLanding). */
+export function skipLanded(from: number, target: number, landed: number): boolean {
+  const skip = target - from;
+  return Math.abs(skip) < JUDGED_SECONDS || (landed - from) / skip >= 0.5;
+}
+
 /** With this much buffered ahead, playback isn't waiting for more. */
 const ENOUGH_AHEAD_SECONDS = 10;
 /** Played this far, the video is moving: a standing TV player drifts by fractions of a second. */
