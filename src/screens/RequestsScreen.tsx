@@ -12,6 +12,7 @@ import {
   searchRequests,
   setRequestFollow
 } from "../api/silo";
+import { releaseWhenRemoved } from "../core/lazyImage";
 import { focusFirstContentCard } from "../navigation/spatial";
 import type { Session, SiloMediaRequest, SiloRequestResult } from "../types";
 import { LoadingState } from "../components/LoadingState";
@@ -326,7 +327,7 @@ function RequestCard({ item, onOpen }: { item: SiloRequestResult; onOpen: () => 
   return (
     <button data-tv-focusable="true" className="request-card" onClick={onOpen} aria-label={`${item.title}, ${item.year ?? item.mediaType}`}>
       <div className="request-card-art">
-        {image ? <img src={image} alt="" loading="lazy" /> : <span aria-hidden="true">{item.title.slice(0, 1)}</span>}
+        {image ? <img ref={releaseWhenRemoved} src={image} alt="" loading="lazy" /> : <span aria-hidden="true">{item.title.slice(0, 1)}</span>}
       </div>
       <strong>{item.title}</strong>
       <small>{item.year ?? item.mediaType} · {item.availability === "available" ? "Available" : item.requestable ? "Requestable" : requestStateLabel(undefined, item.reason)}</small>

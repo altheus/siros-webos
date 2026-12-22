@@ -1,3 +1,4 @@
+import { releaseWhenRemoved } from "../core/lazyImage";
 import { hideThemeMusic, showThemeMusic } from "../core/themeMusic";
 import { useEffect, useState } from "react";
 import { placeRailItem } from "../navigation/spatial";
@@ -56,7 +57,7 @@ export function CastSection({ cast, restoreIndex, onOpen }: {
         {cast.map((person, index) => (
           <button key={`${person.name}-${index}`} type="button" data-tv-focusable="true" data-cast-index={index} className="detail-cast-card" onClick={() => onOpen(person, index)}>
             <span className="detail-cast-photo">
-              {person.photoUrl ? <img src={person.photoUrl} alt="" loading="lazy" onError={event => { event.currentTarget.hidden = true; }} /> : <span>{person.name.slice(0, 1).toUpperCase()}</span>}
+              {person.photoUrl ? <img ref={releaseWhenRemoved} src={person.photoUrl} alt="" loading="lazy" onError={event => { event.currentTarget.hidden = true; }} /> : <span>{person.name.slice(0, 1).toUpperCase()}</span>}
             </span>
             <strong>{person.name}</strong>
             {person.role ? <small>{person.role}</small> : null}
@@ -80,7 +81,7 @@ export function TrailersSection({ trailers, onPlayLocal }: {
           <button key={trailer.key} type="button" data-tv-focusable="true" className="detail-trailer-card"
             onClick={() => trailer.kind === "youtube" && trailer.youtubeKey ? openYoutube(trailer.youtubeKey) : onPlayLocal(trailer)}>
             <span className="detail-trailer-art">
-              {trailer.thumbnail ? <img src={trailer.thumbnail} alt="" loading="lazy" onError={event => { event.currentTarget.hidden = true; }} /> : null}
+              {trailer.thumbnail ? <img ref={releaseWhenRemoved} src={trailer.thumbnail} alt="" loading="lazy" onError={event => { event.currentTarget.hidden = true; }} /> : null}
               {trailer.durationSeconds ? <em>{duration(trailer.durationSeconds)}</em> : null}
             </span>
             <strong>{trailer.title}</strong>

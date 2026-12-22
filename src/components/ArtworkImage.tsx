@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   INSTANT_REVEAL_MS,
   isNavigating,
@@ -9,6 +9,7 @@ import {
   onScrollSettled,
   thumbhashToDataURL,
 } from "../core/artwork";
+import { releaseWhenRemoved } from "../core/lazyImage";
 
 /** How far past the screen edge (px) a card still counts as near enough to load on the TV. */
 const NEAR_X = 520;
@@ -70,7 +71,12 @@ export function ArtworkImage({ url, thumbhash, kind, className, hideImage, onErr
   const [presented, setPresented] = useState(false);
   const [instant, setInstant] = useState(false);
   const requestedAtRef = useRef(0);
-  const imgRef = useRef<HTMLImageElement>(null);
+  const imgRef = useRef<HTMLImageElement | null>(null);
+  const attachImage = useCallback((image: HTMLImageElement | null) => {
+    imgRef.current = image;
+    const release = releaseWhenRemoved(image);
+    return () => { imgRef.current = null; release?.(); };
+  }, []);
   const wrapRef = useRef<HTMLDivElement>(null);
   const loadedRef = useRef(false);
   // TV: the file is requested only for cards near the screen, and only while the remote is quiet.
@@ -169,7 +175,7 @@ export function ArtworkImage({ url, thumbhash, kind, className, hideImage, onErr
       {failedArtwork ? <DefaultArtwork kind={kind} /> : null}
       {showCover ? (
         <img
-          ref={imgRef}
+          ref={attachImage}
           className={
             `artwork-full${hideImage ? " spoiler-hidden-image" : ""}` +
             `${presented ? (instant ? " artwork-instant" : " artwork-revealed") : " artwork-hidden"}`
