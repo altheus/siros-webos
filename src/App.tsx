@@ -767,6 +767,36 @@ export default function App() {
     setRoute({ name: "main" });
   }, []);
 
+  /**
+   * A phone's setup session ended (#181). One account signs in as from any other sign-in
+   * screen. Several end on Change Account with the first one open, so Back leads to its
+   * profile picker (Android's pairedSessionDestination).
+   */
+  function finishPhoneSetup(accounts: Session[]) {
+    const [first] = accounts;
+    if (accounts.length < 2) {
+      login(first);
+      return;
+    }
+    accounts.forEach(account => resumeHomeRails(account.serverUrl, account.userId));
+    setSectionBrowse(null);
+    setBrowseDetail(null);
+    setPersonalCollection(null);
+    setCollectionReturn(null);
+    setSelectedLibraryId(null);
+    accountsReturn.current = first;
+    viaAccounts.current = false;
+    launchSelectionRequired = true;
+    setSignedOutOf("");
+    setServerUrl(first.serverUrl);
+    setProfileHydrated(false);
+    setNavigationRestored(false);
+    setLibrariesLoaded(false);
+    setSection("home");
+    setRoute({ name: "main" });
+    setAuthRoute("change-account");
+  }
+
   function chooseServer(url: string) {
     const entry = serverRegistry.upsert(effectiveServerUrl(url));
     setServerUrl(entry.url);
@@ -1146,7 +1176,7 @@ export default function App() {
         <PhoneSetupScreen
           notice={signedOutNotice}
           manualLabel={savedServer ? "Sign in with a code" : "Enter server address"}
-          onPaired={login}
+          onPaired={finishPhoneSetup}
           onManual={() => setAuthRoute(savedServer ? "device-login" : "server-setup")}
         />
       );
