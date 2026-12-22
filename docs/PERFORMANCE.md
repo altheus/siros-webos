@@ -2,7 +2,7 @@
 
 How Hopper's speed is measured on a real LG TV, what the measurements found, and the rules that came out of them. Read this before changing how Home renders or how the player starts.
 
-All numbers are from one TV: LG, webOS 22 (Chrome 87), 4 cores, 1 GB reported device memory, 1920x1080 render resolution. A desktop browser cannot stand in for it. Slowing a desktop CPU 150 times did not reproduce the TV's behaviour, because Chrome 89 and later composite things that Chrome 87 paints on the main thread.
+Unless a section says otherwise, all numbers are from one TV: LG, webOS 22 (Chrome 87), 4 cores, 1 GB reported device memory, 1920x1080 render resolution. A desktop browser cannot stand in for it. Slowing a desktop CPU 150 times did not reproduce the TV's behaviour, because Chrome 89 and later composite things that Chrome 87 paints on the main thread.
 
 ## How to measure
 
@@ -85,6 +85,22 @@ LG 50UQ9000PSD (webOS 22), 2026-12-20, a development build of `main` after 1.2.6
 
   Tried on the TV and no faster: giving the rows' strips no layer of their own, removing the band's mask, hiding only the posters' images, and square cards with no background. Spacing the presses 170 ms apart helped a little (about 9 to 15 frames a second, before the second and third changes) but halves how fast focus travels.
 - **Held keys go inside the page on a TV.** Sent with the inspector's `Input.dispatchKeyEvent` every 80 ms, webOS 22 stopped answering after a few repeats and the connection stalled, so the script now dispatches held keys in the page there (single presses still go through `Input`). The held-key numbers above were taken that way.
+
+### webOS 6
+
+LG OLED65C1PTB (webOS 6.5.3, Chrome 79), 2026-12-22, `main` after 1.4.0 RC 2 with #256's layout fixes, a wired home network, the same server. One run of the defaults with two direct-play films and one over HLS.
+
+| Measure | Median (runs) | Budget |
+| --- | --- | --- |
+| Cold launch to a usable Home | 4.7 s (4.6 to 4.8 s) | 7.0 s |
+| OK on a Home card to its page drawn | 0.21 s; the first page after a launch took 2.7 s | 0.5 s |
+| Back from a title's page to Home | 0.50 s (0.45 to 0.64 s) | 1.0 s |
+| Play to first frame, direct play | 2.7 s (2.4 and 3.0 s) | 4.0 s |
+| Play to first frame, HLS | 2.4 s (one run) | 5.0 s |
+| Seek, direct play | 1.5 s (1.5 to 1.8 s) | 3.5 s |
+| Seek, HLS | 3.5 s (2.5 and 4.4 s) | 8.0 s |
+| Held Down on Home, dropped frames per second | 17.6 (15.6 to 18.9) | 40 |
+| Held Right along a row, dropped frames per second | 19.3 (18.2 to 21.1) | 25 |
 
 ### HLS seeks
 

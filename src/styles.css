@@ -2447,7 +2447,8 @@ textarea:hover:not(:focus) {
 .home-featured-overview {
   display: -webkit-box;
   max-width: min(46vw, 880px);
-  margin: 6px 0 0;
+  /* Padding on a div, not a paragraph's margin: webOS 6's stand-in for flex gap is a margin here. */
+  padding-top: 6px;
   overflow: hidden;
   color: var(--foreground);
   opacity: .9;
@@ -5433,6 +5434,14 @@ html[data-poster-size="large"] .rail-track.wide-rail { grid-auto-columns: clamp(
   .detail-trailer-art::before,
   .player-on-deck-art::before { padding-top: 56.25%; }
   .detail-trailer-art { position: relative; display: block; }
+  /* The poster leaves the flow, so it fills the box the ::before gives it. */
+  .request-card-art { position: relative; display: block; }
+  .request-card-art::before { content: ""; display: block; padding-top: 150%; }
+  .request-card-art img { position: absolute; top: 0; left: 0; }
+  .request-card-art span { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); }
+  /* The player places the video over this pane, so it needs its height: 9/16 of its width. */
+  .player-next-up-pane { height: calc(((100vw - 480px) / 5 * 2 + 40px) * .5625); }
+  .qr-placeholder { height: min(360px, 28vw); }
 }
 
 /* Focus: a crisp ring plus a small lift. No blurred glow or drop shadow. */
@@ -5839,8 +5848,7 @@ html[data-poster-size="large"] .rail-track.wide-rail { grid-auto-columns: clamp(
   cursor: pointer;
 }
 
-.rating-stars:focus,
-.rating-stars:focus-visible {
+.rating-stars:focus {
   outline: none;
   border-color: var(--ring);
   background: rgba(255, 255, 255, .12);
