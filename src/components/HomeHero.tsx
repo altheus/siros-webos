@@ -507,7 +507,7 @@ function FeaturedCopy({
         )}
         {resumable ? <ResumeProgress position={position} duration={duration} /> : null}
       </div>
-      {item.Overview ? <p className="home-featured-overview">{item.Overview}</p> : null}
+      {item.Overview ? <div className="home-featured-overview">{item.Overview}</div> : null}
     </div>
   );
 }
