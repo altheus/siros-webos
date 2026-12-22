@@ -8,6 +8,7 @@ import { noteCadence, notePlan, notePlaybackEvent } from "../core/playbackSummar
 import { frameRateLabel, nextCadence, NO_CADENCE, type Cadence } from "../core/frameRate";
 import { nextSeekStep, type SeekStep } from "../core/seekLanding";
 import { decideSeek, mountedFileRange } from "../core/seekPolicy";
+import { NEW_STREAM_RULE, SkipWatch } from "../core/skipWatch";
 import { allowDirectPlay, invalidateWatchDetail, pinMediaFile, PlaybackRefused, serverPlaybackFeatures, isAudioOnlyFile, pickedQualityCap, pickedQualityOf, startCapKbps, type PickedQuality, recoveryFeatureOn, planSummaryDiagnostics, reportPlanSummary, type ReportedPlan, degradationCodes, elementAudioTrack, playingFileId, playingVersion, syncProgress, isDirectPlay, allowDolbyAudio, playbackServerEnd, playbackServerEndNotice, setBufferingQualityMode, selectPlaybackVersion, getMarkers, isDolbyAudio, getTrickplay, getWatchDetail, prefetchWatchDetail, playbackUrl, replanPlaybackV3, reportProgress, saveAudioPreference, startPlaybackV3, startQuality, stopPlayback, stopPlaybackKeepalive, type AudioTrack, type FileMarkers, subtitleUnplayable, type PlaybackChoices, type PlaybackFailure, type PlaybackPlan, type Quality, type SubtitleInventory, type Trickplay, type WatchDetail } from "../api/playback";
 import { autoSubtitleIndex, saveSubtitlePreference, subtitlePreferencesReady } from "../api/subtitlePreference";
 import { refusedForSubtitle } from "../core/autoSubtitle";
@@ -65,6 +66,8 @@ const PLAY_THROUGH_SEEK_SECONDS = 3;
 const MAX_OUTAGE_RESTARTS = 3;
 /** Stream failures closer together than this count as the same problem (see recoverStream). */
 const STREAM_FAILURE_WINDOW_MS = 60000;
+/** How often a skip still on its way is checked (see checkSkip). */
+const SKIP_CHECK_MS = 250;
 
 /** `url` with one query parameter added (or replaced). */
 function withQueryParam(url: string, name: string, value: string) {
@@ -593,6 +596,8 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
   const pausedBeforeStart = useRef(false);
   /** A seek in a direct-played file that may need stepping forward when it lands short (#351). */
   const seekStep = useRef<SeekStep | null>(null);
+  /** A skip through the TV's own HLS player that hasn't played again yet (#416, src/core/skipWatch). */
+  const skipWatch = useRef<{ watch: SkipWatch; target: number; metadataAt: number | null } | null>(null);
   const clearPendingSeek = useCallback(() => {
     pendingSeekTarget.current = null;
     if (pendingSeekTimer.current) window.clearTimeout(pendingSeekTimer.current);
@@ -662,6 +667,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     }
     tvHlsPlayer.current = false;
     seekStep.current = null;
+    skipWatch.current = null;
     startingAt.current = next.plan.timeline.timeline_offset_seconds + next.plan.timeline.player_start_seconds;
     reportedPlans.current.set(next.planAttemptId, { playbackAttemptId: next.playbackAttemptId, sessionId: next.plan.session_id, planId: next.plan.plan_id, planAttemptId: next.planAttemptId, planAttemptKey: next.plan.plan_attempt_key });
     bufferQuality.adopt(next.plan, next.planAttemptId, qualityRef.current, bufferingInitiated.current, replacesPlaying);
@@ -739,7 +745,10 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
         setHud(true);
         return;
       }
-      void video.play().catch(() => setHud(true));
+      void video.play().catch(reason => {
+        clientDiagnostic("the TV did not play a new stream", { reason: reason instanceof Error ? reason.name : String(reason), paused: video.paused });
+        setHud(true);
+      });
     };
     // The TV's own player loads the stream; beginNative plays it once it reports its metadata.
     const awaitStart = () => {
@@ -882,6 +891,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     const active = stateRef.current;
     if (!active || closedSessions.current.has(active.plan.session_id)) return Promise.resolve();
     closedSessions.current.add(active.plan.session_id);
+    skipWatch.current = null;
     // The playing plan ends here: a restart (same title) keeps the controller's per-title state.
     bufferQuality.controller.onNewAttempt();
     localStorage.removeItem(ACTIVE_PLAYBACK_KEY);
@@ -1361,10 +1371,19 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     pendingSeekTimer.current = window.setTimeout(clearPendingSeek, 6000);
     const generation = ++seekGeneration.current;
     pendingSeekTarget.current = target;
+    skipWatch.current = null;
     if (decision.kind === "reanchor") {
       setBusy(true);
+      const askedAt = performance.now();
       void replanPlaybackV3(session, active, "seek_reanchor", target, qualityRef.current, active.plan.selected_tracks)
-        .then(next => { if (generation === seekGeneration.current) installPlan(next); })
+        .then(next => {
+          if (generation !== seekGeneration.current) return;
+          installPlan(next);
+          const now = performance.now();
+          clientDiagnostic("skip: Silo opened a new stream", { target, answeredMs: Math.round(now - askedAt), playerStart: next.plan.timeline.player_start_seconds, tvPlayer: tvHlsPlayer.current });
+          // hls.js reports its own stalls; the TV's player can stand still without a word (#416).
+          if (tvHlsPlayer.current) skipWatch.current = { watch: new SkipWatch(NEW_STREAM_RULE, now), target, metadataAt: null };
+        })
         .catch(reason => {
           onFailed?.();
           if (serverEnded.current(reason)) return;
@@ -2294,6 +2313,50 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     }
     return true;
   };
+
+  // Looks at a skip on its way (#416). One that never plays again is a failed stream like any other:
+  // recoverStream starts it again at the target, through hls.js. That can't loop, because this
+  // watches the TV's own player only, and the rest of this player session then plays through hls.js.
+  const checkSkip = useRef<() => void>(() => undefined);
+  checkSkip.current = () => {
+    const skip = skipWatch.current;
+    const video = videoRef.current;
+    if (!skip || !video) return;
+    // A restart under way brings its own stream; at the end there is nothing left to play.
+    if (restartId.current || video.ended) { skipWatch.current = null; return; }
+    const now = performance.now();
+    if (skip.metadataAt == null && !awaitingStart.current) skip.metadataAt = now;
+    const room = partyRef.current ? currentParty()?.room : null;
+    const partyHolds = partyRef.current != null && !(room?.playbackState === "playing" && !room.isPaused);
+    const bufferedEnd = video.buffered.length ? video.buffered.end(video.buffered.length - 1) : null;
+    const outcome = skip.watch.sample({
+      nowMs: now,
+      currentTime: video.currentTime,
+      bufferedEnd,
+      expected: !viewerPaused() && !partyHolds && !outageWait.current && connectionStatus() !== "unreachable"
+    });
+    if (!outcome) return;
+    skipWatch.current = null;
+    const offset = stateRef.current?.plan.timeline.timeline_offset_seconds ?? 0;
+    if (outcome.kind === "moved") {
+      clientDiagnostic("skip: playing again", { target: skip.target, afterMs: outcome.afterMs, landed: outcome.landed + offset });
+      return;
+    }
+    clientDiagnostic("skip: never played again", { target: skip.target, reason: outcome.reason, afterMs: outcome.afterMs, sinceMetadataMs: skip.metadataAt == null ? null : Math.round(now - skip.metadataAt), currentTime: video.currentTime, bufferedEnd, readyState: video.readyState, networkState: video.networkState, seeking: video.seeking });
+    restartSkip(skip.target, outcome.reason);
+  };
+  useEffect(() => {
+    const timer = window.setInterval(() => checkSkip.current(), SKIP_CHECK_MS);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  /** Starts the stream again at a skip's target, wherever the standing player says it is. */
+  function restartSkip(target: number, reason: string) {
+    if (pendingSeekTimer.current) window.clearTimeout(pendingSeekTimer.current);
+    pendingSeekTimer.current = window.setTimeout(clearPendingSeek, 6000);
+    pendingSeekTarget.current = target;
+    recoverStream.current({ classification: "player_failure", message: `a skip never played again (${reason})` });
+  }
 
   function handleMediaError() {
     const video = videoRef.current;

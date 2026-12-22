@@ -1,0 +1,47 @@
+import { describe, expect, it } from "vitest";
+import { NEW_STREAM_RULE, SkipWatch, type SkipOutcome, type SkipSample } from "./skipWatch";
+
+/** Samples every 250 ms until there is an outcome or `seconds` have passed. */
+function run(seconds: number, at: (second: number) => Partial<SkipSample>, watch = new SkipWatch(NEW_STREAM_RULE, 0)): SkipOutcome | null {
+  for (let ms = 250; ms <= seconds * 1000; ms += 250) {
+    const outcome = watch.sample({ nowMs: ms, currentTime: 0, bufferedEnd: null, expected: true, ...at(ms / 1000) });
+    if (outcome) return outcome;
+  }
+  return null;
+}
+
+describe("SkipWatch", () => {
+  it("reports when the position began to move, and from where", () => {
+    expect(run(30, s => ({ bufferedEnd: 8, currentTime: Math.max(0, s - 3) }))).toEqual({ kind: "moved", afterMs: 3000, landed: 0 });
+  });
+  it("calls a stream that opened and never moved stuck", () => {
+    expect(run(30, s => ({ bufferedEnd: s < 3 ? null : 6 }))).toEqual({ kind: "stuck", reason: "standing", afterMs: 12000 });
+  });
+  it("doesn't take a standing player's jitter for playback", () => {
+    expect(run(30, s => ({ bufferedEnd: 6, currentTime: 5 + (s * 4 % 2 ? 0.3 : 0) }))).toMatchObject({ kind: "stuck" });
+  });
+  it("waits longer for a stream that shows nothing at all", () => {
+    expect(run(19.5, () => ({}))).toBeNull();
+    expect(run(30, () => ({}))).toEqual({ kind: "stuck", reason: "nothing-buffered", afterMs: 20000 });
+  });
+  it("leaves a slow link alone while its buffer grows", () => {
+    // 0.15 s of video arriving a second, far below what playback needs.
+    expect(run(60, s => ({ bufferedEnd: 0.5 + Math.floor(s / 4) * 0.6 }))).toBeNull();
+  });
+  it("doesn't wait on a growing buffer that already holds plenty", () => {
+    expect(run(30, s => ({ bufferedEnd: s * 2 }))).toEqual({ kind: "stuck", reason: "standing", afterMs: 12000 });
+  });
+  it("never fires while playback isn't expected, and starts over after", () => {
+    expect(run(120, () => ({ bufferedEnd: 20, expected: false }))).toBeNull();
+    expect(run(60, s => ({ bufferedEnd: 20, expected: s < 10 || s >= 30 }))).toEqual({ kind: "stuck", reason: "standing", afterMs: 41750 });
+  });
+  it("doesn't count a frozen page as standing video", () => {
+    const watch = new SkipWatch(NEW_STREAM_RULE, 0);
+    expect(watch.sample({ nowMs: 250, currentTime: 0, bufferedEnd: 6, expected: true })).toBeNull();
+    expect(watch.sample({ nowMs: 15000, currentTime: 0, bufferedEnd: 6, expected: true })).toBeNull();
+  });
+  it("doesn't take the seek itself for playback, and reports the keyframe it fell back to", () => {
+    // The old position, then the target, then playback from the keyframe before it.
+    expect(run(30, s => ({ bufferedEnd: 60, currentTime: s < 1 ? 10 : s < 2 ? 40 : 36 + (s - 2) }))).toEqual({ kind: "moved", afterMs: 2000, landed: 36 });
+  });
+});
