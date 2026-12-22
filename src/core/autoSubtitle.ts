@@ -58,8 +58,11 @@ export function subtitleLanguageKey(language: string | null | undefined): string
   return !primary || primary === "und" ? null : ISO_639_1.get(primary) ?? primary;
 }
 
-const isHearingImpaired = (track: AutoSubtitleCandidate) =>
-  Boolean(track.hearingImpaired) || /closed caption|hearing[ -]impaired|(^|[^a-z0-9])(cc|sdh)([^a-z0-9]|$)/i.test(track.title ?? "");
+/** By the flag or the name: many tracks say SDH only in their title. */
+const hearingImpaired = (flag: boolean | undefined, name: string | null | undefined) =>
+  Boolean(flag) || /closed caption|hearing[ -]impaired|(^|[^a-z0-9])(cc|sdh)([^a-z0-9]|$)/i.test(name ?? "");
+const isHearingImpaired = (track: AutoSubtitleCandidate) => hearingImpaired(track.hearingImpaired, track.title);
+const signatureHearingImpaired = (signature: SubtitleTrackSignature) => hearingImpaired(signature.hearing_impaired, signature.label);
 
 /** A word starting with "comment", but not the French "comment" ("how"), which starts many file names. */
 const namesCommentary = (label: string | null | undefined) => /(^|[^a-z0-9])comment[a-z]/i.test(label ?? "");
@@ -96,13 +99,13 @@ function matchesSignature(track: AutoSubtitleCandidate, signature: SubtitleTrack
     && norm(signature.codec) === norm(track.codec)
     && (!norm(signature.label) || norm(signature.label) === norm(track.title))
     && Boolean(signature.forced) === Boolean(track.forced)
-    && Boolean(signature.hearing_impaired) === isHearingImpaired(track);
+    && signatureHearingImpaired(signature) === isHearingImpaired(track);
 }
 
 function signatureScore(track: AutoSubtitleCandidate, signature: SubtitleTrackSignature) {
   return (norm(signature.source) === norm(track.source) ? 4 : 0)
     + (Boolean(signature.forced) === Boolean(track.forced) ? 2 : 0)
-    + (Boolean(signature.hearing_impaired) === isHearingImpaired(track) ? 2 : 0)
+    + (signatureHearingImpaired(signature) === isHearingImpaired(track) ? 2 : 0)
     + (norm(signature.codec) === norm(track.codec) ? 1 : 0)
     + (norm(signature.label) === norm(track.title) ? 1 : 0);
 }

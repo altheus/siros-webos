@@ -770,6 +770,8 @@ export function SettingsScreen({
     if (definition.key === "playback.preferred_quality") void loadPreferredResolution(session);
     // Every video start sends Maximum Bitrate as its cap (#330).
     if (definition.key === "playback.max_bitrate_kbps") void loadSavedBitrateCap(session);
+    // /watch names the audio that will play, which Auto's subtitle pick goes by (#422).
+    if (definition.key === AUDIO_LANGUAGE_KEY) invalidateWatchDetail();
     return saved;
   }
 
@@ -807,6 +809,7 @@ export function SettingsScreen({
     bumpWrite(key);
     try {
       await clearScopedSetting(session, key, "profile_device");
+      if (key === AUDIO_LANGUAGE_KEY) invalidateWatchDetail();
       await refreshPlaybackValue(key);
       return true;
     } catch (reason) {
@@ -854,6 +857,7 @@ export function SettingsScreen({
         // before deciding there is nothing to clear, or the reset would report success over it.
         const source = sources.has(definition.key) ? sources.get(definition.key) : (await getEffectiveSettings(session, [definition.key])).get(definition.key)?.source;
         if (source === "profile_device" || source === "device") await clearScopedSetting(session, definition.key, "profile_device");
+        if (definition.key === AUDIO_LANGUAGE_KEY) invalidateWatchDetail();
       }
       const effective = await getEffectiveSettings(session, allKeys);
       const resolved = new Map(Array.from(effective.entries()).map(([key, entry]) => [key, entry.value]));

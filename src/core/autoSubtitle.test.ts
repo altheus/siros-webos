@@ -28,6 +28,15 @@ describe("Auto's subtitle pick (#422)", () => {
     expect(pick("Director commentary")).toBe("Commentary with the director");
   });
 
+  it("finds a remembered track whose title alone says SDH", () => {
+    const tracks = [track("eng", { title: "English" }), track("eng", { title: "English (SDH)" })];
+    for (const hearing_impaired of [false, true]) {
+      expect(at(tracks, { signature: { source: "embedded", language: "eng", codec: "subrip", label: "English (SDH)", hearing_impaired } })).toBe(1);
+      // Another codec in this episode, so only the score can find it.
+      expect(at(tracks, { signature: { source: "embedded", language: "eng", codec: "ass", label: "SDH", hearing_impaired } })).toBe(1);
+    }
+  });
+
   it("doesn't take the French word comment for a commentary", () => {
     expect(catalog([
       track("fre", { title: "Comment tuer son boss.fr", external: true }),

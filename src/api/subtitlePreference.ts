@@ -22,10 +22,18 @@ const preferences = new Map<string, SubtitlePreferences>();
 /** The last read sent for each profile, and the last one whose answer is in `preferences`. */
 const reads = new Map<string, number>();
 const answered = new Map<string, number>();
+/** The newest read still on its way for each profile. */
+const pending = new Map<string, Promise<void>>();
 
 /** Read the profile's subtitle settings for this TV, e.g. after Settings changes one. A failed read keeps the last. */
-export async function loadSubtitlePreferences(session: Session) {
+export function loadSubtitlePreferences(session: Session): Promise<void> {
   const key = profileKey(session);
+  const done: Promise<void> = readSubtitlePreferences(session, key).then(() => { if (pending.get(key) === done) pending.delete(key); });
+  pending.set(key, done);
+  return done;
+}
+
+async function readSubtitlePreferences(session: Session, key: string) {
   const read = (reads.get(key) ?? 0) + 1;
   reads.set(key, read);
   try {
@@ -44,28 +52,40 @@ const PREFERENCES_WAIT_MS = 1000;
 
 /**
  * Resolves once the profile's subtitle settings are known, or after a second. They are read at
- * launch, so this waits only for a borrowed profile, whose read goes out beside `/watch`, or
- * after a failed read.
+ * launch, so this waits only for a read still on its way (Settings has just changed one), for a
+ * borrowed profile, whose read goes out beside `/watch`, or after a failed read.
  */
 export function subtitlePreferencesReady(session: Session): Promise<void> {
-  if (!session.temporary && preferences.has(profileKey(session))) return Promise.resolve();
-  return Promise.race([loadSubtitlePreferences(session), new Promise<void>(resolve => { setTimeout(resolve, PREFERENCES_WAIT_MS); })]);
+  const key = profileKey(session);
+  const reading = pending.get(key);
+  if (!reading && !session.temporary && preferences.has(key)) return Promise.resolve();
+  return Promise.race([reading ?? loadSubtitlePreferences(session), new Promise<void>(resolve => { setTimeout(resolve, PREFERENCES_WAIT_MS); })]);
 }
 
 /**
  * Choices made on this TV that a `/watch` answer may be too old to show: one read before the save
- * landed still describes the previous choice. `choice` null is Auto.
+ * landed still describes the previous choice. `choice` null is Auto. `previous` is the one it
+ * replaced, which stands again if this one can't be saved.
  */
-type SeriesChoice = { choice: { language: string; mode: string; signature: SubtitleTrackSignature | null } | null; savedAt?: number };
+type SeriesChoice = { choice: { language: string; mode: string; signature: SubtitleTrackSignature | null } | null; savedAt?: number; failed?: boolean; previous?: SeriesChoice };
 const seriesChoices = new Map<string, SeriesChoice>();
 
 function saveSeriesChoice(session: Session, seriesId: string, choice: SeriesChoice["choice"], save: Promise<void>) {
   const key = `${profileKey(session)}|${seriesId}`;
-  const entry: SeriesChoice = { choice };
+  const entry: SeriesChoice = { choice, previous: seriesChoices.get(key) };
   seriesChoices.set(key, entry);
   return save.then(
-    () => { entry.savedAt = performance.now(); },
-    reason => { if (seriesChoices.get(key) === entry) seriesChoices.delete(key); throw reason; }
+    () => { entry.savedAt = performance.now(); entry.previous = undefined; },
+    reason => {
+      entry.failed = true;
+      if (seriesChoices.get(key) === entry) {
+        let standing = entry.previous;
+        while (standing?.failed) standing = standing.previous;
+        if (standing) seriesChoices.set(key, standing);
+        else seriesChoices.delete(key);
+      }
+      throw reason;
+    }
   );
 }
 
@@ -74,7 +94,7 @@ function subtitleContext(session: Session, detail: WatchDetail): Omit<AutoSubtit
   const own = preferences.get(profileKey(session));
   const saved = seriesChoices.get(`${profileKey(session)}|${detail.series_id || detail.content_id}`);
   const newer = saved && (saved.savedAt == null || detail.readAt == null || detail.readAt <= saved.savedAt) ? saved : undefined;
-  if (!own && !newer?.choice && !detail.effective_subtitle_mode?.trim() && detail.effective_subtitle_language == null) return null;
+  if (!own && !newer?.choice && !detail.effective_subtitle_mode?.trim() && detail.effective_subtitle_language == null && detail.effective_show_forced_subtitles !== true) return null;
   const automatic = newer?.choice === null;
   // An empty language from /watch is the contract's None, and stays one: only a missing field falls
   // through to the profile's settings. (Android TV reads both as not set.) A chosen track with no
@@ -102,9 +122,12 @@ export function autoSubtitleIndex(session: Session, detail: WatchDetail, version
 
 const prefsPath = (seriesId: string) => `/subtitle-prefs/${encodeURIComponent(seriesId)}`;
 
-/** Remembers a title page's pick for the series (or the movie); no track is Off. */
+/**
+ * Remembers a title page's pick for the series (or the movie); no track is Off. The label is the title,
+ * else the embedded one, as the server labels the track in a session and the web client saves it.
+ */
 export function saveSubtitleChoice(session: Session, seriesId: string, track: SubtitleTrack | undefined, index: number) {
-  const signature = track ? { source: track.source ?? (track.external ? "external" : "embedded"), language: serverLanguageTag(track.language) || null, codec: track.codec?.trim() || null, label: track.title?.trim() || null, forced: track.forced ?? false, hearing_impaired: track.hearing_impaired ?? false } : null;
+  const signature = track ? { source: track.source ?? (track.external ? "external" : "embedded"), language: serverLanguageTag(track.language) || null, codec: track.codec?.trim() || null, label: track.title?.trim() || track.embedded_title?.trim() || null, forced: track.forced ?? false, hearing_impaired: track.hearing_impaired ?? false } : null;
   const language = track ? serverLanguageTag(track.language) : "";
   const mode = track ? "always" : "off";
   return saveSeriesChoice(session, seriesId, { language, mode, signature }, requestV2<void>(session, prefsPath(seriesId), { method: "PUT", body: JSON.stringify({ subtitle_language: language, subtitle_track_index: track ? Math.max(0, index) : -1, external_subtitle_path: "", subtitle_mode: mode, track_signature: signature }) }));

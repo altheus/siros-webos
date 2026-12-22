@@ -90,6 +90,39 @@ describe("what Auto's subtitle pick reads (#422)", () => {
     expect(autoSubtitleIndex(session, detail, version)).toBe(0);
   });
 
+  it("waits for a read Settings has just started, and only then", async () => {
+    setting("fr", "always");
+    await loadSubtitlePreferences(session);
+    let settled = false;
+    let answer!: (value: unknown) => void;
+    requestV2.mockImplementationOnce(() => new Promise(done => { answer = done; }));
+    void loadSubtitlePreferences(session);
+    requestV2.mockClear();
+    const ready = subtitlePreferencesReady(session).then(() => { settled = true; });
+    await new Promise(resolve => setTimeout(resolve, 5));
+    expect(settled).toBe(false);
+    answer({ items: [{ key: "playback.subtitle_language", value: "en" }, { key: "playback.subtitle_mode", value: "always" }] });
+    await ready;
+    expect(autoSubtitleIndex(session, await watch(), version)).toBe(0);
+    requestV2.mockClear();
+    await subtitlePreferencesReady(session);
+    expect(requestV2).not.toHaveBeenCalled();
+    // A failed read lets go too.
+    requestV2.mockImplementationOnce(async () => { throw new Error("503"); });
+    void loadSubtitlePreferences(session);
+    await subtitlePreferencesReady(session);
+    await subtitlePreferencesReady(session);
+    expect(requestV2).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows a forced track where /watch knows only that they are on", async () => {
+    const file = { ...version, subtitle_tracks: [english, { ...english, forced: true }] };
+    answers.watch = { effective_show_forced_subtitles: true };
+    expect(autoSubtitleIndex(session, await watch(), file)).toBe(1);
+    answers.watch = { effective_show_forced_subtitles: false };
+    expect(autoSubtitleIndex(session, await watch(), file)).toBeUndefined();
+  });
+
   it("reads a borrowed profile's own settings", async () => {
     setting("en", "always");
     await loadSubtitlePreferences(session);
@@ -150,6 +183,27 @@ describe("a choice made on this TV", () => {
     expect(autoSubtitleIndex(session, detail, version)).toBe(-1);
     await expect(saved).rejects.toThrow("500");
     expect(autoSubtitleIndex(session, detail, version)).toBe(2);
+  });
+
+  it("gives way to the last one saved when a later one is refused", async () => {
+    const detail = await watch();
+    await saveSubtitleChoice(session, "s1", sdh, 1);
+    const refuse = () => requestV2.mockImplementationOnce(async () => { throw new Error("500"); });
+    refuse();
+    const off = saveSubtitleChoice(session, "s1", undefined, -1);
+    refuse();
+    const auto = clearSubtitleChoice(session, "s1");
+    await expect(off).rejects.toThrow("500");
+    await expect(auto).rejects.toThrow("500");
+    expect(autoSubtitleIndex(session, detail, version)).toBe(1);
+  });
+
+  it("tells tracks apart by their embedded title", async () => {
+    const file = { ...version, subtitle_tracks: [{ codec: "subrip", language: "en", embedded_title: "Signs" }, { codec: "subrip", language: "en", embedded_title: "Dialogue" }] };
+    const detail = await watch();
+    await saveSubtitleChoice(session, "s1", file.subtitle_tracks[1], 1);
+    expect(JSON.parse(requestV2.mock.calls[1][2]!.body!).track_signature.label).toBe("Dialogue");
+    expect(autoSubtitleIndex(session, detail, file)).toBe(1);
   });
 
   it("is deleted by Auto, which goes back to the profile's settings", async () => {

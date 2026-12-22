@@ -248,7 +248,7 @@ export function PlaybackOptionsDialog({ session, detail, choices, onChange, onCl
   session: Session;
   detail: WatchDetail | null;
   choices: PlaybackChoices;
-  onChange: (next: PlaybackChoices) => void;
+  onChange: (next: PlaybackChoices | ((current: PlaybackChoices) => PlaybackChoices)) => void;
   onClose: () => void;
 }) {
   const firstRef = useRef<HTMLButtonElement>(null);
@@ -301,7 +301,8 @@ export function PlaybackOptionsDialog({ session, detail, choices, onChange, onCl
       const saved = pick.subtitleOff ? saveSubtitleChoice(session, seriesKey, undefined, -1)
         : track && pick.subtitleIndex != null ? saveSubtitleChoice(session, seriesKey, track, pick.subtitleIndex)
         : clearSubtitleChoice(session, seriesKey);
-      void saved.catch(() => undefined);
+      // Not saved: the earlier choice stands again, so the summary behind this has to be drawn again.
+      void saved.catch(() => onChange(current => ({ ...current })));
     }
     onChange({ ...choices, ...pick });
   }
