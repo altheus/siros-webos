@@ -314,9 +314,18 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
   partyLobbyRef.current = partyLobby;
   /** The key of a press that began while the lobby showed, so its key-up never reaches the player. */
   const lobbyPress = useRef<string | null>(null);
+  /**
+   * The key of a press that began while the player was open. OK acts on its key-up, and the press on
+   * Play that opened the player is often still down when it mounts: its release isn't a press here.
+   */
+  const pressBegan = useRef<string | null>(null);
   useEffect(() => {
     // Capture phase, ahead of spatial navigation, whose keydown may close the lobby.
-    const onKeyDown = (event: KeyboardEvent) => { if (partyLobbyRef.current && !event.repeat) lobbyPress.current = event.key; };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.repeat) return;
+      pressBegan.current = event.key;
+      if (partyLobbyRef.current) lobbyPress.current = event.key;
+    };
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);
   }, []);
@@ -2588,6 +2597,12 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     };
 
     const onKeyUp = (event: KeyboardEvent) => {
+      const beganHere = pressBegan.current === event.key;
+      if (beganHere) pressBegan.current = null;
+      if (!beganHere && (event.key === "Enter" || event.key === "OK" || event.key === " ")) {
+        event.preventDefault(); event.stopPropagation();
+        return;
+      }
       // A press that began in the Watch Party lobby ends there, even when its keydown closed it.
       if (lobbyPress.current === event.key) {
         lobbyPress.current = null;
