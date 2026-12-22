@@ -1,7 +1,7 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { errorStatus, watchPartyUsable } from "../api/watchParty";
 import { showAppNotice } from "../core/appNotice";
-import { currentParty, hostParty, knownCapabilities, partyCapabilities, stageTitle, subscribeParty, watchPartyEnabled } from "../core/watchParty";
+import { currentParty, hostParty, knownCapabilities, partyCapabilities, stageTitle, subscribeParty } from "../core/watchParty";
 import { confirmedLobby, managedBySelf, partyErrorText } from "../core/watchPartyLobby";
 import type { Session, SiloItem } from "../types";
 
@@ -20,7 +20,7 @@ export function WatchPartyMoreRow({ session, item, onOpenParty }: {
   const party = useSyncExternalStore(subscribeParty, currentParty);
   const [caps, setCaps] = useState(() => knownCapabilities(session));
   const [busy, setBusy] = useState(false);
-  const enabled = watchPartyEnabled() && !!item && (item.Type === "Movie" || item.Type === "Episode");
+  const enabled = !!item && (item.Type === "Movie" || item.Type === "Episode");
 
   useEffect(() => {
     if (!enabled || caps) return;

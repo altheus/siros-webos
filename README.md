@@ -76,6 +76,7 @@ Hopper is an independent, community-built client. It is not affiliated with or e
 - MP4 and MKV files the TV can open (H.264 or HEVC, HDR10 and HDR10+ included, with AAC, Dolby Digital or Dolby Digital Plus audio) play directly, so the server only sends the file. DTS audio plays directly too where the TV reports that it can play it. Other audio such as TrueHD, or an image subtitle, plays over HLS. Choosing another audio track in a file that plays directly switches at once, with no new stream, when the TV can decode that track.
 - On a slow connection, quality lowers when playback keeps buffering (or asks first, per the "Lower quality when buffering" setting), with an option to restore it.
 - Subtitle appearance, sync and online search (when the server has a subtitle provider), plus AI subtitle translation where the server supports it. Subtitle brightness can be set separately for SDR, HDR and Dolby Vision on recent Silo servers. Secondary subtitles show a second text track under the main one, for example the original language with a translation.
+- Watch Party: watch a movie or episode together with other people on your Silo server, with play, pause and skips kept in step. Start one from the profile menu or from More on a title's page, share the code, and pick what to watch or let everyone vote. At the end of an episode the party moves on to the next one together. On a slow connection, the TV offers to lower its own quality. The server has to support Watch Party and allow it for your profile.
 - Sleep timer in the player. HDR and Dolby Vision are switched on or off in Settings → Playback → Advanced.
 - Dolby Digital and Dolby Digital Plus audio is sent to the TV untouched, so the TV can pass it to a soundbar or receiver. If the stream fails, playback starts again where it stopped, and the server converts the audio if it fails a second time.
 
@@ -101,7 +102,7 @@ Hopper is an independent, community-built client. It is not affiliated with or e
 - **Connection errors:** the connection-lost and signed-out screens have been tested in a desktop browser only, not yet on a TV.
 - **Audio delay** isn't available. The TV doesn't pass a video's sound to the app, so there is nothing to delay; use the TV's or the sound system's own audio sync setting.
 - **Playback speed** isn't available. The TV ignores speed changes on streamed video, so Hopper doesn't offer it.
-- **Watch Party** isn't available yet. It's being built.
+- **Watch Party** has been tested on one LG TV (webOS 22), alone and with a second device in the party. A party with two LG TVs, and webOS 6, haven't been tried yet.
 
 ## Contributing
 
