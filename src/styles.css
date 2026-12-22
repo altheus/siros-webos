@@ -1917,6 +1917,12 @@ textarea:hover:not(:focus) {
 .player-next-up-line strong { color: #fff; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .player-next-up-overview { margin: 0; color: rgba(255,255,255,.58); font-size: 30.96px; line-height: 41.28px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .player-next-up-actions { display: flex; gap: 40px; align-items: center; }
+/* Keep Watching and Exit Playback: one row when both fit, stacked when they don't (tvOS). Margins, not
+   gap: the flex-gap fallback would indent the second button when they stack. Stacked, .tv-button's
+   margin-top keeps them apart. */
+.player-next-up-secondary { display: flex; flex-wrap: wrap; margin-right: -40px; }
+.player-next-up-secondary .tv-button { margin-right: 40px; }
+.player-next-up-panel .tv-button { flex-shrink: 0; white-space: nowrap; }
 .player-next-up-count { position: relative; display: grid; place-items: center; width: 116px; height: 116px; }
 .player-next-up-count svg { position: absolute; inset: 0; transform: rotate(-90deg); fill: none; stroke-width: 6; stroke-linecap: round; }
 .player-next-up-count .track { stroke: rgba(255,255,255,.12); }
