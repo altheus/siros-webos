@@ -105,7 +105,7 @@ Hopper is an independent, community-built client. It is not affiliated with or e
 
 ## Community
 
-Join the [Hopper Discord server](https://discord.gg/yMeQqrZDQP) for news, help and feature ideas. Every release is posted in #releases, and you can choose to be notified. Please report bugs as [GitHub issues](https://github.com/wjbeckett/hopper-webos/issues) so they don't get lost.
+Join the [Hopper Discord server](https://discord.gg/fS8RGChzRk) for news, help and feature ideas. Every release is posted in #releases, and you can choose to be notified. Please report bugs as [GitHub issues](https://github.com/wjbeckett/hopper-webos/issues) so they don't get lost.
 
 ## Contributing
 
