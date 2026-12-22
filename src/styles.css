@@ -2426,6 +2426,10 @@ textarea:hover:not(:focus) {
   color: rgba(255,255,255,.44);
 }
 
+.home-featured-metadata .hero-rating { color: inherit; }
+.home-featured-metadata .hero-rating-mark { opacity: 1; }
+/* The dots go between the facts, not between a rating's mark and its score. */
+.home-featured-metadata .hero-rating > span + span::before,
 .home-featured-metadata .home-featured-rating + span::before {
   content: none;
   margin: 0;

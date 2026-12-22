@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { displayRatings } from "../api/silo";
-import { formatOneDecimal, runtimeText, seriesEpisodeFacts, titleFacts, titleRatings } from "./heroMetadata";
+import { formatOneDecimal, homeRating, runtimeText, seriesEpisodeFacts, titleFacts, titleRatings } from "./heroMetadata";
 import type { SiloItem } from "../types";
 
 const item = (fields: Partial<SiloItem>): SiloItem => ({ Id: "1", Name: "Title", Type: "Movie", ...fields }) as SiloItem;
@@ -18,6 +18,14 @@ describe("titleRatings", () => {
       { source: "tmdb", name: "TMDB", display: "7.0" }
     ]);
     expect(titleRatings(item({ ImdbRating: 0, TmdbRating: 11 }))).toEqual([]);
+  });
+});
+
+describe("homeRating", () => {
+  it("shows TMDB's score, and IMDb's only without one", () => {
+    expect(homeRating(item({ ImdbRating: 8.2, TmdbRating: 7 }))).toEqual({ source: "tmdb", name: "TMDB", display: "7.0" });
+    expect(homeRating(item({ ImdbRating: 8.2, TmdbRating: 0 }))?.name).toBe("IMDb");
+    expect(homeRating(item({}))).toBeUndefined();
   });
 });
 
