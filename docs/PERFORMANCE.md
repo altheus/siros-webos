@@ -94,6 +94,32 @@ LG 50UQ9000PSD (webOS 22), 2026-12-21, `main` after #364 and #366 (`74e08f0`), t
 - **The new stream's clock starts again near 0,** so the jump a replanned skip reports is read from the seek bar (`aria-valuenow`, the title's own time) rather than the video's clock. The skips landed 30 s on (+28 to +31 s).
 - The same skips through hls.js on a fixed 720p rung (`server_transcode_hls`, E-AC-3 copied) seeked in place: 0.9 s forward and 0.8 s for 10 s back, and 2.7 s for 70 s back, past the 30 s hls.js keeps (#362).
 
+## A long session (#363)
+
+`--soak <minutes>` in `scripts/speed-budget.mjs` opens a title, goes back, plays the next `--play` card for `--watch` seconds with its skips, returns to Home, forces a garbage collection and samples memory, over and over. Held keys are measured at the start and the end. Reload or relaunch the app first, so nothing left from other tests is on the page.
+
+```sh
+TV_HOST=<the TV's address> WEBOS_DEVICE=<name> node scripts/speed-budget.mjs --soak 75 --play 1:3 --play 8:8 --out soak.json
+```
+
+LG 50UQ9000PSD (webOS 22), 2026-12-22, 75 minutes each, about 44 rounds with four films (three direct play, one HLS):
+
+| On Home, after a garbage collection | Start | End, before the fix | End, after the fix |
+| --- | --- | --- | --- |
+| JavaScript memory | 6.2 MB before, 3.7 MB after | 24.5 MB | 6.0 MB |
+| DOM nodes | 6,755 before, 979 after | 147,205 | 1,202 |
+| Event listeners | 2,279 before, 423 after | 44,787 | 538 |
+
+The first session's start is higher because the app had been in use before it.
+
+- **It was a leak, in a straight line:** closed series pages and Home screens held by lazy images that never loaded, and closed players held by a video that was never unloaded. Both are Chrome 87 behaviour; the rules are in `CLAUDE.md`, "webOS runtime gotchas".
+- **Speed didn't fall in 75 minutes, even with the leak.** Direct-play starts took 1.1 to 1.9 s from first to last. Held Down dropped 13.5 frames per second at the start and 11.8 at the end; Held Right 12.4 and 11.9.
+- The TV never closed the app.
+- With the fix, one skip in the HLS film out of 21 didn't resume within 20 s. The first session's HLS skips don't count: a leftover from another test was blocking them.
+- A heap snapshot of the app over the inspector ran the TV out of memory and restarted it. Count nodes with `Performance.getMetrics` instead, and find survivors with `WeakRef`.
+
+Not measured: several episodes in a row through Up Next.
+
 ## Home navigation
 
 Measured per key press, in the 700 ms after it, straight after a cold launch with the CPU profiler on (first table) and with a trace on (second).
