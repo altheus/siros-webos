@@ -115,7 +115,21 @@ jobs:
           GH_TOKEN: ${{ github.token }}
 
       - name: Draft the release
+        # Made with the maintainer's RELEASE_TOKEN, so the draft is theirs: GitHub sends no release
+        # event when a draft written by the workflow's own token is published, and the Announce
+        # workflow needs that event to post a candidate to Discord. A missing token, or one GitHub
+        # refuses (expired or revoked), falls back to the workflow's token with a warning, and the
+        # post then has to be made by hand. See docs/MAINTAINING.md, "Discord".
         run: |
+          GH_TOKEN="$WORKFLOW_TOKEN"
+          if [ -z "$RELEASE_TOKEN" ]; then
+            echo "::warning::RELEASE_TOKEN is not set. The draft is the workflow's, so publishing it won't post to Discord: run Announce release by hand afterwards."
+          elif GH_TOKEN="$RELEASE_TOKEN" gh api "repos/$GITHUB_REPOSITORY" --silent 2>/dev/null; then
+            GH_TOKEN="$RELEASE_TOKEN"
+          else
+            echo "::warning::GitHub refused RELEASE_TOKEN (expired or revoked?). The draft is the workflow's, so publishing it won't post to Discord: run Announce release by hand afterwards, and renew the token (docs/MAINTAINING.md, \"Discord\")."
+          fi
+          export GH_TOKEN
           gh release create "${{ steps.version.outputs.tag }}" \
             --draft \
             --target "$GITHUB_SHA" \
@@ -125,4 +139,5 @@ jobs:
             "${{ steps.package.outputs.ipk }}" release/SHA256SUMS
           echo "Draft: $(gh release view "${{ steps.version.outputs.tag }}" --json url --jq .url)" >> "$GITHUB_STEP_SUMMARY"
         env:
-          GH_TOKEN: ${{ github.token }}
+          RELEASE_TOKEN: ${{ secrets.RELEASE_TOKEN }}
+          WORKFLOW_TOKEN: ${{ github.token }}
