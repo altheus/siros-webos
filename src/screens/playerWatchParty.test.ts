@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Quality } from "../api/playback";
 import type { RoomMember, RoomSnapshot } from "../api/watchParty";
-import { FROZEN_AFTER_MS, leftBehind, lowerQualityOfferText, lowerQualityOption, nameList, partyExitFor, partyStatusLines, ProgressWatch, waitingFor } from "./playerWatchParty";
+import { FROZEN_AFTER_MS, leftBehind, lowerQualityOfferText, lowerQualityOption, nameList, partyExitFor, partyStatusLines, ProgressWatch, REBUFFER_SECONDS, RebufferWatch, waitingFor } from "./playerWatchParty";
 
 const member = (name: string, overrides: Partial<RoomMember> = {}): RoomMember => ({
   userId: name, profileId: "p", displayName: name, isHost: false, isSelf: false, connected: true,
@@ -91,6 +91,44 @@ describe("ProgressWatch", () => {
     expect(watch.frozen(10, false, 5000)).toBe(false);
     expect(watch.frozen(10, true, 5200)).toBe(false);
     expect(watch.frozen(10, true, 5200 + FROZEN_AFTER_MS + 1)).toBe(true);
+  });
+});
+
+describe("RebufferWatch", () => {
+  const sample = (overrides: Partial<Parameters<RebufferWatch["filling"]>[0]> = {}) =>
+    ({ stalled: false, playing: true, position: 100, aheadSeconds: 1, remainingSeconds: 3000, ...overrides });
+
+  it("keeps a stalled player buffering through the room's pause until enough is there", () => {
+    const watch = new RebufferWatch();
+    expect(watch.filling(sample({ stalled: true }))).toBe(true);
+    expect(watch.filling(sample({ playing: false }))).toBe(true);
+    expect(watch.filling(sample({ playing: false, aheadSeconds: REBUFFER_SECONDS - 0.1 }))).toBe(true);
+    expect(watch.filling(sample({ playing: false, aheadSeconds: REBUFFER_SECONDS }))).toBe(false);
+  });
+
+  it("leaves a player that never stalled alone, however little it has", () => {
+    const watch = new RebufferWatch();
+    expect(watch.filling(sample())).toBe(false);
+    expect(watch.filling(sample({ playing: false }))).toBe(false);
+  });
+
+  it("does not hold a player that stands still after a seek with plenty buffered", () => {
+    expect(new RebufferWatch().filling(sample({ stalled: true, aheadSeconds: 20 }))).toBe(false);
+  });
+
+  it("needs only what is left near the end", () => {
+    const watch = new RebufferWatch();
+    expect(watch.filling(sample({ stalled: true, remainingSeconds: 3 }))).toBe(true);
+    expect(watch.filling(sample({ playing: false, aheadSeconds: 2.6, remainingSeconds: 3 }))).toBe(false);
+  });
+
+  it("ends once the player really plays on, or is moved elsewhere", () => {
+    const watch = new RebufferWatch();
+    watch.filling(sample({ stalled: true }));
+    expect(watch.filling(sample({ position: 100.2 }))).toBe(true);
+    expect(watch.filling(sample({ position: 100.6 }))).toBe(false);
+    watch.filling(sample({ stalled: true }));
+    expect(watch.filling(sample({ playing: false, position: 50 }))).toBe(false);
   });
 });
 

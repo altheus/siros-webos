@@ -140,6 +140,29 @@ export class ProgressWatch {
   }
 }
 
+/** How much a stalled player builds up again before it counts as ready (Android's REBUFFER_MS). */
+export const REBUFFER_SECONDS = 5;
+/** A latched player that has played on this far is playing again, whatever its buffer. */
+const RESUMED_SECONDS = 0.5;
+
+/**
+ * Whether a player that ran out of video is still filling up again. A stalled TV reads readyState 4
+ * with a second buffered, and a paused one doesn't show that it can't play, so the room would hear
+ * "ready" at once, resume, and stall again every few seconds. As ExoPlayer does on Android, the
+ * player stays buffering until REBUFFER_SECONDS (or the rest of the media) is there.
+ */
+export class RebufferWatch {
+  private stalledAt: number | null = null;
+
+  filling(sample: { stalled: boolean; playing: boolean; position: number; aheadSeconds: number; remainingSeconds: number }): boolean {
+    const wanted = sample.remainingSeconds > 0 ? Math.min(REBUFFER_SECONDS, sample.remainingSeconds - 0.5) : REBUFFER_SECONDS;
+    if (sample.aheadSeconds >= wanted) this.stalledAt = null;
+    else if (sample.stalled) this.stalledAt = sample.position;
+    else if (this.stalledAt != null && ((sample.playing && sample.position >= this.stalledAt + RESUMED_SECONDS) || Math.abs(sample.position - this.stalledAt) > JUMP_SECONDS)) this.stalledAt = null;
+    return this.stalledAt != null;
+  }
+}
+
 export type PartyExit = { kind: "lobby" } | { kind: "ended" } | { kind: "selection"; room: RoomSnapshot };
 
 /** What the room's latest state means for a player opened for `playback`, or null to stay. */
