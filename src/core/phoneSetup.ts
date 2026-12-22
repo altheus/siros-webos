@@ -56,8 +56,10 @@ export type PhoneSetup = {
 export const PHONE_IDLE_MS = 180_000;
 /** How long the summary of several accounts shows (Android TvServerSetupScreen). */
 export const SUMMARY_MS = 1_800;
-/** The account name is the phone's unchecked claim: for display only, and bounded (Android). */
-const MAX_ACCOUNT_LABEL = 64;
+/** How long the end of a session waits for the TV's service to close the connection. */
+export const CLOSE_WAIT_MS = 2_000;
+/** The account and server names are the phone's unchecked claims: for display only, and bounded. */
+const MAX_LABEL = 64;
 
 class AttemptFailure extends Error {
   constructor(readonly failure: PhoneSetupFailure) {
@@ -77,12 +79,9 @@ type PhoneSession = {
 
 const wait = (ms: number) => new Promise<void>(resolve => { window.setTimeout(resolve, ms); });
 
-const serverLabel = (push: Push) => push.serverName?.trim() || push.serverURL.trim().replace(/\/+$/, "");
-
-function accountLabel(push: Push): string | undefined {
-  const name = typeof push.accountName === "string" ? push.accountName.trim().slice(0, MAX_ACCOUNT_LABEL) : "";
-  return name || undefined;
-}
+const label = (claim: unknown) => typeof claim === "string" ? claim.trim().slice(0, MAX_LABEL) : "";
+const serverLabel = (push: Push) => label(push.serverName) || label(push.serverURL.trim().replace(/\/+$/, ""));
+const accountLabel = (push: Push) => label(push.accountName) || undefined;
 
 /**
  * The sign-in to save. The contract requires both tokens and the user with an approval; one
@@ -146,7 +145,8 @@ export function createPhoneSetup({ onView, onFinished }: {
       if (view.kind !== "failed") show({ kind: "waiting" });
       return;
     }
-    const stopped = closePairingConnection().then(stopPairing);
+    // The accounts are saved, so a service that never answers can't hold the viewer here.
+    const stopped = Promise.race([closePairingConnection().then(stopPairing), wait(CLOSE_WAIT_MS)]);
     let finished = false;
     finish = () => {
       if (finished) return;

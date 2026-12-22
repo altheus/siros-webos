@@ -32,7 +32,7 @@ vi.mock("../api/deviceLogin", async importOriginal => ({
 
 const { NetworkError } = await import("../api/connection");
 const { serverRegistry } = await import("./serverRegistry");
-const { createPhoneSetup, phoneSetupCopy, PHONE_IDLE_MS, SUMMARY_MS } = await import("./phoneSetup");
+const { createPhoneSetup, phoneSetupCopy, CLOSE_WAIT_MS, PHONE_IDLE_MS, SUMMARY_MS } = await import("./phoneSetup");
 type View = import("./phoneSetup").PhoneSetupView;
 
 const HOME = "https://home.test";
@@ -115,6 +115,17 @@ describe("one account", () => {
     expect(finished[0].map(session => session.userId)).toEqual(["u1"]);
     expect(mocks.stop).toHaveBeenCalledTimes(1);
     expect(views.some(shown => shown.kind === "completed")).toBe(false);
+  });
+
+  it("goes on when the TV's service never answers the close", async () => {
+    mocks.close.mockImplementationOnce(() => new Promise<undefined>(() => undefined));
+    event("connected");
+    await pushApproved(HOME, "u1");
+    phoneSends({ type: "done" });
+    await settle(CLOSE_WAIT_MS - 1);
+    expect(finished).toEqual([]);
+    await settle(1);
+    expect(finished.map(sessions => sessions.map(session => session.userId))).toEqual([["u1"]]);
   });
 
   it("sent twice is one account", async () => {
@@ -365,6 +376,14 @@ describe("a session that ends half-way", () => {
 });
 
 describe("what the screen says", () => {
+  it("bounds the names the phone sends", async () => {
+    event("connected");
+    await push(HOME, "a".repeat(500), "s".repeat(500));
+    expect(view()).toMatchObject({ kind: "approval", account: "a".repeat(64), server: "s".repeat(64) });
+    await push(`https://${"h".repeat(500)}.test`, undefined, " ");
+    expect((view() as { server: string }).server).toHaveLength(64);
+  });
+
   it("names the account and server, as Android TV does", () => {
     expect(phoneSetupCopy({ kind: "working", server: "Home", account: "sam" }).title).toBe("Signing in sam on Home");
     expect(phoneSetupCopy({ kind: "working", server: "Home" }).title).toBe("Signing in to Home");
