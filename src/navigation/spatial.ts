@@ -778,10 +778,23 @@ export function installSpatialNavigation() {
       if (!active) {
         if (items[0]) focusElement(items[0]);
       } else {
+        // The pages down the left (#396) are a column of their own: Left from a row's first control
+        // goes to the open page, and Right goes to the row across from it.
+        const pages = items.filter(item => item.matches(".home-sections-page"));
+        const middle = (element: Element) => { const rect = element.getBoundingClientRect(); return rect.top + rect.height / 2; };
         const card = active.closest(".home-sections-card");
         const sameCard = items.filter(item => item.closest(".home-sections-card") === card);
         let next: HTMLElement | undefined;
-        if (modalDirection === "left" || modalDirection === "right") {
+        if (pages.includes(active)) {
+          if (modalDirection === "right") {
+            const across = items.filter(item => !pages.includes(item)).sort((l, r) => Math.abs(middle(l) - middle(active)) - Math.abs(middle(r) - middle(active)))[0];
+            next = across && items.find(item => item.closest(".home-sections-card") === across.closest(".home-sections-card") && !pages.includes(item));
+          } else if (modalDirection !== "left") {
+            next = pages[pages.indexOf(active) + (modalDirection === "down" ? 1 : -1)];
+          }
+        } else if (modalDirection === "left" && sameCard[0] === active) {
+          next = pages.find(item => item.getAttribute("aria-pressed") === "true");
+        } else if (modalDirection === "left" || modalDirection === "right") {
           const at = sameCard.indexOf(active);
           next = sameCard[at + (modalDirection === "right" ? 1 : -1)];
         } else {
