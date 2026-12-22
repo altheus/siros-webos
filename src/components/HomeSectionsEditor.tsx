@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { getHomeRails, getLibraries } from "../api/silo";
 import { loadHomeLayout, saveHomeLayout, type HomeLayout } from "../api/homeLayout";
+import { menuLibraries } from "../core/audiobooksShown";
 import { cachedHomeRails } from "../core/homeRailsCache";
 import { arrangeHomeRails, followedBy, isEmptyEdit, readHomeSectionLayout, retainedOrder, withEdit, writeHomeSectionLayout, type HomeRow, type HomeRowEdit } from "../core/homeSections";
 import type { HomeRail, Session, SiloLibrary } from "../types";
@@ -56,7 +57,7 @@ export function HomeSectionsEditor({ session, onClose }: EditorProps) {
   useEffect(() => {
     let current = true;
     // Without the libraries the editor still arranges Home.
-    getLibraries(session).then(next => { if (current) setLibraries(next); }).catch(() => undefined);
+    getLibraries(session).then(next => { if (current) setLibraries(menuLibraries(next)); }).catch(() => undefined);
     return () => { current = false; };
   }, [session]);
 

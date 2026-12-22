@@ -41,7 +41,8 @@ export function localPassOutThreshold() {
   }
 }
 
-function readLocal(key: string): unknown {
+/** A setting kept on this TV only. */
+export function readLocalSetting(key: string): unknown {
   try { return JSON.parse(localStorage.getItem(LOCAL_SETTINGS_STORAGE) ?? "{}")?.[key]; } catch { return undefined; }
 }
 
@@ -55,7 +56,7 @@ function writeLocal(key: string, value: unknown) {
 }
 
 export function localHdrEnabled() {
-  const value = readLocal("player.hdr_enabled");
+  const value = readLocalSetting("player.hdr_enabled");
   return typeof value === "boolean" ? value : true;
 }
 
@@ -64,7 +65,7 @@ export function localHdrEnabled() {
  * say so, as Android TV does. Device-local; HDR switched off still wins.
  */
 export function localForceHdrPassthrough() {
-  return readLocal("player.force_hdr_passthrough") === true;
+  return readLocalSetting("player.force_hdr_passthrough") === true;
 }
 
 export function setLocalHdrEnabled(value: boolean) {
@@ -72,7 +73,7 @@ export function setLocalHdrEnabled(value: boolean) {
 }
 
 export function localDolbyVisionEnabled() {
-  const value = readLocal("player.dolby_vision_enabled");
+  const value = readLocalSetting("player.dolby_vision_enabled");
   return typeof value === "boolean" ? value : true;
 }
 
@@ -82,7 +83,7 @@ export function setLocalDolbyVisionEnabled(value: boolean) {
 
 
 function clampedMs(key: string, limit: number) {
-  const value = Number(readLocal(key));
+  const value = Number(readLocalSetting(key));
   return Number.isFinite(value) ? Math.max(-limit, Math.min(limit, Math.round(value))) : 0;
 }
 

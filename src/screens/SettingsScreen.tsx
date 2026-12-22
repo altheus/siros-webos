@@ -38,6 +38,7 @@ import { LOCAL_SETTINGS_STORAGE } from "../core/playerSettings";
 import { allowedPhones, subscribeAllowedPhones } from "../core/allowedPhones";
 import { forgetRemotePhone } from "../control/hub";
 import { remoteControlAvailable } from "../platform/remoteControl";
+import { audiobooksShown, SHOW_AUDIOBOOKS_KEY } from "../core/audiobooksShown";
 import { setShowMissingEpisodes, showMissingEpisodes } from "../core/missingEpisodes";
 import { SCREENSAVER_DELAYS, screensaverLabel, screensaverMinutes, setScreensaverMinutes } from "../core/screensaver";
 import { ACCENT_PRESETS, cachedAccent, profileAccentChoice, setProfileAccentChoice } from "../core/accent";
@@ -80,7 +81,7 @@ type KeyGroup = { title: string; keys: string[]; footer?: string; labels?: Recor
 const keysByCategory: Record<"general" | "subtitles", KeyGroup[]> = {
   general: [
     { title: "Languages", keys: ["catalog.metadata_language"], labels: { "catalog.metadata_language": "Metadata Language" }, footer: "Fallback language Silo prefers for titles, descriptions, and artwork." },
-    { title: "Features", keys: ["nav.show_audiobooks"], labels: { "nav.show_audiobooks": "Audiobooks" }, footer: "Adds an Audiobooks tab to the top menu when your server has an audiobook library. Hidden by default." }
+    { title: "Features", keys: ["nav.show_audiobooks"], labels: { "nav.show_audiobooks": "Audiobooks" }, footer: "Shows an Audiobooks tab in the top menu when your server has an audiobook library." }
   ],
   subtitles: [
     { title: "Tracks", pills: ["playback.subtitle_mode"], keys: ["playback.subtitle_language", "playback.subtitle_mode", "playback.show_forced_subtitles"], labels: { "playback.subtitle_language": "Language", "playback.subtitle_mode": "Behavior", "playback.show_forced_subtitles": "Show Forced Subtitles" }, footer: "Used to pick a matching track when one is available. Forced subtitles cover foreign-language dialogue even when subtitles are off or set to auto." }
@@ -549,6 +550,8 @@ export function SettingsScreen({
           if (!allKeys.includes(key)) continue;
           if (!resolved.has(key) || resolved.get(key) == null) resolved.set(key, key in local && !loadedContract.definitions.some(definition => definition.key === key && !isClientLocal(definition)) ? local[key] : fallback);
         }
+        // What the menu does, whatever default an older server names for it.
+        resolved.set(SHOW_AUDIOBOOKS_KEY, audiobooksShown());
         setValues(resolved);
         mirrorForPlayer(resolved);
         for (const key of NEWER_KEYS) if (loadedContract.definitions.some(definition => definition.key === key)) void refreshPlaybackValue(key);
@@ -863,6 +866,7 @@ export function SettingsScreen({
         if (!allKeys.includes(key)) continue;
         if (!resolved.has(key) || resolved.get(key) == null) resolved.set(key, fallback);
       }
+      resolved.set(SHOW_AUDIOBOOKS_KEY, audiobooksShown());
       setValues(resolved);
       mirrorForPlayer(resolved);
       for (const key of NEWER_KEYS) if (definitions.has(key)) await refreshPlaybackValue(key);
