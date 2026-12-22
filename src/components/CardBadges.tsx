@@ -1,5 +1,5 @@
-import { memo } from "react";
-import { cardBadges, drawnPreset, OVERLAY_POSITIONS, type CardOverlayPrefs, type OverlayData } from "../core/cardOverlays";
+import { memo, useState } from "react";
+import { cardBadges, drawnPreset, OVERLAY_POSITIONS, type Badge, type CardOverlayPrefs, type CustomOverlay, type OverlayData, type OverlayStyle } from "../core/cardOverlays";
 import { useCardOverlays } from "../core/cardOverlayStore";
 import type { SiloItem } from "../types";
 
@@ -44,13 +44,31 @@ export function overlayDataOf(item: SiloItem): OverlayData {
  * layer. The top-right corner stays the watched check's.
  */
 export const CardBadges = memo(function CardBadges({ item }: { item: SiloItem }) {
-  const { enabled, prefs } = useCardOverlays();
+  const { enabled, prefs, custom } = useCardOverlays();
   if (!enabled || !prefs) return null;
-  return <BadgeLayer item={item} prefs={prefs} />;
+  return <BadgeLayer item={item} prefs={prefs} custom={custom} />;
 });
 
-function BadgeLayer({ item, prefs }: { item: SiloItem; prefs: CardOverlayPrefs }) {
-  const byPosition = cardBadges(overlayDataOf(item), prefs);
+/**
+ * One badge. An uploaded image (#327) stands beside its words or in the badge's place, and one that
+ * can't load gives way to the words.
+ */
+function BadgeView({ badge, preset, style }: { badge: Badge; preset: ReturnType<typeof drawnPreset>; style: OverlayStyle | undefined }) {
+  const [failed, setFailed] = useState(false);
+  if (badge.wholeImage && !failed) return <img className="card-badge-image" src={badge.wholeImage} alt="" decoding="async" onError={() => setFailed(true)} />;
+  const colors = paint(preset, badge.accent);
+  return (
+    <span className="card-badge" style={{
+      background: style?.background ? rgba(style.background) : colors.background,
+      color: style?.textColor ?? colors.color,
+      borderColor: style?.borderColor ? rgba(style.borderColor) : undefined,
+      borderLeftColor: colors.borderLeftColor
+    }}>{badge.image && !failed ? <img src={badge.image} alt="" decoding="async" onError={() => setFailed(true)} /> : null}{badge.text}</span>
+  );
+}
+
+function BadgeLayer({ item, prefs, custom }: { item: SiloItem; prefs: CardOverlayPrefs; custom: CustomOverlay[] }) {
+  const byPosition = cardBadges(overlayDataOf(item), prefs, custom);
   if (!OVERLAY_POSITIONS.some(position => byPosition[position]?.length)) return null;
   const preset = drawnPreset(prefs.preset);
   const style = prefs.style;
@@ -63,17 +81,7 @@ function BadgeLayer({ item, prefs }: { item: SiloItem; prefs: CardOverlayPrefs }
         if (!badges?.length) return null;
         return (
           <div key={position} className={`card-badge-stack card-badge-${position}`}>
-            {badges.map(badge => {
-              const colors = paint(preset, badge.accent);
-              return (
-                <span key={badge.id} className="card-badge" style={{
-                  background: style?.background ? rgba(style.background) : colors.background,
-                  color: style?.textColor ?? colors.color,
-                  borderColor: style?.borderColor ? rgba(style.borderColor) : undefined,
-                  borderLeftColor: colors.borderLeftColor
-                }}>{badge.text}</span>
-              );
-            })}
+            {badges.map(badge => <BadgeView key={badge.id} badge={badge} preset={preset} style={style} />)}
           </div>
         );
       })}

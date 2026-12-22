@@ -1,3 +1,4 @@
+import { onServer } from "../core/profileAvatars";
 import { getDeviceId } from "../platform/device";
 import type { Session } from "../types";
 import { requestV2 } from "./silo";
@@ -171,11 +172,14 @@ export function clearScopedSetting(session: Session, key: string, scope: CardSco
  * (the profile's `ui.card_overlays` when the profile set it, else the server's `defaults`, else
  * the built-in defaults). Rejects when either can't be read.
  */
-export async function getCardOverlaySettings(session: Session): Promise<{ enabled: boolean; profileValue: unknown; serverDefaults: unknown }> {
+export async function getCardOverlaySettings(session: Session): Promise<{
+  enabled: boolean; profileValue: unknown; serverDefaults: unknown;
+  customDefinitions: unknown[]; customProfileValue: unknown; images: Map<string, string>;
+}> {
   const [config, effective] = await Promise.all([
     // Either read failing fails the whole: drawing the built-in defaults instead could show badges
     // a profile turned off. The caller tries again later.
-    requestV2<{ enabled?: boolean; defaults?: string }>(session, "/settings/overlay-config"),
+    requestV2<{ enabled?: boolean; defaults?: string; custom_overlays?: unknown[]; images?: Array<{ ref?: string; url?: string }> }>(session, "/settings/overlay-config"),
     getEffectiveSettings(session, ["ui.card_overlays", "ui.card_overlays_enabled"])
   ]);
   const fromProfile = (key: string) => {
@@ -183,12 +187,22 @@ export async function getCardOverlaySettings(session: Session): Promise<{ enable
     return entry && entry.source === "profile" && entry.value != null ? entry.value : undefined;
   };
   const profileEnabled = fromProfile("ui.card_overlays_enabled");
+  // Read on its own, and only where there are custom overlays (#327): a server without the key
+  // refuses a request that names it.
+  const customDefinitions = config.custom_overlays ?? [];
+  const custom = customDefinitions.length ? (await getEffectiveSettings(session, [CUSTOM_OVERLAYS_KEY])).get(CUSTOM_OVERLAYS_KEY) : undefined;
   return {
     enabled: typeof profileEnabled === "boolean" ? profileEnabled : config.enabled !== false,
     profileValue: fromProfile("ui.card_overlays"),
-    serverDefaults: config.defaults
+    serverDefaults: config.defaults,
+    customDefinitions,
+    customProfileValue: custom?.source === "profile" ? custom.value : undefined,
+    // Public files whose addresses are paths on the server.
+    images: new Map((config.images ?? []).flatMap(image => image.ref && image.url ? [[image.ref, onServer(session.serverUrl, image.url)]] : []))
   };
 }
+
+const CUSTOM_OVERLAYS_KEY = "ui.custom_card_overlays";
 
 /**
  * Subtitle brightness (#262): the effective value and whether this TV holds its own copy. `known`

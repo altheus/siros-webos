@@ -39,7 +39,8 @@ export function profileAvatarUrl(serverUrl: string, avatar?: string | null, avat
   return onServer(serverUrl, ref);
 }
 
-function onServer(serverUrl: string, value: string) {
+/** An address the server sent, which is usually a path on it. */
+export function onServer(serverUrl: string, value: string) {
   if (/^(https?:|data:image\/)/i.test(value)) return value;
   return `${serverUrl.replace(/\/+$/, "")}/${value.replace(/^\/+/, "")}`;
 }
