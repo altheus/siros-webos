@@ -46,6 +46,10 @@ can resume on other devices. When each stream ends, Hopper also tells the server
 long it played, how often and how long it paused to buffer, and how fast the video arrived. The
 server uses this to choose the quality of the next stream on this TV.
 
+In a Watch Party, Hopper also sends the server your suggestions and votes, and where your playback
+is, so everyone stays in step. The server shows the other people in the party your profile's name
+and whether you are ready, buffering or connected.
+
 That server is run by you or by whoever gave you access to it. What happens to data on the
 server is up to its operator. For the Silo server software, see
 [siloserver.org/privacy](https://siloserver.org/privacy).

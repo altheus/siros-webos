@@ -53,7 +53,7 @@ import { ServerSetupScreen } from "./screens/ServerSetupScreen";
 import { ChangeAccountScreen } from "./screens/ChangeAccountScreen";
 import { audiobooksShown, menuLibraries } from "./core/audiobooksShown";
 import { lazyScreen } from "./core/lazyScreen";
-import { leavePartyUnlessOwnedBy, watchPartyEnabled } from "./core/watchParty";
+import { leavePartyUnlessOwnedBy } from "./core/watchParty";
 
 // Screens Home doesn't need load the first time they open (#208); see preloadScreens. The screens
 // a launch can open on stay in the main bundle: Home, the profile picker, phone setup, device
@@ -1338,7 +1338,7 @@ export default function App() {
         onShuffle={startShuffle}
         onOpenSimilar={item => openSimilar(route, item)}
         onOpenCollection={openItem}
-        onWatchParty={watchPartyEnabled() ? () => setRoute({ name: "watch-party", back: route }) : undefined}
+        onWatchParty={() => setRoute({ name: "watch-party", back: route })}
       />
       {overlays}
       </>
@@ -1377,7 +1377,7 @@ export default function App() {
         onOpenSimilar={item => openSimilar(route, item)}
         onOpen={openItem}
         onOpenBoxSet={(boxSetId, libraryId, title) => openBoxSet(boxSetId, libraryId, title)}
-        onWatchParty={watchPartyEnabled() ? () => setRoute({ name: "watch-party", back: route }) : undefined}
+        onWatchParty={() => setRoute({ name: "watch-party", back: route })}
       />
       {overlays}
       </>
@@ -1528,7 +1528,7 @@ export default function App() {
         onProfile={() => setSection("settings")}
         onRequests={() => { setSection("requests"); setRoute({ name: "main" }); }}
         onHistory={() => { setSection("history"); setRoute({ name: "main" }); }}
-        onWatchParty={watchPartyEnabled() ? () => setRoute({ name: "watch-party", back: { name: "main" } }) : undefined}
+        onWatchParty={() => setRoute({ name: "watch-party", back: { name: "main" } })}
         onProfiles={() => { setAddingProfile(false); setSection("profiles"); setRoute({ name: "main" }); }}
         onAddProfile={() => { setAddingProfile(true); setSection("profiles"); setRoute({ name: "main" }); }}
         onSignOut={signOut}

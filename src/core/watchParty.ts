@@ -3,9 +3,6 @@
  * It holds the room's proof, the last snapshot and the room socket, and tells subscribers when
  * any of them change. Leaving closes the socket; the server keeps the member's seat for a
  * while, and a host's party ends two minutes after the host leaves unless they come back.
- *
- * Until the synchronised player has been checked with several viewers on TVs, Watch Party shows
- * in development builds only (`watchPartyEnabled`), so a release never offers a party it can't play.
  */
 import {
   closeRoom,
@@ -44,11 +41,6 @@ import type { Session } from "../types";
 import { rankSuggestions } from "./watchPartyLobby";
 import { nextPingDelayMs, RoomClockEstimator } from "./roomClock";
 import type { RoomPlaybackRoom, ScheduledCommand } from "./roomPlaybackBinding";
-
-/** Shown in development builds only, until the synchronised player has been checked with several viewers. */
-export function watchPartyEnabled(): boolean {
-  return typeof __APP_DEV_BUILD__ !== "undefined" && __APP_DEV_BUILD__;
-}
 
 export type PartyConnection = "connecting" | "open" | "reconnecting";
 
