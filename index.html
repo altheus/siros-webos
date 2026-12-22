@@ -198,8 +198,15 @@
         note(document.hidden ? "parsed-hidden" : "parsed-visible");
         document.addEventListener("visibilitychange", function () { note(document.hidden ? "hidden" : "visible"); });
         window.addEventListener("load", function () { note("load"); });
+        // The first frame with the splash's parts on screen, at the time the browser gives for it.
+        try {
+          new PerformanceObserver(function (list) {
+            list.getEntriesByName("first-contentful-paint").forEach(function (entry) { log.push(["painted", Math.round(entry.startTime)]); });
+          }).observe({ entryTypes: ["paint"] });
+        } catch (error) { /* no paint timing: the step is left out */ }
         function play() {
           if (window.__bootSplashStart != null) return;
+          note("play-asked");
           requestAnimationFrame(function () {
             requestAnimationFrame(function () {
               if (window.__bootSplashStart != null) return;

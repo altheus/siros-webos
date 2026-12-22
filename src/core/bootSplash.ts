@@ -30,22 +30,46 @@ const SETTLE_WAIT_MS = 1000;
 const SMOOTH_FRAMES = 4;
 const SMOOTH_FRAME_MS = 40;
 
-/** True when the app has rendered images and every one inside the viewport has loaded. */
-function contentReady(): boolean {
+/** How many images inside the viewport have not loaded yet; undefined when the app has rendered none. */
+export function picturesPending(): number | undefined {
   const images = document.querySelectorAll<HTMLImageElement>("#root img");
-  if (!images.length) return false;
+  if (!images.length) return undefined;
+  let pending = 0;
   for (let index = 0; index < images.length; index += 1) {
     const image = images[index];
     if (image.complete) continue;
     const box = image.getBoundingClientRect();
-    if (box.width > 0 && box.bottom > 0 && box.top < window.innerHeight && box.right > 0 && box.left < window.innerWidth) return false;
+    if (box.width > 0 && box.bottom > 0 && box.top < window.innerHeight && box.right > 0 && box.left < window.innerWidth) pending += 1;
   }
-  return true;
+  return pending;
 }
 
-type SplashWindow = Window & { __bootSplashStart?: number; __bootSplashPlay?: () => void; __bootSplashLog?: Array<[string, number]> };
+/** True when the app has rendered images and every one inside the viewport has loaded. */
+const contentReady = () => picturesPending() === 0;
 
-/** Adds a step to the launch timeline (ms since navigation), which scripts/speed-budget.mjs reads. */
+type SplashWindow = Window & { __bootSplashStart?: number; __bootSplashPlay?: () => void; __bootSplashLog?: Array<[string, number]>; __bootSplashFrames?: Array<[number, number, number | null]> };
+
+/**
+ * Records every frame from the reveal to the lift in `window.__bootSplashFrames`: when it came (ms
+ * since navigation), how long after the last one, and how many pictures on screen were still
+ * loading (null: no pictures yet). It tells a wait for pictures from a wait for drawing.
+ */
+function recordFrames(lifted: () => boolean) {
+  const frames: Array<[number, number, number | null]> = (window as SplashWindow).__bootSplashFrames = [];
+  let last = performance.now();
+  const tick = (now: number) => {
+    if (lifted() || frames.length >= 300) return;
+    frames.push([Math.round(now), Math.round(now - last), picturesPending() ?? null]);
+    last = now;
+    requestAnimationFrame(tick);
+  };
+  requestAnimationFrame(tick);
+}
+
+/**
+ * Adds a step to the launch timeline (ms since navigation), which scripts/speed-budget.mjs reads.
+ * The steps are listed in docs/PERFORMANCE.md, "The launch timeline".
+ */
 export function noteLaunchStep(name: string) {
   (window as SplashWindow).__bootSplashLog?.push([name, Math.round(performance.now())]);
 }
@@ -69,7 +93,7 @@ export function releaseBootSplashWhenDone(play: boolean) {
   window.addEventListener("keydown", swallow, true);
   window.addEventListener("keyup", swallow, true);
 
-  const appStartedAt = performance.now();
+  noteLaunchStep("app-start");
   let done = false;
   let playedTimer: number | undefined;
   const finish = () => {
@@ -81,8 +105,8 @@ export function releaseBootSplashWhenDone(play: boolean) {
     window.removeEventListener("boot-splash-start", onStart);
     // For checking a launch on a TV (the inspector console, or Settings > Support & About with
     // debug logging on): the launch timeline in ms since navigation.
-    const timeline = (window as SplashWindow).__bootSplashLog ?? [];
-    timeline.push(["app-start", Math.round(appStartedAt)], ["lift", Math.round(performance.now())]);
+    noteLaunchStep("lift");
+    const timeline = [...((window as SplashWindow).__bootSplashLog ?? [])].sort((a, b) => a[1] - b[1]);
     console.info("[Hopper] startup splash", timeline.map(([name, at]) => `${name}@${at}`).join(" "));
     splash.classList.add("reveal", "leaving");
     window.setTimeout(() => {
@@ -111,12 +135,16 @@ export function releaseBootSplashWhenDone(play: boolean) {
   // The animation is over: draw the app behind the finished mark. Hold the splash a little
   // longer if the screen is still loading its artwork, so lifting it reveals a finished screen.
   const waitForContent = () => {
+    noteLaunchStep("hold-end");
     splash.classList.add("reveal");
     const deadline = performance.now() + CONTENT_WAIT_MS;
     const check = () => {
       if (done) return;
-      if (contentReady() || performance.now() >= deadline) finishWhenSmooth();
-      else playedTimer = window.setTimeout(check, 100);
+      const ready = contentReady();
+      if (ready || performance.now() >= deadline) {
+        noteLaunchStep(ready ? "content-ready" : "content-timeout");
+        finishWhenSmooth();
+      } else playedTimer = window.setTimeout(check, 100);
     };
     check();
   };
@@ -126,7 +154,7 @@ export function releaseBootSplashWhenDone(play: boolean) {
     if (startedAt == null || done) return;
     window.clearTimeout(playedTimer);
     window.clearTimeout(revealTimer);
-    revealTimer = window.setTimeout(() => splash.classList.add("reveal"), Math.max(0, startedAt + MOTION_MS - performance.now()));
+    revealTimer = window.setTimeout(() => { noteLaunchStep("reveal"); splash.classList.add("reveal"); recordFrames(() => done); }, Math.max(0, startedAt + MOTION_MS - performance.now()));
     playedTimer = window.setTimeout(waitForContent, Math.max(0, startedAt + ANIMATION_MS - performance.now()));
   };
   const startFallback = window.setTimeout(() => (window as SplashWindow).__bootSplashPlay?.(), START_FALLBACK_MS);
@@ -156,6 +184,7 @@ export function afterBootSplashStarts(callback: () => void) {
     called = true;
     window.clearTimeout(timer);
     window.removeEventListener("boot-splash-start", run);
+    noteLaunchStep("render");
     callback();
   };
   const timer = window.setTimeout(run, RENDER_WAIT_MS);

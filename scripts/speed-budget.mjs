@@ -458,7 +458,7 @@ async function launchOnce(run) {
       const text = await tv.evaluate(`(function () { if (window.__speedBudgetOld || !window.__bootSplashLog) return null;
         var names = window.__bootSplashLog.map(function (e) { return e[0]; });
         var nav = performance.getEntriesByType && performance.getEntriesByType("navigation")[0];
-        return JSON.stringify({ log: window.__bootSplashLog, now: performance.now(), dcl: nav ? Math.round(nav.domContentLoadedEventEnd) : null,
+        return JSON.stringify({ log: window.__bootSplashLog, frames: window.__bootSplashFrames, now: performance.now(), dcl: nav ? Math.round(nav.domContentLoadedEventEnd) : null,
           splash: !!document.getElementById("boot-splash"), done: names.indexOf("splash-gone") >= 0 && names.indexOf("home-rows") >= 0 }); })()`);
       state = text ? JSON.parse(text) : null;
     } catch (error) {
@@ -479,7 +479,7 @@ async function launchOnce(run) {
   if (!timeline) throw new Error("The launch didn't show Home's rows within 45 s.");
   const at = name => { const entry = timeline.log.find(e => e[0] === name); return entry ? entry[1] : null; };
   const usable = Math.max(at("splash-gone") ?? 0, at("home-rows"));
-  const row = { run, usable, dcl: timeline.dcl, appStart: at("app-start"), lift: at("lift"), splashGone: at("splash-gone"), homeRows: at("home-rows") };
+  const row = { run, usable, dcl: timeline.dcl, appStart: at("app-start"), lift: at("lift"), splashGone: at("splash-gone"), homeRows: at("home-rows"), steps: Object.fromEntries(timeline.log), frames: timeline.frames };
   log(`launch ${run}:`, JSON.stringify(row));
   results.launch.push(row);
   await sleep(ON_TV ? 4000 : 1500); // let the background screen preload (4 s after launch) settle

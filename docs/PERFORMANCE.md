@@ -411,6 +411,31 @@ On a webOS 22 TV (50UQ9000PSD), seven cold launches each with a saved session, m
 
 The app starts about 100 ms sooner. What a viewer sees is mostly the splash: it plays for 2.6 s once the page has loaded, then waits up to 1.5 s for the artwork on screen. The first launch or two after installing a new build are slower (up to 2.5 s to DOMContentLoaded) while the TV caches the compiled code.
 
+### The launch timeline
+
+`window.__bootSplashLog` holds the steps of a launch in ms since navigation, and the app logs them in order as `[Hopper] startup splash` when the splash lifts. `scripts/speed-budget.mjs --only launch` puts all of them in each launch's line and in the JSON report (`steps`).
+
+| Step | When |
+| --- | --- |
+| `parsed-hidden` or `parsed-visible` | The splash's script ran, and whether webOS was showing the page yet |
+| `visible` | webOS showed the page |
+| `painted` | The first frame with the splash's parts was on screen (the browser's first contentful paint) |
+| `app-start` | The app's code has run and the saved sign-in is decrypted |
+| `play-asked` | The wait after `visible` is over. `play` follows two frames later, so a long gap between them is a busy main thread |
+| `play` | The animation started |
+| `render` | React starts drawing the app, which waits for `play` |
+| `home-data` | Home's rows have arrived from the server |
+| `reveal` | The motion has ended and the app may be drawn behind the still mark |
+| `hold-end` | The hold on the finished mark has ended |
+| `home-rows` | The first frame with Home's rows |
+| `content-ready` or `content-timeout` | The pictures on screen have loaded, or the wait for them ran out |
+| `lift` | Frames flow (or that wait ran out, 1 s after the step above) and the fade starts |
+| `splash-gone` | The fade is over and keys reach the app |
+
+`window.__bootSplashFrames` (`frames` in the report) has every frame from `reveal` to `lift` as `[when, ms since the last frame, pictures on screen still loading]`. Long frames with no pictures pending are layout and drawing; ordinary frames with pictures pending are the network.
+
+With nobody signed in the splash is dropped at once and the first screen renders without waiting for the animation, so `play` is late there (the script marks the start on a splash that is already gone). Read `play` only from launches with a saved session.
+
 ## Poster badges (#175)
 
 `home.mjs` on Home, two runs per build, 2026-11-18. Frames drawn per key press in the 700 ms after it (42 is every frame); "cold" is the first pass after launch, "warm" the second. Left and Right drew 38 to 40 frames in every build; only Down, which mounts a new row of cards, changed.
