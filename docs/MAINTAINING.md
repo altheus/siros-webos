@@ -94,10 +94,10 @@ A release is tagged `v<version>` (`v1.3.0`) and its candidates `v<version>-rc.<n
 3. **You:** open the draft, trim **Highlights** to the two or three that matter most (or write them if no PR had one), trim or reword any note, and **Publish**. Publishing creates the tag on the commit that was built.
 4. **You:** test the candidate on TVs: `ares-install --device <tv> com.hopperapp.hopper_<version>_all.ipk`. Fix what testing finds in PRs (only fixes, no new features), then cut the next candidate from step 1. Highlights you wrote on a candidate are not carried to the next one; copy them across.
 5. **You:** run the budget check on the TV with the candidate installed, before promoting it (`docs/PERFORMANCE.md`, "Speed budgets"): `TV_HOST=<tv address> WEBOS_DEVICE=<tv> node scripts/speed-budget.mjs --play <direct title> --play <HLS title> --out speed-budget-<version>.json --compare <last release's JSON>`. A measure that misses its budget, or got much slower than the last release, gets an issue before the release goes out. Attach the JSON to the candidate's release (`gh release upload v<version>-rc.<n> speed-budget-<version>.json`) so the next release can compare with it.
-6. **You:** when a candidate passes, Actions → **Promote release candidate** → **Run workflow** with its tag (for example `v1.3.0-rc.2`). It is tagged `v1.3.0` on the same commit, becomes "Hopper 1.3.0", loses the pre-release flag and is marked Latest. The "All changes" link moves to the new tag. Notes edited in GitHub's web editor come back with Windows line endings; Promote strips them before it looks for the banner.
+6. **You:** when a candidate passes, Actions → **Promote release candidate** → **Run workflow** with its tag (for example `v1.3.0-rc.2`). It is tagged `v1.3.0` on the same commit, becomes "Hopper 1.3.0", loses the pre-release flag and is marked Latest. The "All changes" link moves to the new tag. The announce job then posts it to the Discord server's #releases channel (see "Discord"). Notes edited in GitHub's web editor come back with Windows line endings; Promote strips them before it looks for the banner.
 7. **You:** update the README Availability table (GitHub Releases row: status and version) in a PR. There is no version to bump: the next release's is worked out when it is cut.
 
-A small fix release can skip candidates: run **Release** with the box unticked, run the budget check on its build, and publish the draft, tagged `v<version>`. A draft can be deleted and the workflow run again.
+A small fix release can skip candidates: run **Release** with the box unticked, run the budget check on its build, and publish the draft, tagged `v<version>`. Publishing a full release posts it to Discord too. A draft can be deleted and the workflow run again.
 
 **A fix to a release while `main` has unreleased features** (rare): branch `release/1.3` from the release tag and fix it there with "Fixed:" PRs; the Release workflow, run on that branch, works out 1.3.1 from that branch's history. Then merge the release branch back into `main` (a merge, not a cherry-pick, so the `v1.3.1` tag is on `main`'s history and the next release from `main` counts from it). The Release workflow runs only from `main` today, so this needs that check loosened when it first happens. Until then `main` stays the only long-lived branch.
 
@@ -110,6 +110,7 @@ A small fix release can skip candidates: run **Release** with the box unticked, 
 | **PR intake**, `external-review` job | PRs from forks, and manual runs | Read-only Claude review. Cannot build, run or push. |
 | **Release** (`release.yml`) | You, by hand from `main` | Works out the version from the PRs' Release note lines, tests, builds and packages the IPK, writes the release notes from the same lines, and creates a draft GitHub release with the IPK and `SHA256SUMS`. See "Releases". |
 | **Promote release candidate** (`promote.yml`) | You, by hand | Turns a published release candidate (`v1.3.0-rc.2`) into the release: tags its commit `v1.3.0` and moves the release there, removes the candidate banner from the notes, drops "RC n" from the title, clears the pre-release flag and marks it Latest. Builds nothing; the candidate's tag stays. See "Releases". |
+| **Announce release** (`announce.yml`) | A full release published by hand, Promote release candidate (which calls it), or you, by hand with a tag | Posts the release to the Discord server's #releases channel: its title, a ping for the Release Pings role, its Highlights (or its New and Fixed lines) and a link to the notes and download (`scripts/discord-release.mjs`). Release candidates are not posted. Does nothing without the `DISCORD_RELEASES_WEBHOOK` secret. See "Discord". |
 | **Claude PR review** (`claude-review.yml`) | PRs from branches in this repository | Full Claude review: runs the build, pushes small `review: ` fixes, comments. If no review is posted (skipped, failed, cancelled), a **Claude review status** comment says why; it is deleted once a review is posted. |
 
 ## Labels
@@ -146,6 +147,13 @@ Already done:
 Recommended now:
 
 - **Settings → General → Pull Requests → Automatically delete head branches:** on. Merged branches are removed for you.
+
+### Discord
+
+The Hopper Discord server has a #releases channel that every full release is posted to, by the **Announce release** workflow through a webhook. A release published by hand starts it; **Promote release candidate** calls it, because GitHub starts no workflow for a release a workflow edited with its own token. To post a release again, or one from before this was set up, run **Announce release** by hand with its tag. To preview a post: `node scripts/discord-release.mjs v1.3.0 --print` (needs `gh`).
+
+- **Secret `DISCORD_RELEASES_WEBHOOK`:** the webhook's URL (Discord: #releases → Edit Channel → Integrations → Webhooks → Hopper Releases → Copy Webhook URL). Without it the workflow posts nothing and says so. Anyone with the URL can post in #releases, so if it leaks, delete the webhook in Discord, make a new one and set the secret again.
+- **Variable `DISCORD_RELEASE_ROLE_ID`:** the ID of the Release Pings role, which members pick in Channels & Roles. The post pings that role and nothing else, never @everyone. Leave it unset to post without a ping.
 
 ### GitHub Pages (privacy policy and support)
 

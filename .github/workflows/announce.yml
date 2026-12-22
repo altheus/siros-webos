@@ -1,0 +1,59 @@
+name: Announce release
+
+# Posts a full release to the Discord server's #releases channel (scripts/discord-release.mjs):
+# its title, a ping for the Release Pings role, its Highlights and a link to the notes and download.
+# Release candidates are not announced.
+#
+# It runs when a full release is published by hand (a release made without candidates), when
+# Promote release candidate finishes (it calls this workflow: GitHub starts no workflow for a
+# release that a workflow's own token edits), and by hand from the Actions tab with a tag, to post
+# a release again. Needs the DISCORD_RELEASES_WEBHOOK secret; DISCORD_RELEASE_ROLE_ID (a repository
+# variable) is the role to ping. Without the secret it does nothing. See docs/MAINTAINING.md, "Discord".
+
+on:
+  release:
+    types: [released]
+  workflow_call:
+    inputs:
+      tag:
+        description: The release's tag, for example v1.3.0
+        required: true
+        type: string
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: The release's tag, for example v1.3.0
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  announce:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+
+      - name: Post to Discord
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ inputs.tag || github.event.release.tag_name }}
+          DISCORD_RELEASES_WEBHOOK: ${{ secrets.DISCORD_RELEASES_WEBHOOK }}
+          DISCORD_RELEASE_ROLE_ID: ${{ vars.DISCORD_RELEASE_ROLE_ID }}
+        run: |
+          if [ -z "$DISCORD_RELEASES_WEBHOOK" ]; then
+            echo "::notice::DISCORD_RELEASES_WEBHOOK is not set, so $TAG was not announced."
+            exit 0
+          fi
+          node scripts/discord-release.mjs "$TAG"
+          echo "Announced $TAG on Discord." >> "$GITHUB_STEP_SUMMARY"

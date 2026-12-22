@@ -9,7 +9,8 @@ name: Promote release candidate
 # (between the <!-- candidate --> markers that scripts/release-notes.mjs writes) and keeps any
 # edits made to the rest, clears the pre-release flag and marks it Latest. The candidate's tag
 # stays, so links to it keep working. The notes already cover everything since the last full
-# release. See docs/MAINTAINING.md, "Releases".
+# release. Once it is released, the announce job posts it to Discord (announce.yml). See
+# docs/MAINTAINING.md, "Releases".
 
 on:
   workflow_dispatch:
@@ -30,6 +31,8 @@ jobs:
   promote:
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    outputs:
+      release: ${{ steps.candidate.outputs.release }}
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
@@ -96,3 +99,12 @@ jobs:
           cat release-notes.md
           gh release edit "$TAG" --tag "$RELEASE" --target "$SHA" --title "Hopper ${RELEASE#v}" --notes-file release-notes.md --prerelease=false --latest
           echo "Released: $(gh release view "$RELEASE" --json url --jq .url)" >> "$GITHUB_STEP_SUMMARY"
+
+  announce:
+    # Posts the release to Discord. Called rather than left to announce.yml's release trigger,
+    # which GitHub never starts for a release edited with the workflow's own token.
+    needs: promote
+    uses: ./.github/workflows/announce.yml
+    with:
+      tag: ${{ needs.promote.outputs.release }}
+    secrets: inherit
