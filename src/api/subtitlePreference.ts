@@ -11,7 +11,6 @@ import { requestV2 } from "./silo";
  * profile's own effective settings stand in, as on Android TV.
  */
 
-/** `language`: null is not set, "" is None (no subtitles). */
 type SubtitlePreferences = { language: string | null; mode: string | null; showForced: boolean };
 
 const SUBTITLE_KEYS = ["playback.subtitle_language", "playback.subtitle_mode", "playback.show_forced_subtitles"];
@@ -35,15 +34,8 @@ export async function loadSubtitlePreferences(session: Session) {
     // stands if the newer one fails.
     if ((answered.get(key) ?? 0) > read) return;
     answered.set(key, read);
-    const language = settings.get(SUBTITLE_KEYS[0]);
-    const mode = settings.get(SUBTITLE_KEYS[1])?.value;
-    // A stored null is None; the same null from the contract's default is a language nobody set.
-    const none = language?.value == null && language?.source != null && language.source !== "default";
-    preferences.set(key, {
-      language: typeof language?.value === "string" ? language.value.trim() : none ? "" : null,
-      mode: typeof mode === "string" && mode.trim() ? mode : null,
-      showForced: settings.get(SUBTITLE_KEYS[2])?.value !== false
-    });
+    const text = (name: string) => { const value = settings.get(name)?.value; return typeof value === "string" && value.trim() ? value : null; };
+    preferences.set(key, { language: text(SUBTITLE_KEYS[0]), mode: text(SUBTITLE_KEYS[1]), showForced: settings.get(SUBTITLE_KEYS[2])?.value !== false });
   } catch { /* keep the last value */ }
 }
 

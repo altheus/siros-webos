@@ -2,9 +2,9 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Session, SiloItem } from "../types";
 
 type Init = { method?: string; body?: string; headers?: Record<string, string> };
-const answers = { settings: {} as Record<string, unknown>, watch: {} as Record<string, unknown>, source: "profile" };
+const answers = { settings: {} as Record<string, unknown>, watch: {} as Record<string, unknown> };
 const requestV2 = vi.fn(async (_session: Session, path: string, _init?: Init): Promise<unknown> => {
-  if (path.startsWith("/settings/values/effective")) return { items: Object.entries(answers.settings).map(([key, value]) => ({ key, value, source: answers.source })) };
+  if (path.startsWith("/settings/values/effective")) return { items: Object.entries(answers.settings).map(([key, value]) => ({ key, value })) };
   if (path.startsWith("/watch/")) return { content_id: "e1", series_id: "s1", title: "Episode", versions: [version], ...answers.watch };
   return undefined;
 });
@@ -26,7 +26,6 @@ beforeEach(() => {
   requestV2.mockClear();
   answers.settings = {};
   answers.watch = {};
-  answers.source = "profile";
   session = { serverUrl: "https://silo.example.com", accessToken: "a", refreshToken: "r", userId: "u", username: "", profileId: `p${++count}` } as Session;
 });
 
@@ -61,15 +60,11 @@ describe("what Auto's subtitle pick reads (#422)", () => {
     expect(autoSubtitleIndex(session, await watch(), version)).toBe(0);
   });
 
-  it("tells None from a language nobody set, in the settings", async () => {
+  it("shows nothing on Always for a profile with no language", async () => {
     const detail = await watch();
     setting(null, "always");
     await loadSubtitlePreferences(session);
     expect(autoSubtitleIndex(session, detail, version)).toBe(-1);
-    // Nobody set one: Always shows the best track there is, as on Android TV.
-    answers.source = "default";
-    await loadSubtitlePreferences(session);
-    expect(autoSubtitleIndex(session, detail, version)).toBe(0);
     setting("fr", "always");
     await loadSubtitlePreferences(session);
     expect(autoSubtitleIndex(session, detail, version)).toBe(2);

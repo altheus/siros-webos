@@ -677,8 +677,7 @@ export function SettingsScreen({
       return true;
     }
     try {
-      // None for subtitles is a choice, stored as null: a cleared key would mean no language was set (#422).
-      if (value == null && definition.key !== "playback.subtitle_language") await clearSetting(session, definition);
+      if (value == null) await clearSetting(session, definition);
       else await putSetting(session, definition, value);
       mirrorForPlayer([[definition.key, value ?? DEVICE_DEFAULTS[definition.key]]]);
       // Auto's subtitle pick reads these, some of them from /watch answers kept from before the change (#422).

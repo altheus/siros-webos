@@ -41,7 +41,6 @@ describe("Auto's subtitle pick (#422)", () => {
     for (const mode of ["always", "auto"]) expect(at([forced, track("eng"), track("eng", { title: "SDH" })], { mode, showForced: true, audioLanguage: "ja" })).toBe(1);
     expect(at([forced], { showForced: true })).toBe(0);
     expect(at([track("eng", { external: true }), forced], { showForced: true })).toBe(0);
-    expect(at([track("fre", { forced: true }), track("fre")], { preferredLanguage: null })).toBe(1);
   });
 
   it("prefers embedded to external, whatever the list's order", () => {
@@ -85,9 +84,12 @@ describe("Auto's subtitle pick (#422)", () => {
     expect(at([track("eng")], { mode: "off" })).toBeNull();
   });
 
-  it("picks nothing without a language on Auto, for an empty language, or with no tracks", () => {
-    expect(at([track("eng")], { preferredLanguage: null, mode: null })).toBeNull();
-    expect(at([track("eng")], { preferredLanguage: "", mode: "auto" })).toBeNull();
+  it("picks nothing without a language or with no tracks", () => {
+    // Always too, as the web client does; Android's own test expects any track there.
+    for (const mode of ["always", "auto", null]) for (const preferredLanguage of [null, ""]) {
+      expect(at([track("eng"), track("eng", { forced: true })], { preferredLanguage, mode, showForced: true, audioLanguage: "en" })).toBeNull();
+    }
+    expect(at([track("eng", { forced: true })], { preferredLanguage: null, mode: "off", showForced: true, audioLanguage: "en" })).toBe(0);
     expect(at([])).toBeNull();
   });
 

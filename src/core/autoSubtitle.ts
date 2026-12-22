@@ -26,7 +26,7 @@ export type AutoSubtitleCandidate = {
 };
 
 export type AutoSubtitleContext = {
-  /** null: not set; "": None, so no subtitles. */
+  /** null or empty: none, so only the series' track or, with subtitles off, a forced one. */
   preferredLanguage: string | null;
   /** off, auto or always; empty is auto. */
   mode: string | null;
@@ -121,20 +121,21 @@ export function resolveAutoSubtitle(candidates: AutoSubtitleCandidate[], context
   const chosen = signature && playable.find(track => matchesSignature(track, signature));
   if (chosen) return chosen;
 
-  if (context.preferredLanguage != null && !context.preferredLanguage.trim()) return null;
+  // No language, no subtitles, on Always too: Settings calls it None, and the web client does the
+  // same. Android TV picks any track there.
   const wanted = subtitleLanguageKey(context.preferredLanguage);
-  if (!wanted && mode !== "always") return null;
-  if (wanted && mode === "auto" && audio === wanted) return forcedIn(wanted);
+  if (!wanted) return null;
+  if (mode === "auto" && audio === wanted) return forcedIn(wanted);
 
   // A series watched with SDH keeps SDH where the exact track is missing, but one watched with the
   // film's subtitles never moves to a commentary, nor the reverse.
   const rank = signature
     ? (track: AutoSubtitleCandidate) => [Number(namesCommentary(track.title) !== namesCommentary(signature.label)), -signatureScore(track, signature), ...preference(track)]
     : preference;
-  const full = best(wanted ? inLanguage(wanted) : playable, rank);
+  const full = best(inLanguage(wanted), rank);
   // Nothing in the wanted language: the forced track for the audio, never one in an unrelated
   // language. The server's shared rule; Android's resolver still takes any forced track.
-  return full ?? (wanted ? forcedIn(audio) : null);
+  return full ?? forcedIn(audio);
 }
 
 /**
