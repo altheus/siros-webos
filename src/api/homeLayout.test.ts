@@ -9,6 +9,7 @@ const server = {
   routes: true,
   scoped: true,
   puts: [] as Array<{ overrides: RowOverride[]; listed_ids?: string[] }>,
+  paths: [] as string[],
   afterPut: undefined as undefined | (() => void),
   rows() {
     const rows = this.admin.map((id, index) => {
@@ -20,6 +21,7 @@ const server = {
 };
 vi.mock("./silo", () => ({
   requestV2: async (_session: Session, path: string, init?: RequestInit) => {
+    server.paths.push(`${init?.method ?? "GET"} ${path}`);
     if (!server.routes) throw new Error(`${path}: 404 Not Found`);
     if (path.startsWith("/profile/sections/flags")) return { scoped_override_replace: server.scoped };
     if (path.startsWith("/profile/sections/settings")) return { items: server.rows() };
@@ -40,7 +42,7 @@ const ids = (rows: { id: string }[]) => rows.map(row => row.id);
 
 beforeEach(() => {
   session = { serverUrl: `https://silo${count += 1}.example.com`, userId: "u", profileId: "p1" } as Session;
-  Object.assign(server, { admin: ["a", "b", "c"], overrides: [], routes: true, scoped: true, puts: [], afterPut: undefined });
+  Object.assign(server, { admin: ["a", "b", "c"], overrides: [], routes: true, scoped: true, puts: [], paths: [], afterPut: undefined });
 });
 afterEach(() => localStorage.clear());
 
@@ -87,6 +89,25 @@ describe("Home rows are the profile's, kept on the server (#324)", () => {
     expect((await saveHomeLayout(session, layout, { hidden: { a: true } })).outcome).toBe("saved");
     server.afterPut = () => { server.overrides = []; throw new Error("network"); };
     await expect(saveHomeLayout(session, { ...layout, rows: (await loadHomeLayout(session))!.rows }, { hidden: { b: true } })).rejects.toThrow("network");
+  });
+});
+
+describe("a library's Recommended rows (#396)", () => {
+  it("reads and saves that library's page, and leaves the TV's old Home layout alone", async () => {
+    const local = JSON.stringify({ order: ["c", "b", "a"], hidden: [] });
+    localStorage.setItem(localKey(), local);
+    const layout = (await loadHomeLayout(session, 7))!;
+    await saveHomeLayout(session, layout, { hidden: { b: true } }, 7);
+    expect(server.paths.filter(path => !path.includes("flags")).every(path => path.endsWith("?scope=library&library_id=7"))).toBe(true);
+    expect(server.paths.some(path => path.startsWith("PUT"))).toBe(true);
+    expect(localStorage.getItem(localKey())).toBe(local);
+  });
+
+  it("doesn't take a missing library for a server that can't keep layouts", async () => {
+    server.routes = false;
+    await expect(loadHomeLayout(session, 7)).rejects.toThrow("404");
+    server.routes = true;
+    expect(await loadHomeLayout(session)).not.toBeNull();
   });
 });
 
