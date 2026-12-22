@@ -1,0 +1,69 @@
+name: Announce release
+
+# Posts a full release to the Discord server's #releases channel, pinging the Release Pings role,
+# and a release candidate to #beta-testing, pinging Beta Tester (scripts/discord-release.mjs): the
+# title, its Highlights and a link to the notes and download.
+#
+# It runs when a release or a candidate is published by hand (a draft only reaches Discord once it
+# is published), when Promote release candidate finishes (it calls this workflow: GitHub starts no
+# workflow for a release that a workflow's own token edits), and by hand from the Actions tab with
+# a tag, to post one again. Needs the DISCORD_RELEASES_WEBHOOK secret for releases and
+# DISCORD_BETA_WEBHOOK for candidates; DISCORD_RELEASE_ROLE_ID and DISCORD_BETA_ROLE_ID (repository
+# variables) are the roles to ping. Without the secret it does nothing. See docs/MAINTAINING.md,
+# "Discord".
+
+on:
+  release:
+    # published: a draft, release or candidate, is published. released: a full release is published,
+    # or a candidate is made the release by hand on GitHub. Publishing a full release sends both, so
+    # the job below takes it from released only.
+    types: [published, released]
+  workflow_call:
+    inputs:
+      tag:
+        description: The release's tag, for example v1.3.0
+        required: true
+        type: string
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: The release's tag, for example v1.3.0
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  announce:
+    if: github.event_name != 'release' || github.event.action == 'released' || github.event.release.prerelease
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+
+      - name: Post to Discord
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ inputs.tag || github.event.release.tag_name }}
+          DISCORD_RELEASES_WEBHOOK: ${{ secrets.DISCORD_RELEASES_WEBHOOK }}
+          DISCORD_RELEASE_ROLE_ID: ${{ vars.DISCORD_RELEASE_ROLE_ID }}
+          DISCORD_BETA_WEBHOOK: ${{ secrets.DISCORD_BETA_WEBHOOK }}
+          DISCORD_BETA_ROLE_ID: ${{ vars.DISCORD_BETA_ROLE_ID }}
+        run: |
+          # A candidate's tag ends in -rc.<n>.
+          case "$TAG" in *-rc.*) hook="$DISCORD_BETA_WEBHOOK"; name=DISCORD_BETA_WEBHOOK ;; *) hook="$DISCORD_RELEASES_WEBHOOK"; name=DISCORD_RELEASES_WEBHOOK ;; esac
+          if [ -z "$hook" ]; then
+            echo "::notice::$name is not set, so $TAG was not announced."
+            exit 0
+          fi
+          node scripts/discord-release.mjs "$TAG"
+          echo "Announced $TAG on Discord." >> "$GITHUB_STEP_SUMMARY"

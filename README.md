@@ -104,6 +104,10 @@ Hopper is an independent, community-built client. It is not affiliated with or e
 - **Playback speed** isn't available. The TV ignores speed changes on streamed video, so Hopper doesn't offer it.
 - **Watch Party** has been tested on one LG TV (webOS 22), alone and with a second device in the party. A party with two LG TVs, and webOS 6, haven't been tried yet.
 
+## Community
+
+Join the [Hopper Discord server](https://discord.gg/fS8RGChzRk) for news, help and feature ideas. Every release is posted in #releases, and you can choose to be notified. Please report bugs as [GitHub issues](https://github.com/wjbeckett/hopper-webos/issues) so they don't get lost.
+
 ## Contributing
 
 Bug reports and focused pull requests are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) covers setup, running in a browser, deploying to an LG TV and project conventions.
