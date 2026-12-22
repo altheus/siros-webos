@@ -1,18 +1,23 @@
 name: Announce release
 
-# Posts a full release to the Discord server's #releases channel (scripts/discord-release.mjs):
-# its title, a ping for the Release Pings role, its Highlights and a link to the notes and download.
-# Release candidates are not announced.
+# Posts a full release to the Discord server's #releases channel, pinging the Release Pings role,
+# and a release candidate to #beta-testing, pinging Beta Tester (scripts/discord-release.mjs): the
+# title, its Highlights and a link to the notes and download.
 #
-# It runs when a full release is published by hand (a release made without candidates), when
-# Promote release candidate finishes (it calls this workflow: GitHub starts no workflow for a
-# release that a workflow's own token edits), and by hand from the Actions tab with a tag, to post
-# a release again. Needs the DISCORD_RELEASES_WEBHOOK secret; DISCORD_RELEASE_ROLE_ID (a repository
-# variable) is the role to ping. Without the secret it does nothing. See docs/MAINTAINING.md, "Discord".
+# It runs when a release or a candidate is published by hand (a draft only reaches Discord once it
+# is published), when Promote release candidate finishes (it calls this workflow: GitHub starts no
+# workflow for a release that a workflow's own token edits), and by hand from the Actions tab with
+# a tag, to post one again. Needs the DISCORD_RELEASES_WEBHOOK secret for releases and
+# DISCORD_BETA_WEBHOOK for candidates; DISCORD_RELEASE_ROLE_ID and DISCORD_BETA_ROLE_ID (repository
+# variables) are the roles to ping. Without the secret it does nothing. See docs/MAINTAINING.md,
+# "Discord".
 
 on:
   release:
-    types: [released]
+    # published: a draft, release or candidate, is published. released: a full release is published,
+    # or a candidate is made the release by hand on GitHub. Publishing a full release sends both, so
+    # the job below takes it from released only.
+    types: [published, released]
   workflow_call:
     inputs:
       tag:
@@ -31,6 +36,7 @@ permissions:
 
 jobs:
   announce:
+    if: github.event_name != 'release' || github.event.action == 'released' || github.event.release.prerelease
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -50,9 +56,13 @@ jobs:
           TAG: ${{ inputs.tag || github.event.release.tag_name }}
           DISCORD_RELEASES_WEBHOOK: ${{ secrets.DISCORD_RELEASES_WEBHOOK }}
           DISCORD_RELEASE_ROLE_ID: ${{ vars.DISCORD_RELEASE_ROLE_ID }}
+          DISCORD_BETA_WEBHOOK: ${{ secrets.DISCORD_BETA_WEBHOOK }}
+          DISCORD_BETA_ROLE_ID: ${{ vars.DISCORD_BETA_ROLE_ID }}
         run: |
-          if [ -z "$DISCORD_RELEASES_WEBHOOK" ]; then
-            echo "::notice::DISCORD_RELEASES_WEBHOOK is not set, so $TAG was not announced."
+          # A candidate's tag ends in -rc.<n>.
+          case "$TAG" in *-rc.*) hook="$DISCORD_BETA_WEBHOOK"; name=DISCORD_BETA_WEBHOOK ;; *) hook="$DISCORD_RELEASES_WEBHOOK"; name=DISCORD_RELEASES_WEBHOOK ;; esac
+          if [ -z "$hook" ]; then
+            echo "::notice::$name is not set, so $TAG was not announced."
             exit 0
           fi
           node scripts/discord-release.mjs "$TAG"

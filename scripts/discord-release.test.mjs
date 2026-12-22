@@ -80,6 +80,38 @@ describe("discordMessage", () => {
     expect(discordMessage({ name: "Hopper 1.3.0", url, body: notes }).allowed_mentions).toEqual({ parse: [], roles: [] });
   });
 
+  it("announces a candidate for testing, with what changed since the last one", () => {
+    const body = [
+      "<!-- candidate -->",
+      "> **Release candidate 2.** A test build of the next release.",
+      "",
+      "**Changed since Hopper 1.4.0 RC 1:** https://github.com/wjbeckett/hopper-webos/compare/v1.4.0-rc.1...v1.4.0-rc.2",
+      "",
+      "<!-- /candidate -->",
+      "",
+      "## Highlights",
+      "",
+      "- Watch Party. (#329)"
+    ].join("\n");
+    const rcUrl = "https://github.com/wjbeckett/hopper-webos/releases/tag/v1.4.0-rc.2";
+    const message = discordMessage({ name: "Hopper 1.4.0 RC 2", url: rcUrl, body, roleId: "456", candidate: true });
+    expect(message.content.split("\n\n").slice(0, 4)).toEqual([
+      "## Hopper 1.4.0 RC 2 is ready to test",
+      "<@&456>",
+      "Changed since Hopper 1.4.0 RC 1: <https://github.com/wjbeckett/hopper-webos/compare/v1.4.0-rc.1...v1.4.0-rc.2>",
+      "### Highlights\n- Watch Party."
+    ]);
+    expect(message.content).toContain(`Download and install steps: <${rcUrl}>`);
+    expect(message.content).not.toContain("Release candidate 2");
+    expect(message.allowed_mentions.roles).toEqual(["456"]);
+  });
+
+  it("leaves out the Changed since line for the first candidate", () => {
+    const { content } = discordMessage({ name: "Hopper 1.4.0 RC 1", url, body: "<!-- candidate -->\n> **Release candidate 1.**\n<!-- /candidate -->\n\n## Fixed\n\n- A fix.\n", candidate: true });
+    expect(content).not.toContain("Changed since");
+    expect(content).toContain("is ready to test");
+  });
+
   it("stays within Discord's limit and says how many were left out", () => {
     const many = Array.from({ length: 80 }, (_, i) => `- Change number ${i} with a fairly long description of what it does for viewers. (#${i})`).join("\n");
     const { content } = discordMessage({ name: "Hopper 1.4.0", url, body: `## New and improved\n\n${many}\n\n## Fixed\n\n${many}\n`, roleId: "123" });
