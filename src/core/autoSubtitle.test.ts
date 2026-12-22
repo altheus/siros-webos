@@ -84,12 +84,25 @@ describe("Auto's subtitle pick (#422)", () => {
     expect(at([track("eng")], { mode: "off" })).toBeNull();
   });
 
-  it("picks nothing without a language or with no tracks", () => {
-    // Always too, as the web client does; Android's own test expects any track there.
-    for (const mode of ["always", "auto", null]) for (const preferredLanguage of [null, ""]) {
-      expect(at([track("eng"), track("eng", { forced: true })], { preferredLanguage, mode, showForced: true, audioLanguage: "en" })).toBeNull();
+  it("shows only the audio's forced track when no language is set, in every mode", () => {
+    // On Always Android's own test expects any track; this follows the web client.
+    const tracks = [track("eng"), track("fre", { forced: true }), track("eng", { forced: true })];
+    for (const mode of ["always", "auto", "off", null]) {
+      expect(at(tracks, { preferredLanguage: null, mode, showForced: true, audioLanguage: "en" })).toBe(2);
+      expect(at(tracks, { preferredLanguage: null, mode, showForced: true, audioLanguage: "ja" })).toBeNull();
+      expect(at(tracks, { preferredLanguage: null, mode, showForced: false, audioLanguage: "en" })).toBeNull();
     }
-    expect(at([track("eng", { forced: true })], { preferredLanguage: null, mode: "off", showForced: true, audioLanguage: "en" })).toBe(0);
+  });
+
+  it("picks a forced track that is an image, though Silo has to burn it in", () => {
+    const tracks = [track("eng"), track("eng", { codec: pgs, forced: true })];
+    for (const [preferredLanguage, mode] of [["en", "auto"], ["en", "off"], [null, "auto"], [null, "always"]]) {
+      expect(at(tracks, { preferredLanguage, mode, showForced: true, audioLanguage: "en" })).toBe(1);
+    }
+  });
+
+  it("picks nothing for None, or with no tracks", () => {
+    for (const mode of ["always", "auto"]) expect(at([track("eng"), track("eng", { forced: true })], { preferredLanguage: "", mode, showForced: true, audioLanguage: "en" })).toBeNull();
     expect(at([])).toBeNull();
   });
 

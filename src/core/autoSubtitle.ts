@@ -26,7 +26,7 @@ export type AutoSubtitleCandidate = {
 };
 
 export type AutoSubtitleContext = {
-  /** null or empty: none, so only the series' track or, with subtitles off, a forced one. */
+  /** null: not set, so only forced subtitles; "": None, so not even those unless the mode is off. */
   preferredLanguage: string | null;
   /** off, auto or always; empty is auto. */
   mode: string | null;
@@ -111,6 +111,7 @@ function signatureScore(track: AutoSubtitleCandidate, signature: SubtitleTrackSi
 export function resolveAutoSubtitle(candidates: AutoSubtitleCandidate[], context: AutoSubtitleContext): AutoSubtitleCandidate | null {
   const playable = candidates.filter(track => !track.unplayable);
   const inLanguage = (key: string) => playable.filter(track => subtitleLanguageKey(track.language) === key);
+  // Image tracks too, though Silo converts the film to show them: forced subtitles are there for a reason.
   const forcedIn = (key: string | null) => context.showForced && key ? best(inLanguage(key).filter(track => track.forced)) : null;
   const mode = norm(context.mode) || "auto";
   const audio = subtitleLanguageKey(context.audioLanguage);
@@ -121,10 +122,11 @@ export function resolveAutoSubtitle(candidates: AutoSubtitleCandidate[], context
   const chosen = signature && playable.find(track => matchesSignature(track, signature));
   if (chosen) return chosen;
 
-  // No language, no subtitles, on Always too: Settings calls it None, and the web client does the
-  // same. Android TV picks any track there.
+  if (context.preferredLanguage != null && !context.preferredLanguage.trim()) return null;
+  // No language set: no full subtitles, on Always too, as in the web client (Android TV picks any
+  // track there). Forced ones still show.
   const wanted = subtitleLanguageKey(context.preferredLanguage);
-  if (!wanted) return null;
+  if (!wanted) return forcedIn(audio);
   if (mode === "auto" && audio === wanted) return forcedIn(wanted);
 
   // A series watched with SDH keeps SDH where the exact track is missing, but one watched with the
