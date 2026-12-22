@@ -13,7 +13,8 @@ import { clearDeviceSubtitleAppearance, clearDeviceSubtitleBrightness, clearScop
 import { SUBTITLE_APPEARANCE_CHOICES, settingsAppearanceChoices, subtitleChoiceLabel } from "../core/subtitleStyle";
 import type { SettingDefinition, SettingOption, SettingsContract, SubtitleAppearance } from "../api/settings";
 import { brightnessChoices, dimmedRgba, isDefaultBrightness, DEFAULT_SUBTITLE_BRIGHTNESS, SUBTITLE_BRIGHTNESS_KEY, SUBTITLE_RANGE_LABELS, SUBTITLE_RANGES, type SubtitleBrightness, type SubtitleRange } from "../core/subtitleBrightness";
-import { loadPreferredResolution, loadSavedBitrateCap } from "../api/playback";
+import { invalidateWatchDetail, loadPreferredResolution, loadSavedBitrateCap } from "../api/playback";
+import { isSubtitlePreferenceKey, loadSubtitlePreferences } from "../api/subtitlePreference";
 import { audioLanguageLeadChoices, audioLanguagePickerValue, audioLanguageSpecialLabel, isOriginalLanguage } from "../api/audioLanguage";
 import { getPlaybackConnection, resetLearnedLimit, runSpeedTest } from "../api/playbackConnection";
 import type { PlaybackConnection } from "../api/playbackConnection";
@@ -767,6 +768,8 @@ export function SettingsScreen({
     if (definition.key === "playback.preferred_quality") void loadPreferredResolution(session);
     // Every video start sends Maximum Bitrate as its cap (#330).
     if (definition.key === "playback.max_bitrate_kbps") void loadSavedBitrateCap(session);
+    // Auto's subtitle pick reads these, some of them from /watch answers kept from before the change (#422).
+    if (isSubtitlePreferenceKey(definition.key)) { invalidateWatchDetail(); void loadSubtitlePreferences(session); }
     return saved;
   }
 

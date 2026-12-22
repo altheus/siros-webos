@@ -345,7 +345,7 @@ export function DetailsScreen({ session, item, onPlay, onOpenSimilar, onOpen, on
           <div className="details-credit">{[detail.Author, detail.Narrator ? `Narrated by ${detail.Narrator}` : ""].filter(Boolean).join(" · ")}</div>
         ) : null}
         {detail.Type !== "AudioBook" && directorCredit ? <div className="details-credit">{`Directed by ${directorCredit}`}</div> : null}
-        {hasPlaybackSummary ? <PlaybackSummary detail={watchDetail} choices={choices} /> : null}
+        {hasPlaybackSummary ? <PlaybackSummary session={session} detail={watchDetail} choices={choices} /> : null}
         <div className="details-actions" data-hero-key={detail.Id}>
           <button ref={playRef} type="button" data-tv-focusable="true" className={`tv-button ${activeButton === null || activeButton === "play" ? "pin-open" : ""}`} aria-label={audiobook ? audiobookPlayLabel : canResume ? "Resume" : "Play"} onFocus={() => setActiveButton("play")} onClick={() => onPlay(playPosition, choices)}>
             <PlayIcon />

@@ -1,0 +1,120 @@
+import { catalogAutoSubtitleCandidates, resolveAutoSubtitle, startAudioLanguage, type AutoSubtitleContext, type SubtitleTrackSignature } from "../core/autoSubtitle";
+import type { Session } from "../types";
+import { serverLanguageTag, type FileVersion, type SubtitleInventory, type SubtitleTrack, type WatchDetail } from "./playback";
+import { getEffectiveSettings } from "./settings";
+import { requestV2 } from "./silo";
+
+/*
+ * What Auto's subtitle pick reads (#422). `/watch` answers for the profile, this TV, the title's
+ * library and its series together (`effective_subtitle_*`), with the track last chosen for the
+ * series, so a start needs no extra request. It leaves out a setting nobody has set, and then the
+ * profile's own effective settings stand in, as on Android TV.
+ */
+
+type SubtitlePreferences = { language: string | null; mode: string | null; showForced: boolean };
+
+const SUBTITLE_KEYS = ["playback.subtitle_language", "playback.subtitle_mode", "playback.show_forced_subtitles"];
+export const isSubtitlePreferenceKey = (key: string) => SUBTITLE_KEYS.includes(key);
+
+const profileKey = (session: Session) => `${session.serverUrl}|${session.userId}|${session.profileId ?? ""}`;
+/** By profile, so a phone's borrowed profile (#156) never plays with the TV profile's settings. */
+const preferences = new Map<string, SubtitlePreferences>();
+const reads = new Map<string, number>();
+
+/** Read the profile's subtitle settings for this TV, e.g. after Settings changes one. A failed read keeps the last. */
+export async function loadSubtitlePreferences(session: Session) {
+  const key = profileKey(session);
+  const read = (reads.get(key) ?? 0) + 1;
+  reads.set(key, read);
+  try {
+    const settings = await getEffectiveSettings(session, SUBTITLE_KEYS);
+    // Two quick changes in Settings: the later read wins, whichever answers last.
+    if (reads.get(key) !== read) return;
+    const text = (name: string) => { const value = settings.get(name)?.value; return typeof value === "string" && value.trim() ? value : null; };
+    preferences.set(key, { language: text(SUBTITLE_KEYS[0]), mode: text(SUBTITLE_KEYS[1]), showForced: settings.get(SUBTITLE_KEYS[2])?.value !== false });
+  } catch { /* keep the last value */ }
+}
+
+/** How long a start may wait for the settings, counted from when the player opened. */
+const PREFERENCES_WAIT_MS = 1000;
+
+/**
+ * Resolves once the profile's subtitle settings are known, or after a second. They are read at
+ * launch, so this waits only for a borrowed profile, whose read goes out beside `/watch`, or
+ * after a failed read.
+ */
+export function subtitlePreferencesReady(session: Session): Promise<void> {
+  if (!session.temporary && preferences.has(profileKey(session))) return Promise.resolve();
+  return Promise.race([loadSubtitlePreferences(session), new Promise<void>(resolve => { setTimeout(resolve, PREFERENCES_WAIT_MS); })]);
+}
+
+/**
+ * Choices made on this TV that a `/watch` answer may be too old to show: one read before the save
+ * landed still describes the previous choice. `choice` null is Auto.
+ */
+type SeriesChoice = { choice: { language: string; mode: string; signature: SubtitleTrackSignature | null } | null; savedAt?: number };
+const seriesChoices = new Map<string, SeriesChoice>();
+
+function saveSeriesChoice(session: Session, seriesId: string, choice: SeriesChoice["choice"], save: Promise<void>) {
+  const key = `${profileKey(session)}|${seriesId}`;
+  const entry: SeriesChoice = { choice };
+  seriesChoices.set(key, entry);
+  return save.then(
+    () => { entry.savedAt = performance.now(); },
+    reason => { if (seriesChoices.get(key) === entry) seriesChoices.delete(key); throw reason; }
+  );
+}
+
+/** What Auto goes by for this title, or null while nothing is known about the profile's settings. */
+function subtitleContext(session: Session, detail: WatchDetail): Omit<AutoSubtitleContext, "audioLanguage"> | null {
+  const own = preferences.get(profileKey(session));
+  const saved = seriesChoices.get(`${profileKey(session)}|${detail.series_id || detail.content_id}`);
+  const newer = saved && (saved.savedAt == null || detail.readAt == null || detail.readAt <= saved.savedAt) ? saved : undefined;
+  if (!own && !newer?.choice && !detail.effective_subtitle_mode?.trim() && !detail.effective_subtitle_language?.trim()) return null;
+  const automatic = newer?.choice === null;
+  const language = newer?.choice?.language || (automatic ? null : detail.effective_subtitle_language?.trim()) || own?.language || null;
+  const mode = newer?.choice?.mode ?? ((automatic ? null : detail.effective_subtitle_mode?.trim()) || own?.mode || null);
+  return {
+    preferredLanguage: language,
+    mode,
+    showForced: (automatic ? undefined : detail.effective_show_forced_subtitles) ?? own?.showForced ?? true,
+    signature: newer ? newer.choice?.signature : detail.effective_subtitle_track_signature
+  };
+}
+
+/**
+ * The subtitle Auto starts `version` with: its combined index, -1 for none, or undefined while the
+ * settings aren't known. `audioIndex` is the audio track the viewer chose, if any.
+ */
+export function autoSubtitleIndex(session: Session, detail: WatchDetail, version: FileVersion, audioIndex?: number): number | undefined {
+  const context = subtitleContext(session, detail);
+  if (!context) return undefined;
+  const pick = resolveAutoSubtitle(catalogAutoSubtitleCandidates(version.subtitle_tracks ?? []), { ...context, audioLanguage: startAudioLanguage(version, audioIndex) });
+  return pick ? pick.selectionIndex : -1;
+}
+
+const prefsPath = (seriesId: string) => `/subtitle-prefs/${encodeURIComponent(seriesId)}`;
+
+/** Remembers a title page's pick for the series (or the movie); no track is Off. */
+export function saveSubtitleChoice(session: Session, seriesId: string, track: SubtitleTrack | undefined, index: number) {
+  const signature = track ? { source: track.source ?? (track.external ? "external" : "embedded"), language: serverLanguageTag(track.language) || null, codec: track.codec?.trim() || null, label: track.title?.trim() || null, forced: track.forced ?? false, hearing_impaired: track.hearing_impaired ?? false } : null;
+  const language = track ? serverLanguageTag(track.language) : "";
+  const mode = track ? "always" : "off";
+  return saveSeriesChoice(session, seriesId, { language, mode, signature }, requestV2<void>(session, prefsPath(seriesId), { method: "PUT", body: JSON.stringify({ subtitle_language: language, subtitle_track_index: track ? Math.max(0, index) : -1, external_subtitle_path: "", subtitle_mode: mode, track_signature: signature }) }));
+}
+
+/** Auto: forgets the series' choice, so the profile's settings apply again. */
+export function clearSubtitleChoice(session: Session, seriesId: string) {
+  return saveSeriesChoice(session, seriesId, null, requestV2<void>(session, prefsPath(seriesId), { method: "DELETE" }));
+}
+
+/**
+ * Remembers a pick made in the player. `show_forced_subtitles` is left out, as in the official
+ * clients: sending it would pin the forced setting on this series, over the profile's own.
+ */
+export function saveSubtitlePreference(session: Session, seriesId: string, track?: SubtitleInventory) {
+  const signature = track ? { source: track.source, language: track.language, codec: track.codec, label: track.label, forced: track.forced, hearing_impaired: track.hearing_impaired } : null;
+  const language = track?.language ?? "";
+  const mode = track ? "always" : "off";
+  return saveSeriesChoice(session, seriesId, { language, mode, signature }, requestV2<void>(session, prefsPath(seriesId), { method: "PUT", body: JSON.stringify({ subtitle_language: language, subtitle_track_index: track?.combined_index ?? -1, external_subtitle_path: "", subtitle_mode: mode, track_signature: signature }) }));
+}

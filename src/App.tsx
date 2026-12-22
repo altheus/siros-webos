@@ -32,6 +32,7 @@ import { installKeyboardTracking, virtualKeyboardVisible } from "./platform/keyb
 import type { SectionBrowseArgs } from "./screens/SectionBrowseScreen";
 import type { AudiobookGroup } from "./api/silo";
 import { invalidateWatchDetail, setPreferredResolution, setSavedBitrateCap, type PlaybackChoices } from "./api/playback";
+import { loadSubtitlePreferences } from "./api/subtitlePreference";
 import { applyResumeState, applyServerUserData, applyWatchedState, publishPlaybackSettled, publishWatchState } from "./core/watchState";
 import { firstEpisodeOfSeason, nextEpisodeAfter } from "./core/episodeNavigation";
 import { publishRailsChanged } from "./core/watchState";
@@ -487,6 +488,8 @@ export default function App() {
     let alive = true;
     void hydrateTitleArt(session);
     void hydrateAdvisoryAge(session);
+    // Auto's subtitle pick (#422).
+    void loadSubtitlePreferences(session);
     getEffectiveSettings(session, ["ui.theme_music_enabled", "ui.theme_music_loop", "playback.preferred_quality"]).then(effective => {
       if (!alive) return;
       setThemeMusicPreferences(effective.get("ui.theme_music_enabled")?.value === true, effective.get("ui.theme_music_loop")?.value === true);
