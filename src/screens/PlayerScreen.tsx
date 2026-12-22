@@ -10,6 +10,7 @@ import { nextSeekStep, type SeekStep } from "../core/seekLanding";
 import { decideSeek, mountedFileRange } from "../core/seekPolicy";
 import { allowDirectPlay, invalidateWatchDetail, pinMediaFile, PlaybackRefused, serverPlaybackFeatures, isAudioOnlyFile, pickedQualityCap, pickedQualityOf, startCapKbps, type PickedQuality, recoveryFeatureOn, planSummaryDiagnostics, reportPlanSummary, type ReportedPlan, degradationCodes, elementAudioTrack, playingFileId, playingVersion, syncProgress, isDirectPlay, allowDolbyAudio, playbackServerEnd, playbackServerEndNotice, setBufferingQualityMode, selectPlaybackVersion, getMarkers, isDolbyAudio, getTrickplay, getWatchDetail, prefetchWatchDetail, playbackUrl, replanPlaybackV3, reportProgress, saveAudioPreference, startPlaybackV3, startQuality, stopPlayback, stopPlaybackKeepalive, type AudioTrack, type FileMarkers, subtitleUnplayable, type PlaybackChoices, type PlaybackFailure, type PlaybackPlan, type Quality, type SubtitleInventory, type Trickplay, type WatchDetail } from "../api/playback";
 import { autoSubtitleIndex, saveSubtitlePreference, subtitlePreferencesReady } from "../api/subtitlePreference";
+import { refusedForSubtitle } from "../core/autoSubtitle";
 import { lowerQualityOfferText, lowerQualityOption, ProgressWatch, RebufferWatch, usePartyBinding, type PartyExit, type PartyPlayback } from "./playerWatchParty";
 import { WatchPartyOverPlayer } from "./WatchPartyScreen";
 import { IDLE_OBSERVATION, roomTransportAuthorized, type RoomPlayerObservation } from "../core/roomPlaybackBinding";
@@ -1236,8 +1237,9 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
       // The profile's Resolution for a video, "auto" for music and audiobooks (#344).
       const start = (subtitle: number | undefined) => startPlaybackV3(session, watch, startVersion, undefined, choices?.audioIndex, subtitle, at ? at.local : playbackStart, undefined, book.current ? "client" : "server");
       const started = await start(subtitleIndex).catch(reason => {
-        // Silo refuses the whole start for a subtitle it can't show. Nobody asked for this one: play without it.
-        if (!alive || !automaticSubtitle || subtitleIndex == null || subtitleIndex < 0 || !(reason instanceof PlaybackRefused)) throw reason;
+        // Silo refuses the whole start for a subtitle it can't show. Nobody asked for this one: play
+        // without it. Any other refusal is the answer, at once: a party acts on it.
+        if (!alive || !automaticSubtitle || subtitleIndex == null || subtitleIndex < 0 || !(reason instanceof PlaybackRefused) || !refusedForSubtitle(reason.reason)) throw reason;
         clientDiagnostic("start refused with Auto's subtitle; starting without it", { reason: reason.reason });
         return start(-1);
       });

@@ -677,9 +677,12 @@ export function SettingsScreen({
       return true;
     }
     try {
-      if (value == null) await clearSetting(session, definition);
+      // None for subtitles is a choice, stored as null: a cleared key would mean no language was set (#422).
+      if (value == null && definition.key !== "playback.subtitle_language") await clearSetting(session, definition);
       else await putSetting(session, definition, value);
       mirrorForPlayer([[definition.key, value ?? DEVICE_DEFAULTS[definition.key]]]);
+      // Auto's subtitle pick reads these, some of them from /watch answers kept from before the change (#422).
+      if (isSubtitlePreferenceKey(definition.key)) { invalidateWatchDetail(); void loadSubtitlePreferences(session); }
       return true;
     } catch (reason) {
       setValues(current => new Map(current).set(definition.key, previous));
@@ -768,8 +771,6 @@ export function SettingsScreen({
     if (definition.key === "playback.preferred_quality") void loadPreferredResolution(session);
     // Every video start sends Maximum Bitrate as its cap (#330).
     if (definition.key === "playback.max_bitrate_kbps") void loadSavedBitrateCap(session);
-    // Auto's subtitle pick reads these, some of them from /watch answers kept from before the change (#422).
-    if (isSubtitlePreferenceKey(definition.key)) { invalidateWatchDetail(); void loadSubtitlePreferences(session); }
     return saved;
   }
 

@@ -2,9 +2,9 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Session, SiloItem } from "../types";
 
 type Init = { method?: string; body?: string; headers?: Record<string, string> };
-const answers = { settings: {} as Record<string, unknown>, watch: {} as Record<string, unknown> };
+const answers = { settings: {} as Record<string, unknown>, watch: {} as Record<string, unknown>, source: "profile" };
 const requestV2 = vi.fn(async (_session: Session, path: string, _init?: Init): Promise<unknown> => {
-  if (path.startsWith("/settings/values/effective")) return { items: Object.entries(answers.settings).map(([key, value]) => ({ key, value })) };
+  if (path.startsWith("/settings/values/effective")) return { items: Object.entries(answers.settings).map(([key, value]) => ({ key, value, source: answers.source })) };
   if (path.startsWith("/watch/")) return { content_id: "e1", series_id: "s1", title: "Episode", versions: [version], ...answers.watch };
   return undefined;
 });
@@ -26,6 +26,7 @@ beforeEach(() => {
   requestV2.mockClear();
   answers.settings = {};
   answers.watch = {};
+  answers.source = "profile";
   session = { serverUrl: "https://silo.example.com", accessToken: "a", refreshToken: "r", userId: "u", username: "", profileId: `p${++count}` } as Session;
 });
 
@@ -47,6 +48,51 @@ describe("what Auto's subtitle pick reads (#422)", () => {
     setting("fr", "auto");
     await loadSubtitlePreferences(session);
     expect(autoSubtitleIndex(session, detail, version)).toBe(2);
+  });
+
+  it("tells None from a language nobody set, in /watch", async () => {
+    setting("fr", "always");
+    await loadSubtitlePreferences(session);
+    answers.watch = { effective_subtitle_language: "", effective_subtitle_mode: "always" };
+    expect(autoSubtitleIndex(session, await watch(), version)).toBe(-1);
+    answers.watch = { effective_subtitle_mode: "always" };
+    expect(autoSubtitleIndex(session, await watch(), version)).toBe(2);
+    answers.watch = { effective_subtitle_language: "en", effective_subtitle_mode: "always" };
+    expect(autoSubtitleIndex(session, await watch(), version)).toBe(0);
+  });
+
+  it("tells None from a language nobody set, in the settings", async () => {
+    const detail = await watch();
+    setting(null, "always");
+    await loadSubtitlePreferences(session);
+    expect(autoSubtitleIndex(session, detail, version)).toBe(-1);
+    // Nobody set one: Always shows the best track there is, as on Android TV.
+    answers.source = "default";
+    await loadSubtitlePreferences(session);
+    expect(autoSubtitleIndex(session, detail, version)).toBe(0);
+    setting("fr", "always");
+    await loadSubtitlePreferences(session);
+    expect(autoSubtitleIndex(session, detail, version)).toBe(2);
+  });
+
+  it("keeps an older read's answer when a newer one fails, and never puts it over a newer one's", async () => {
+    const detail = await watch();
+    const answer = (language: string) => ({ items: [{ key: "playback.subtitle_language", value: language, source: "profile" }, { key: "playback.subtitle_mode", value: "always", source: "profile" }] });
+    const later = () => { let resolve!: (value: unknown) => void; const promise = new Promise(done => { resolve = done; }); requestV2.mockImplementationOnce(() => promise); return resolve; };
+    const first = later();
+    const older = loadSubtitlePreferences(session);
+    requestV2.mockImplementationOnce(async () => { throw new Error("503"); });
+    await loadSubtitlePreferences(session);
+    first(answer("fr"));
+    await older;
+    expect(autoSubtitleIndex(session, detail, version)).toBe(2);
+    const slow = later();
+    const stale = loadSubtitlePreferences(session);
+    setting("en", "always");
+    await loadSubtitlePreferences(session);
+    slow(answer("fr"));
+    await stale;
+    expect(autoSubtitleIndex(session, detail, version)).toBe(0);
   });
 
   it("reads a borrowed profile's own settings", async () => {
@@ -86,6 +132,19 @@ describe("a choice made on this TV", () => {
     // Another device has chosen French since.
     answers.watch = { effective_subtitle_language: "fr", effective_subtitle_mode: "always" };
     expect(autoSubtitleIndex(session, await watch(), version)).toBe(2);
+  });
+
+  it("finds a track with no language tag by its signature, even where the language is None", async () => {
+    const untagged = { codec: "subrip", title: "Signs" };
+    const file = { ...version, subtitle_tracks: [english, untagged] };
+    answers.watch = { effective_subtitle_language: "" };
+    const detail = await watch();
+    const saved = saveSubtitleChoice(session, "s1", untagged, 1);
+    expect(autoSubtitleIndex(session, detail, file)).toBe(1);
+    await saved;
+    await new Promise(resolve => setTimeout(resolve, 5));
+    answers.watch = { effective_subtitle_language: "", effective_subtitle_mode: "always", effective_subtitle_track_signature: { source: "embedded", codec: "subrip", label: "Signs", forced: false, hearing_impaired: false } };
+    expect(autoSubtitleIndex(session, await watch(), file)).toBe(1);
   });
 
   it("goes when the server refuses it", async () => {

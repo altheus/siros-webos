@@ -11,6 +11,7 @@ import { requestV2 } from "./silo";
  * profile's own effective settings stand in, as on Android TV.
  */
 
+/** `language`: null is not set, "" is None (no subtitles). */
 type SubtitlePreferences = { language: string | null; mode: string | null; showForced: boolean };
 
 const SUBTITLE_KEYS = ["playback.subtitle_language", "playback.subtitle_mode", "playback.show_forced_subtitles"];
@@ -19,7 +20,9 @@ export const isSubtitlePreferenceKey = (key: string) => SUBTITLE_KEYS.includes(k
 const profileKey = (session: Session) => `${session.serverUrl}|${session.userId}|${session.profileId ?? ""}`;
 /** By profile, so a phone's borrowed profile (#156) never plays with the TV profile's settings. */
 const preferences = new Map<string, SubtitlePreferences>();
+/** The last read sent for each profile, and the last one whose answer is in `preferences`. */
 const reads = new Map<string, number>();
+const answered = new Map<string, number>();
 
 /** Read the profile's subtitle settings for this TV, e.g. after Settings changes one. A failed read keeps the last. */
 export async function loadSubtitlePreferences(session: Session) {
@@ -28,10 +31,19 @@ export async function loadSubtitlePreferences(session: Session) {
   reads.set(key, read);
   try {
     const settings = await getEffectiveSettings(session, SUBTITLE_KEYS);
-    // Two quick changes in Settings: the later read wins, whichever answers last.
-    if (reads.get(key) !== read) return;
-    const text = (name: string) => { const value = settings.get(name)?.value; return typeof value === "string" && value.trim() ? value : null; };
-    preferences.set(key, { language: text(SUBTITLE_KEYS[0]), mode: text(SUBTITLE_KEYS[1]), showForced: settings.get(SUBTITLE_KEYS[2])?.value !== false });
+    // Two quick changes in Settings: an older read never replaces a newer one's answer, but
+    // stands if the newer one fails.
+    if ((answered.get(key) ?? 0) > read) return;
+    answered.set(key, read);
+    const language = settings.get(SUBTITLE_KEYS[0]);
+    const mode = settings.get(SUBTITLE_KEYS[1])?.value;
+    // A stored null is None; the same null from the contract's default is a language nobody set.
+    const none = language?.value == null && language?.source != null && language.source !== "default";
+    preferences.set(key, {
+      language: typeof language?.value === "string" ? language.value.trim() : none ? "" : null,
+      mode: typeof mode === "string" && mode.trim() ? mode : null,
+      showForced: settings.get(SUBTITLE_KEYS[2])?.value !== false
+    });
   } catch { /* keep the last value */ }
 }
 
@@ -70,9 +82,12 @@ function subtitleContext(session: Session, detail: WatchDetail): Omit<AutoSubtit
   const own = preferences.get(profileKey(session));
   const saved = seriesChoices.get(`${profileKey(session)}|${detail.series_id || detail.content_id}`);
   const newer = saved && (saved.savedAt == null || detail.readAt == null || detail.readAt <= saved.savedAt) ? saved : undefined;
-  if (!own && !newer?.choice && !detail.effective_subtitle_mode?.trim() && !detail.effective_subtitle_language?.trim()) return null;
+  if (!own && !newer?.choice && !detail.effective_subtitle_mode?.trim() && detail.effective_subtitle_language == null) return null;
   const automatic = newer?.choice === null;
-  const language = newer?.choice?.language || (automatic ? null : detail.effective_subtitle_language?.trim()) || own?.language || null;
+  // An empty language from /watch is the contract's None, and stays one: only a missing field falls
+  // through to the profile's settings. (Android TV reads both as not set.) A chosen track with no
+  // language tag says nothing about the language; its signature finds it.
+  const language = newer?.choice?.language || ((automatic ? undefined : detail.effective_subtitle_language?.trim()) ?? own?.language ?? null);
   const mode = newer?.choice?.mode ?? ((automatic ? null : detail.effective_subtitle_mode?.trim()) || own?.mode || null);
   return {
     preferredLanguage: language,

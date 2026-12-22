@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { SubtitleTrack } from "../api/playback";
-import { catalogAutoSubtitleCandidates, resolveAutoSubtitle, startAudioLanguage, subtitleLanguageKey, type AutoSubtitleCandidate, type AutoSubtitleContext } from "./autoSubtitle";
+import { catalogAutoSubtitleCandidates, refusedForSubtitle, resolveAutoSubtitle, startAudioLanguage, subtitleLanguageKey, type AutoSubtitleCandidate, type AutoSubtitleContext } from "./autoSubtitle";
 
 // Android's AutoSubtitleResolverTest (silo-android main, 21 December 2026, with #1305).
 const context = (over: Partial<AutoSubtitleContext> = {}): AutoSubtitleContext => ({ preferredLanguage: "en", mode: "always", showForced: false, ...over });
@@ -102,7 +102,6 @@ describe("the official clients' shared cases (subtitle-selection-conformance.jso
   const sdh = { source: "embedded", language: "en", codec: "srt", label: "English (SDH)", forced: false, hearing_impaired: true };
   const named = [c(0, "en", { title: "English" }), c(1, "en", { title: "English (SDH)", hearingImpaired: true })];
   const forced = { forced: true };
-  // Not here: the two "auto_no_preferred_match" cases, which Android's and tvOS's tests don't have either.
   const cases: Array<[string, AutoSubtitleCandidate[], Partial<AutoSubtitleContext>, number | null]> = [
     ["off_without_forced_disables", [c(0, "en", forced), c(1, "en")], { mode: "off", audioLanguage: "en" }, null],
     ["off_with_show_forced_selects_forced_matching_audio", [c(0, "fr", forced), c(1, "en"), c(2, "en", forced)], { preferredLanguage: "fr", mode: "off", showForced: true, audioLanguage: "en" }, 2],
@@ -116,10 +115,21 @@ describe("the official clients' shared cases (subtitle-selection-conformance.jso
     ["always_exact_track_signature_wins_even_for_forced_or_sdh", named, { audioLanguage: "en", signature: sdh }, 1],
     ["auto_exact_track_signature_wins_over_same_language_suppression", named, { mode: "auto", audioLanguage: "en", signature: sdh }, 1],
     ["source_priority_embedded_beats_external_beats_downloaded", [c(0, "en", { source: "downloaded" }), c(1, "en", { source: "external" }), c(2, "en")], { audioLanguage: "ja" }, 2],
-    ["unplayable_tracks_are_never_selected", [c(0, "en", { codec: "arib_caption", unplayable: true }), c(1, "en", { source: "external" })], { audioLanguage: "ja" }, 1]
+    ["unplayable_tracks_are_never_selected", [c(0, "en", { codec: "arib_caption", unplayable: true }), c(1, "en", { source: "external" })], { audioLanguage: "ja" }, 1],
+    ["auto_no_preferred_match_ignores_unrelated_forced_track", [c(0, "en", forced)], { preferredLanguage: "es", mode: "auto", showForced: true, audioLanguage: "ja" }, null],
+    ["auto_no_preferred_match_keeps_audio_language_forced_track", [c(0, "fr", forced), c(1, "de", forced)], { mode: "auto", showForced: true, audioLanguage: "de" }, 1]
   ];
   it.each(cases)("%s", (_name, tracks, over, expected) => {
     expect(resolveAutoSubtitle(tracks, context(over))?.selectionIndex ?? null).toBe(expected);
+  });
+});
+
+describe("a start refused with Auto's subtitle", () => {
+  it.each(["subtitle_track_invalid", "subtitle_track_unavailable", "subtitle_codec_unsupported", "subtitle_burn_in_source_unsupported", "subtitle_conversion_unsupported", "subtitle_artifact_unavailable"])("is tried without it for %s", reason => {
+    expect(refusedForSubtitle(reason)).toBe(true);
+  });
+  it.each(["no_alternate_version", "hdr_transcode_unsupported", "transcoding_disabled", "bitrate_policy_unavailable", "conversion_tool_unavailable", "source_unreadable", undefined])("stands for %s", reason => {
+    expect(refusedForSubtitle(reason)).toBe(false);
   });
 });
 

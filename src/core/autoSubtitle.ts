@@ -26,7 +26,7 @@ export type AutoSubtitleCandidate = {
 };
 
 export type AutoSubtitleContext = {
-  /** null: no preference; "": no subtitles. */
+  /** null: not set; "": None, so no subtitles. */
   preferredLanguage: string | null;
   /** off, auto or always; empty is auto. */
   mode: string | null;
@@ -132,8 +132,19 @@ export function resolveAutoSubtitle(candidates: AutoSubtitleCandidate[], context
     ? (track: AutoSubtitleCandidate) => [Number(namesCommentary(track.title) !== namesCommentary(signature.label)), -signatureScore(track, signature), ...preference(track)]
     : preference;
   const full = best(wanted ? inLanguage(wanted) : playable, rank);
-  return full ?? (wanted && context.showForced ? best(playable.filter(track => track.forced)) : null);
+  // Nothing in the wanted language: the forced track for the audio, never one in an unrelated
+  // language. The server's shared rule; Android's resolver still takes any forced track.
+  return full ?? (wanted ? forcedIn(audio) : null);
 }
+
+/**
+ * Whether Silo refused a start because of its subtitle, so the title may play without it. Every such
+ * reason starts with "subtitle_": the subtitle policy's `track_invalid`, `track_unavailable`,
+ * `codec_unsupported` and `burn_in_source_unsupported`; `artifact_unavailable` when the text can't be
+ * prepared; and `conversion_unsupported`, which the planner also gives when only the burn-in needed
+ * a transcode the server, the account or an HDR or 4K source doesn't allow.
+ */
+export const refusedForSubtitle = (reason: string | undefined) => reason?.startsWith("subtitle_") === true;
 
 /**
  * Each title-page subtitle row's selection index for `/playback/start` (Android's
