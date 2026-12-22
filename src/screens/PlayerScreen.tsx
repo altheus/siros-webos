@@ -1261,7 +1261,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     if (ui.current.panel) return; // hold the chrome steady while a panel is open
     setHud(true);
     if (hideTimer.current) window.clearTimeout(hideTimer.current);
-    hideTimer.current = window.setTimeout(() => setHud(false), CONTROLS_AUTO_HIDE_MS);
+    hideTimer.current = window.setTimeout(() => { hideTimer.current = undefined; setHud(false); }, CONTROLS_AUTO_HIDE_MS);
     if (focus === "transport") transportRef.current?.querySelector<HTMLElement>("button.primary")?.focus();
     if (focus === "scrubber") scrubberRef.current?.focus();
   }, []);
@@ -1277,6 +1277,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
 
   const openPartyLobby = useCallback(() => {
     if (hideTimer.current) window.clearTimeout(hideTimer.current);
+    hideTimer.current = undefined;
     setHud(false);
     setPartyLobby(true);
   }, []);
