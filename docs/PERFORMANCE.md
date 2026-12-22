@@ -432,6 +432,8 @@ The app starts about 100 ms sooner. What a viewer sees is mostly the splash: it 
 | `lift` | Frames flow (or that wait ran out, 1 s after the step above) and the fade starts |
 | `splash-gone` | The fade is over and keys reach the app |
 
+**Only the rows on screen are built while the splash is up (#424).** Home's first render used to build five rows of cards in one go. On a webOS 6 TV about 0.9 s passed between Home's rows arriving and their first frame, and the end of the motion was handled about 0.3 s late because of it. Home now builds two rows, which is what fits on the screen, and the rest from half a second after the splash has gone (`LAUNCH_BELOW` in `FeaturedRailsScreen`).
+
 `window.__bootSplashFrames` (`frames` in the report) has every frame from `reveal` to `lift` as `[when, ms since the last frame, pictures on screen still loading]`. Long frames with no pictures pending are layout and drawing; ordinary frames with pictures pending are the network.
 
 With nobody signed in the splash is dropped at once and the first screen renders without waiting for the animation, so `play` is late there (the script marks the start on a splash that is already gone). Read `play` only from launches with a saved session.

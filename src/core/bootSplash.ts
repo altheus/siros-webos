@@ -12,6 +12,18 @@
  * session only.
  */
 
+/** Fired on window when the splash has left the page. */
+const GONE_EVENT = "boot-splash-gone";
+
+/** True from launch until the splash has left the page. */
+export const bootSplashUp = () => document.getElementById("boot-splash") !== null;
+
+/** Runs `callback` when the splash has left the page. Returns a function that cancels it. */
+export function onBootSplashGone(callback: () => void): () => void {
+  window.addEventListener(GONE_EVENT, callback, { once: true });
+  return () => window.removeEventListener(GONE_EVENT, callback);
+}
+
 /** Length of the animation plus a short hold on the finished mark (timeline in index.html). */
 const ANIMATION_MS = 2210;
 /** When the last part stops moving: the app is drawn from here, behind the still mark. */
@@ -115,6 +127,7 @@ export function releaseBootSplashWhenDone(play: boolean) {
       splash.remove();
       window.removeEventListener("keydown", swallow, true);
       window.removeEventListener("keyup", swallow, true);
+      window.dispatchEvent(new Event(GONE_EVENT));
     }, FADE_MS);
   };
   // Lift once frames are flowing: drawing the app for the first time keeps the GPU busy for a
