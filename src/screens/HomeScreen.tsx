@@ -5,13 +5,10 @@ import { focusFirstContentCard } from "../navigation/spatial";
 import { loadHomeLayout } from "../api/homeLayout";
 import { arrangeHomeRails, hasLocalHomeLayout, readHomeSectionLayout } from "../core/homeSections";
 import { cachedHomeRails, homeRailsKey, storeHomeRails } from "../core/homeRailsCache";
-import { noteLaunchStep } from "../core/bootSplash";
+import { loadHomeRails } from "../core/launchHome";
 import { useWatchStateRefresh } from "../core/watchState";
 import type { HomeRail, Session, SiloItem } from "../types";
 import { LoadingState } from "../components/LoadingState";
-
-/** Whether the launch timeline has the moment Home's rows arrived from the server. */
-let homeDataNoted = false;
 
 export function HomeScreen({
   session,
@@ -32,9 +29,8 @@ export function HomeScreen({
     const cached = cachedHomeRails(session);
     if (cached) setRails(cached);
     setLoading(!cached);
-    getHomeRails(session)
+    loadHomeRails(session)
       .then((next) => {
-        if (!homeDataNoted) { homeDataNoted = true; noteLaunchStep("home-data"); }
         const merged = storeHomeRails(session, next);
         if (alive) { setRails(merged); setError(""); }
       })

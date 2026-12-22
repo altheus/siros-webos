@@ -42,7 +42,7 @@ import { configureRemoteControl, startRemoteControl, type BorrowedPlayback } fro
 import type { LaunchIntent } from "./control/protocol";
 import { showRemoteNotice } from "./components/remoteNotice";
 import { scheduleBandwidthProbe } from "./core/bandwidthProbe";
-import { subscribeReload, subscribeSessionExpired, watchServer } from "./api/connection";
+import { subscribeReload, subscribeSessionExpired, takeMissedExpiry, watchServer } from "./api/connection";
 import { ConnectionLost } from "./components/ConnectionLost";
 import { PhoneApproval } from "./components/PhoneApproval";
 import type { Account, HomeRail, ServerEntry, Session, SiloCollection, SiloItem, SiloLibrary, SiloProfile } from "./types";
@@ -244,16 +244,24 @@ export default function App() {
   useEffect(() => subscribeReload(() => setConnectionEpoch(epoch => epoch + 1)), []);
   // Android TvAppNavigation: when the server refuses the sign-in for good, go back to sign-in
   // for the same server and say why. The saved server stays.
-  useEffect(() => subscribeSessionExpired((serverUrl, userId) => {
-    const current = sessionRef.current;
-    // Another account on the server (#181) ending leaves this one signed in.
-    if (!current || current.serverUrl.trim().replace(/\/+$/, "") !== serverUrl || current.userId !== userId) return;
-    setSignedOutOf(serverRegistry.active()?.name ?? "the server");
-    setSession(null);
-    setNavigationRestored(false);
-    setRoute({ name: "main" });
-    setAuthRoute(signedOutEntry());
-  }), []);
+  useEffect(() => {
+    const onExpired = (serverUrl: string, userId: string) => {
+      const current = sessionRef.current;
+      // Another account on the server (#181) ending leaves this one signed in.
+      if (!current || current.serverUrl.trim().replace(/\/+$/, "") !== serverUrl || current.userId !== userId) return;
+      setSignedOutOf(serverRegistry.active()?.name ?? "the server");
+      setSession(null);
+      setNavigationRestored(false);
+      setRoute({ name: "main" });
+      setAuthRoute(signedOutEntry());
+    };
+    // Refused before the app was listening. If it was before the app read the saved sign-in too,
+    // the sign-in screen is already showing and only the reason is missing.
+    const missed = takeMissedExpiry();
+    if (missed && sessionRef.current) onExpired(missed.serverUrl, missed.userId);
+    else if (missed) setSignedOutOf(serverRegistry.active()?.name ?? "the server");
+    return subscribeSessionExpired(onExpired);
+  }, []);
 
   // The automatic speed test (core/bandwidthProbe), so playback starts at the right quality.
   useEffect(() => { if (session?.profileId) scheduleBandwidthProbe(session); }, [session?.serverUrl, session?.profileId]);

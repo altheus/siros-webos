@@ -424,13 +424,15 @@ The app starts about 100 ms sooner. What a viewer sees is mostly the splash: it 
 | `play-asked` | The wait after `visible` is over. `play` follows two frames later, so a long gap between them is a busy main thread |
 | `play` | The animation started |
 | `render` | React starts drawing the app, which waits for `play` |
-| `home-data` | Home's rows have arrived from the server |
+| `home-data` | Home's rows have arrived from the server. They are asked for at `app-start` |
 | `reveal` | The motion has ended and the app may be drawn behind the still mark |
 | `hold-end` | The hold on the finished mark has ended |
 | `home-rows` | The first frame with Home's rows |
 | `content-ready` or `content-timeout` | The pictures on screen have loaded, or the wait for them ran out |
 | `lift` | Frames flow (or that wait ran out, 1 s after the step above) and the fade starts |
 | `splash-gone` | The fade is over and keys reach the app |
+
+**Home's rows are asked for before the app renders (#424).** `main.tsx` starts Home's requests at `app-start` (`src/core/launchHome.ts`), and Home takes the answer when it mounts. Before, they went out once Home had rendered, which waits for `play`. Holding rows that arrived early until the motion had ended was tried on a webOS 6 TV and lost about 0.3 s: their render has to come before `reveal`, not after it.
 
 **Only the rows on screen are built while the splash is up (#424).** Home's first render used to build five rows of cards in one go. On a webOS 6 TV about 0.9 s passed between Home's rows arriving and their first frame, and the end of the motion was handled about 0.3 s late because of it. Home now builds two rows, which is what fits on the screen, and the rest from half a second after the splash has gone (`LAUNCH_BELOW` in `FeaturedRailsScreen`).
 
