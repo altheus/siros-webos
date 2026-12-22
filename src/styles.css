@@ -5566,6 +5566,8 @@ html[data-poster-size="large"] .rail-track.wide-rail { grid-auto-columns: clamp(
   transition: transform 170ms ease-out;
 }
 .home-rails-inner.no-slide { transition: none; }
+/* While a held key moves through the rows (#353), only the focused card is drawn. */
+.home-rails.rows-passing .media-card:not(:focus) > * { visibility: hidden; }
 
 /* The row slide is driven from script; native smooth scrolling would fight it. */
 .webos .rail-track { scroll-behavior: auto; scroll-snap-type: none; }

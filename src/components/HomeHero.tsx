@@ -6,6 +6,7 @@ import { homeRating } from "../core/heroMetadata";
 import { RatingEntry } from "./HeroFacts";
 import { cornerGradient, renderCornerWash, thumbhashCorners, type Corners } from "../core/cornerWash";
 import { episodeLabel } from "../core/episodeLabel";
+import { keyRepeating } from "../navigation/spatial";
 
 const warmBackdrops = new Map<string, HTMLImageElement>();
 
@@ -170,11 +171,14 @@ export const HomeHero = forwardRef<HomeHeroHandle, Props>(function HomeHero({ ra
   function previewFocusedItem(item: SiloItem, railIndex: number) {
     if (focusTimer.current !== undefined) window.clearTimeout(focusTimer.current);
     focusTimer.current = undefined;
-    if (focusedRailIndexRef.current !== railIndex) {
+    const changedRow = focusedRailIndexRef.current !== railIndex;
+    if (changedRow && !keyRepeating()) {
       showHero(item, railIndex);
       return;
     }
-    const wait = Math.max(0, lastHeroSwapAt.current + 340 - performance.now());
+    // A key held through the rows (#353) would redraw the hero for each one it passes: it waits
+    // for the row focus stops on.
+    const wait = changedRow ? 340 : Math.max(0, lastHeroSwapAt.current + 340 - performance.now());
     if (wait === 0) {
       showHero(item, railIndex);
       return;
