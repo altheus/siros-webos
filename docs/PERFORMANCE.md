@@ -338,7 +338,11 @@ How the TV's own player takes a playback-rate change and a seek, on the LG 50UQ9
 - **A seek costs less.** It lands on the keyframe before the target (0.4 to 1.7 s early here) within 0.75 s, then plays at 1x.
 - **For seconds after a seek, readyState says 4 while the position stands still.** The TV's position also jitters back and forth by fractions of a second while it stands, so a stall is judged from forward progress: 0.1 s gained in 500 ms (`ProgressWatch` in `src/screens/playerWatchParty.ts`).
 
-So in a party, the TV's own player (direct play and its HLS) is kept on the room by seeks alone (`rateCorrects` on the player port), with the binding's seek fallback aiming ahead by the last keyframe shortfall. After a 10 s skip back, two corrections brought it inside the room's 0.4 s band within 5 s, and 40 s of play needed none. hls.js still corrects with the rate. Whether a rate change costs the same there has not been measured.
+So in a party, the TV's own player (direct play and its HLS) is kept on the room by seeks alone (`rateCorrects` on the player port), with the binding's seek fallback aiming ahead by the last keyframe shortfall. After a 10 s skip back, two corrections brought it inside the room's 0.4 s band within 5 s, and 40 s of play needed none.
+
+**Under hls.js the TV ignores the rate** (22 December 2026, same TV, a 1080p film converted to 720p, alone in a party). `playbackRate` read back as 1.03 to 1.04, but the position advanced at 1x: over 9 s the drift stayed at 0.80 s, where 1.03 should have closed about a quarter of a second. Hopper only gave up on the rate after that. So on a TV hls.js is corrected by seeks from the start too. After a quality change that left it 4.9 s behind, a few seeks brought it within the 1 s that seek-only correction allows in about 5 s. Off the TV, hls.js still uses the rate.
+
+**A stalled TV says it is ready too early.** With the connection limited to 250 kbps, hls.js ran out of video with readyState still 4, and a second buffered wasn't enough to play. The room paused, heard "ready" half a second later, resumed, and stalled again, every 4 s for as long as the link was slow. A stalled player now stays buffering until 5 s is there (`RebufferWatch`, Android's `REBUFFER_MS`): the same test gave one pause per stall.
 
 ## Cold launch (#208)
 

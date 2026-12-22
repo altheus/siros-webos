@@ -9,7 +9,7 @@ import { frameRateLabel, nextCadence, NO_CADENCE, type Cadence } from "../core/f
 import { nextSeekStep, type SeekStep } from "../core/seekLanding";
 import { decideSeek, mountedFileRange } from "../core/seekPolicy";
 import { allowDirectPlay, pinMediaFile, PlaybackRefused, serverPlaybackFeatures, isAudioOnlyFile, pickedQualityCap, pickedQualityOf, startCapKbps, type PickedQuality, recoveryFeatureOn, planSummaryDiagnostics, reportPlanSummary, type ReportedPlan, degradationCodes, elementAudioTrack, playingFileId, playingVersion, syncProgress, isDirectPlay, allowDolbyAudio, playbackServerEnd, playbackServerEndNotice, setBufferingQualityMode, selectPlaybackVersion, getMarkers, isDolbyAudio, getTrickplay, getWatchDetail, prefetchWatchDetail, playbackUrl, replanPlaybackV3, reportProgress, saveAudioPreference, saveSubtitlePreference, startPlaybackV3, startQuality, stopPlayback, stopPlaybackKeepalive, type AudioTrack, type FileMarkers, subtitleUnplayable, type PlaybackChoices, type PlaybackFailure, type PlaybackPlan, type Quality, type SubtitleInventory, type Trickplay, type WatchDetail } from "../api/playback";
-import { lowerQualityOfferText, lowerQualityOption, ProgressWatch, usePartyBinding, type PartyExit, type PartyPlayback } from "./playerWatchParty";
+import { lowerQualityOfferText, lowerQualityOption, ProgressWatch, RebufferWatch, usePartyBinding, type PartyExit, type PartyPlayback } from "./playerWatchParty";
 import { WatchPartyOverPlayer } from "./WatchPartyScreen";
 import { IDLE_OBSERVATION, roomTransportAuthorized, type RoomPlayerObservation } from "../core/roomPlaybackBinding";
 import { currentParty, requestSourceFallback } from "../core/watchParty";
@@ -1261,13 +1261,23 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     if (ui.current.panel) return; // hold the chrome steady while a panel is open
     setHud(true);
     if (hideTimer.current) window.clearTimeout(hideTimer.current);
-    hideTimer.current = window.setTimeout(() => setHud(false), CONTROLS_AUTO_HIDE_MS);
+    hideTimer.current = window.setTimeout(() => { hideTimer.current = undefined; setHud(false); }, CONTROLS_AUTO_HIDE_MS);
     if (focus === "transport") transportRef.current?.querySelector<HTMLElement>("button.primary")?.focus();
     if (focus === "scrubber") scrubberRef.current?.focus();
   }, []);
 
+  /**
+   * The video itself started or paused. In a party that is usually the room, waiting for someone, so
+   * the controls stay as they are, as on Android TV: they would cover the lower-quality offer on
+   * every stall. The first start still arms their auto-hide.
+   */
+  const revealHudForMedia = () => {
+    if (!partyRef.current || (ui.current.hud && hideTimer.current === undefined)) revealHud();
+  };
+
   const openPartyLobby = useCallback(() => {
     if (hideTimer.current) window.clearTimeout(hideTimer.current);
+    hideTimer.current = undefined;
     setHud(false);
     setPartyLobby(true);
   }, []);
@@ -1317,6 +1327,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
 
   // The room's view of this player (core/roomPlaybackBinding): what it is really doing, never a seek target.
   const partyProgress = useRef(new ProgressWatch());
+  const partyRebuffer = useRef(new RebufferWatch());
   const partyObservation = (): RoomPlayerObservation => {
     const video = videoRef.current;
     const active = stateRef.current;
@@ -1325,7 +1336,16 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     const playWhenReady = awaitingStart.current ? !pausedBeforeStart.current : !video.paused;
     // The TV's own player reads readyState 4 while it stands still after a seek; progress says more.
     const frozen = partyProgress.current.frozen(video.currentTime, playWhenReady && !video.paused && !video.seeking && video.playbackRate > 0, performance.now());
-    const state = video.ended ? "ended" as const : video.readyState >= 3 && !frozen ? "ready" as const : "buffering" as const;
+    const moving = playWhenReady && !video.paused && !video.seeking;
+    const aheadSeconds = bufferedAheadOf(video);
+    const filling = partyRebuffer.current.filling({
+      stalled: moving && !awaitingStart.current && (frozen || video.readyState < 3),
+      playing: moving,
+      position: video.currentTime,
+      aheadSeconds,
+      remainingSeconds: Number.isFinite(video.duration) ? video.duration - video.currentTime : 0
+    });
+    const state = video.ended ? "ended" as const : video.readyState >= 3 && !frozen && !filling ? "ready" as const : "buffering" as const;
     return {
       sessionId: active.plan.session_id,
       selectionRevision: revision,
@@ -1340,7 +1360,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
       sampledAtMs: performance.now(),
       playbackSpeed: video.playbackRate,
       mountGeneration: partyMount.current,
-      bufferedAheadSeconds: bufferedAheadOf(video),
+      bufferedAheadSeconds: aheadSeconds,
       preparingParty: preparingParty.current
     };
   };
@@ -1350,8 +1370,9 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     seekTo: seconds => seekToPosition(seconds),
     setPlaying: play => { if (play) playVideo(); else pauseVideo(); },
     setCorrectionRate: rate => { if (videoRef.current) videoRef.current.playbackRate = rate ?? 1; },
-    // The TV's own player (direct play, its HLS) jumps back about a second on every rate change.
-    rateCorrects: () => hlsRef.current != null,
+    // The TV's own player (direct play, its HLS) jumps back about a second on every rate change,
+    // and under hls.js a TV reports the rate but plays on at 1x (docs/PERFORMANCE.md).
+    rateCorrects: () => hlsRef.current != null && !/Web0S|webOS/i.test(navigator.userAgent),
     confirmPartyPlayback: sessionId => {
       if (stateRef.current?.plan.session_id !== sessionId) return false;
       preparingParty.current = false;
@@ -1385,7 +1406,8 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     setQualityOfferDismissed(true);
     // The key handler keeps the first render's copy of this function, so the tracks come from the ref.
     const tracks = stateRef.current?.plan.selected_tracks;
-    void replan("quality_change", offer.label, tracks?.audio, tracks?.subtitle);
+    // A slow connection can fail this request too: the offer comes back, so OK can try again.
+    void replan("quality_change", offer.label, tracks?.audio, tracks?.subtitle).then(changed => { if (!changed) setQualityOfferDismissed(false); });
   }
 
   /** A seek the viewer asked for: in a party, a request to the room; otherwise done here. */
@@ -1664,9 +1686,10 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
   }
 
   /** `capKbps` replaces the session's cap (a quality pick, #330); left out, the replan keeps it. */
-  async function replan(operation: "track_change" | "quality_change", quality: string, audio?: { id: string; index?: number }, subtitle?: { id: string; index?: number }, capKbps?: number | null) {
+  /** Resolves true once the new plan is installed, false when the change didn't happen. */
+  async function replan(operation: "track_change" | "quality_change", quality: string, audio?: { id: string; index?: number }, subtitle?: { id: string; index?: number }, capKbps?: number | null): Promise<boolean> {
     const active = stateRef.current;
-    if (!active) return;
+    if (!active) return false;
     replanning.current = true;
     setBusy(true); setError("");
     const pick = operation === "quality_change";
@@ -1692,10 +1715,12 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
         revealHud();
         if (!partyLobbyRef.current) focusTransport();
       }
+      return true;
     } catch (reason) {
       if (pick) bufferQuality.controller.onQualityPickRefused();
-      if (serverEnded.current(reason)) return;
+      if (serverEnded.current(reason)) return false;
       setError(reason instanceof Error ? reason.message : "Silo could not change playback.");
+      return false;
     }
     finally { setBusy(false); replanning.current = false; }
   }
@@ -2818,8 +2843,8 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
       </div>
     ) : null}
     <video ref={videoRef} className={upNextRect ? "player player-in-next-up" : "player"} style={{ objectFit: aspectMode === "Stretch" ? "fill" : aspectMode === "Zoom" ? "cover" : "contain", ...(upNextRect ? { left: upNextRect.left, top: upNextRect.top, width: upNextRect.width, height: upNextRect.height } : {}) }} playsInline
-      onPlay={() => { setPlaying(true); revealHud(); }}
-      onPause={() => { setPlaying(false); revealHud(); }}
+      onPlay={() => { setPlaying(true); revealHudForMedia(); }}
+      onPause={() => { setPlaying(false); revealHudForMedia(); }}
       onLoadStart={() => setBuffering(true)}
       onWaiting={() => setBuffering(true)}
       onPlaying={() => { setBuffering(false); outageRestarts.current = 0; }}
