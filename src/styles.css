@@ -5447,8 +5447,9 @@ html[data-poster-size="large"] .rail-track.wide-rail { grid-auto-columns: clamp(
 .webos .home-featured-copy,
 .webos .home-featured-copy * { animation: none !important; transition: none !important; text-shadow: none; }
 .webos .home-featured-copy { text-shadow: none; }
-/* Fixed hero layout: the title keeps one position; a short overview just leaves space below. */
-.home-featured-copy { height: 260px; justify-content: flex-start; }
+/* Fixed hero layout: a one-line title keeps one position; a short overview just leaves space below.
+   A two-line title grows upwards instead, so the overview keeps its two whole lines. */
+.home-featured-copy { min-height: 260px; max-height: calc(100% - 24px); justify-content: flex-start; }
 .home-featured-title {
   display: -webkit-box;
   overflow: hidden;
