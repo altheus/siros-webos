@@ -31,8 +31,11 @@ GitHub issues are the only list of work. Do not keep to-do lists in docs.
 | v1.3 | Released as 1.3.0: picture and sound (closed 21 December 2026) |
 | v1.4 | Watch Party and the Theatre Glass settings redesign, plus the next LG store update (#259), which waits for LG's answer on 1.0.518 |
 | After store release | Features and improvements not yet planned for a release |
+| Waiting | Work that can't go ahead yet: it waits on Silo, on LG or on a TV nobody has |
 
 Work the earliest milestone that has open issues, unless the maintainer names an issue. An issue with no milestone has not been triaged yet; ask before starting it.
+
+Leave the Waiting milestone alone until what it waits for has happened. Its issues stay open so nothing is lost: each has a "Waiting for" comment saying what it needs, what is already done and when to pick it up. An issue that turns out to be blocked goes there with the same comment, rather than being closed. `/silo-watch` checks the ones waiting on Silo each time it runs, and one that is no longer blocked goes back to After store release or the open release milestone.
 
 ```bash
 gh api repos/wjbeckett/hopper-webos/milestones --jq '.[] | "\(.number) \(.title): \(.open_issues) open"'

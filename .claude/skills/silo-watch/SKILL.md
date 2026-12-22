@@ -55,6 +55,18 @@ How to check:
     --jq '.[] | select(.pull_request | not) | "#\(.number) [\(.state)] \(.title)"'
   ```
 
+### Issues that were waiting
+
+The Waiting milestone holds issues blocked on Silo, LG or a TV nobody has. Check every one on each run, whatever the report shows, because a change can land outside the commits it lists:
+
+```bash
+n=$(gh api repos/wjbeckett/hopper-webos/milestones --jq '.[] | select(.title == "Waiting") | .number')
+gh api "repos/wjbeckett/hopper-webos/issues?state=open&milestone=$n&per_page=100" \
+  --jq '.[] | select(.pull_request | not) | "#\(.number) \(.title)"'
+```
+
+Read each issue's "Waiting for" comment and check what it names: the upstream PR's state, the route in the contract, or the feature on the clients' `main`. List the ones that can go ahead now for the maintainer, first after **Breaks Hopper**, and move those the maintainer agrees to into After store release or the open release milestone, with a comment linking what unblocked them. Say which are still waiting.
+
 ## 3. Show the maintainer, then file issues
 
 Give the maintainer the grouped list. Each line names the item, the upstream links and one sentence on what Hopper would need. Put **Breaks Hopper** first. Ask which **Worth doing** and **Maintainer decides** items to file, unless they have already said to file everything worth doing.
