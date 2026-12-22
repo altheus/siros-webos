@@ -550,7 +550,8 @@ async function playOnce(spec, run) {
       const until = Date.now() + options.watch * 1000;
       while (Date.now() < until) {
         const left = await secondsLeft();
-        if (left != null && left < 180) { notes.push(`Card ${spec}: stopped early, under 3 minutes are left.`); break; }
+        // Room for the wait below, so the last three minutes never play.
+        if (left != null && left < 195) { notes.push(`Card ${spec}: stopped early, near its last 3 minutes.`); break; }
         await sleep(Math.min(5000, Math.max(0, until - Date.now())));
       }
     }
@@ -610,14 +611,15 @@ async function framesOnce(run) {
  */
 async function sampleMemory(round) {
   await goHome();
+  await firstCard(); // the same place each time: Home comes back to the card just played
   await sleep(3000);
   await tv.send("HeapProfiler.collectGarbage", {}, 60000);
   await sleep(500);
   const { metrics } = await tv.send("Performance.getMetrics");
   const metric = name => metrics.find(m => m.name === name)?.value ?? null;
-  const row = { round, minutes: Math.round((Date.now() - soakStart) / 6000) / 10, heapMb: Math.round(metric("JSHeapUsedSize") / 104857.6) / 10, nodes: metric("Nodes"), listeners: metric("JSEventListeners"), documents: metric("Documents"), page: await tv.evaluate("Math.round(performance.timeOrigin)") };
+  const row = { round, minutes: Math.round((Date.now() - soakStart) / 6000) / 10, heapMb: Math.round(metric("JSHeapUsedSize") / 104857.6) / 10, nodes: metric("Nodes"), listeners: metric("JSEventListeners"), documents: metric("Documents"), onPage: await tv.evaluate("document.querySelectorAll('*').length"), page: await tv.evaluate("Math.round(performance.timeOrigin)") };
   results.memory.push(row);
-  console.error(`speed-budget: round ${round}, ${row.minutes} min: heap ${row.heapMb} MB, ${row.nodes} nodes, ${row.listeners} listeners`);
+  console.error(`speed-budget: round ${round}, ${row.minutes} min: heap ${row.heapMb} MB, ${row.nodes} nodes (${row.onPage} elements on the page), ${row.listeners} listeners`);
   return row;
 }
 
@@ -738,7 +740,7 @@ try {
   }
   if (results.memory.length) {
     console.log("\nOn Home after each round (after a garbage collection):");
-    for (const m of results.memory) console.log(`  round ${m.round}, ${m.minutes} min: heap ${m.heapMb} MB, ${m.nodes} nodes, ${m.listeners} listeners, ${m.documents} documents`);
+    for (const m of results.memory) console.log(`  round ${m.round}, ${m.minutes} min: heap ${m.heapMb} MB, ${m.nodes} nodes (${m.onPage} elements on the page), ${m.listeners} listeners, ${m.documents} documents`);
   }
   if (results.frames.down.length || results.frames.right.length) {
     console.log("\nHeld keys (counted to 500 ms after the last move; row:position):");
