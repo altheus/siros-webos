@@ -1,6 +1,8 @@
 import { AddToCollection } from "../components/AddToCollection";
 import { advisoryAgeShown, advisoryBadge } from "../core/advisoryAge";
 import { bookParts } from "../core/audiobookParts";
+import { titleStart, withTitleRead } from "../core/titlePlay";
+import { useReturnedToRow } from "../navigation/rowReturn";
 import { checkSpeedBeforePlay } from "../core/bandwidthProbe";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { backdropUrl, getCatalogItem, getItemBoxSet, getSimilarItems, requestDescriptionTranslation, imageUrl, isFavorite, isInWatchlist, mediaLogoUrl, setFavorite, setWatched, setWatchlist } from "../api/silo";
@@ -22,7 +24,7 @@ import { AlsoInSection } from "../components/AlsoInSection";
 import type { PlaybackChoices } from "../api/playback";
 import type { DetailPerson, DetailTrailer } from "../api/silo";
 import { WatchPartyMoreRow } from "../components/WatchPartyMoreRow";
-import type { Session, SiloBoxSet, SiloItem } from "../types";
+import type { OpenItem, Session, SiloBoxSet, SiloItem } from "../types";
 import { hidesEpisodeImage, hidesEpisodeOverview, useEpisodeSpoilerPreferences } from "../core/episodeSpoilers";
 
 type Props = {
@@ -30,8 +32,8 @@ type Props = {
   item: SiloItem;
   onPlay: (startPosition: number | undefined, choices: PlaybackChoices) => void;
   /** A pick from the More Like This rail (#177). */
-  onOpenSimilar: (item: SiloItem) => void;
-  onOpen: (item: SiloItem) => void;
+  onOpenSimilar: OpenItem;
+  onOpen: OpenItem;
   /** The box set row's Explore all: the box set's page (#171). */
   onOpenBoxSet: (boxSetId: string, libraryId: string, title: string) => void;
   restoreCastIndex?: number;
@@ -154,10 +156,7 @@ export function DetailsScreen({ session, item, onPlay, onOpenSimilar, onOpen, on
     setDetail(item);
     getCatalogItem(session, item.Id, item.LibraryId).then(next => {
       if (!alive) return;
-      // Catalog items carry an explicit `UserData: undefined` when they have no user state;
-      // spreading that over the rail item would wipe its resume position.
-      const defined = Object.fromEntries(Object.entries(next).filter(([, value]) => value !== undefined));
-      setDetail({ ...item, ...defined, UserData: { ...item.UserData, ...next.UserData } });
+      setDetail(withTitleRead(item, next));
     }).catch(() => undefined);
     Promise.all([isFavorite(session, item.Id), isInWatchlist(session, item.Id)])
       .then(([nextFavorite, nextWatchlist]) => {
@@ -172,8 +171,10 @@ export function DetailsScreen({ session, item, onPlay, onOpenSimilar, onOpen, on
     return () => { alive = false; };
   }, [session, item]);
 
+  /** Shown on the way back to a card in the rows below (#439), which takes focus instead of Play. */
+  const returnedToRow = useReturnedToRow();
   useEffect(() => {
-    if (restoreCastIndex != null) return;
+    if (restoreCastIndex != null || returnedToRow.current) { returnedToRow.current = false; return; }
     const frame = requestAnimationFrame(() => playRef.current?.focus({ preventScroll: true }));
     return () => cancelAnimationFrame(frame);
   }, [item.Id]);
@@ -261,19 +262,9 @@ export function DetailsScreen({ session, item, onPlay, onOpenSimilar, onOpen, on
     }
   }
 
-  // /watch is the authoritative resume position (the player starts from it), so prefer it over
-  // whatever the rail or catalog item happened to carry. Marking watched clears it locally.
-  const watchPosition = watchDetail?.user_data?.position_seconds;
-  const position = positionCleared
-    ? 0
-    : watchPosition ?? (detail.UserData?.PlaybackPositionTicks ?? 0) / 10_000_000;
-  const duration = (detail.RunTimeTicks ?? 0) / 10_000_000
-    || (watchDetail?.versions.find(version => version.duration)?.duration ?? 0);
-  const canResume = position > 30 && duration > 0 && position < duration - 5;
+  // The same rule as Play in a card's menu (#439). Marking watched clears the position locally.
+  const { position, duration, canResume, finished: audiobookFinished, startPosition: playPosition } = titleStart(detail, watchDetail, positionCleared);
   const audiobook = detail.Type === "AudioBook";
-  const audiobookFinished = audiobook && (detail.UserData?.Played === true || duration > 0 && position > 0 && position >= duration - 5);
-  const audiobookStartPosition = canResume ? position : audiobookFinished ? 0 : undefined;
-  const playPosition = audiobook ? audiobookStartPosition : canResume ? position : 0;
   // A book's chapters when it is one file; for a book of several files, its parts, placed on the
   // book's timeline, as tvOS's chapter list does ("real chapters when present, else the parts").
   const bookChapters = useMemo(() => {

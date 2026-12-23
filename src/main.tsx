@@ -13,6 +13,7 @@ import { loadSecrets } from "./core/secureStore";
 import { probeDisplayHdr } from "./platform/displayHdr";
 import { probeDtsAudio } from "./platform/dtsAudio";
 import { loadFlexGapFallback } from "./platform/flexGap";
+import { refreshSoundOutput } from "./platform/soundOutput";
 
 // webOS TVs run an old Chromium (87 on webOS 22) on a weak GPU. This class
 // switches on the lighter paint rules in styles.css.
@@ -24,6 +25,7 @@ loadFlexGapFallback();
 // Asked now so the answer is in before the first playback request (platform/displayHdr).
 void probeDisplayHdr();
 void probeDtsAudio();
+void refreshSoundOutput();
 
 // Sign-in tokens are encrypted at rest (core/secureStore). Decrypt them before anything reads
 // a session; the static splash in index.html is already on screen meanwhile.

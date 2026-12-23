@@ -7,8 +7,12 @@ import { setWatchlist } from "../api/silo";
 import { ArtworkImage, defaultArtworkKindForType } from "./ArtworkImage";
 import { RecommendationsContext } from "./RecommendationsContext";
 import { CardBadges } from "./CardBadges";
-import type { Session, SiloItem } from "../types";
+import type { OpenOptions, Session, SiloItem } from "../types";
 import { episodeLabel } from "../core/episodeLabel";
+import { cardPlays } from "../core/titlePlay";
+import { droppedSeriesId } from "../core/homeDismissal";
+import { checkSpeedBeforePlay } from "../core/bandwidthProbe";
+import { prewarmPlayback } from "../api/playback";
 
 function WatchlistCardRow({ session, item, inWatchlist, onDone }: { session: Session; item: SiloItem; inWatchlist: boolean; onDone: () => void }) {
   return (
@@ -25,7 +29,15 @@ type Props = {
   session: Session;
   item: SiloItem;
   image: string;
-  onOpen: () => void;
+  onOpen: (options?: OpenOptions) => void;
+  /** False hides Play where it couldn't work or means something else (#439). */
+  offersPlay?: boolean;
+  /** False for a card that isn't a title (an audiobook author or series): holding OK does nothing. */
+  menu?: boolean;
+  /** Takes the card off its row, on Continue Watching and Next Up (#440). */
+  onRemove?: () => void;
+  /** The row's name, for that action. */
+  rowTitle?: string;
   landscape?: boolean;
   variant?: "browse";
   square?: boolean;
@@ -46,13 +58,14 @@ function subtitle(item: SiloItem) {
   return [item.Type, item.ProductionYear].filter(Boolean).join(" · ") || "Media";
 }
 
-export const MediaCard = memo(function MediaCard({ session, item, image, onOpen, landscape = false, variant, square, caption }: Props) {
+export const MediaCard = memo(function MediaCard({ session, item, image, onOpen, landscape = false, variant, square, caption, offersPlay = true, menu = true, onRemove, rowTitle }: Props) {
   const browse = variant === "browse";
   const [live, setLive] = useState(item);
   const progress = Math.max(0, Math.min(100, live.UserData?.PlayedPercentage ?? 0));
   const watched = live.UserData?.Played === true || progress >= 100;
   const metaText = caption ?? (browse ? live.ProductionYear || "" : subtitle(live));
   const [menuOpen, setMenuOpen] = useState(false);
+  const playable = offersPlay && cardPlays(item);
   const [menuFavorite, setMenuFavorite] = useState(false);
 
   useEffect(() => subscribeWatchState(next => {
@@ -60,7 +73,7 @@ export const MediaCard = memo(function MediaCard({ session, item, image, onOpen,
   }), [item.Id]);
   useEffect(() => setLive(item), [item]);
   const cardRef = useRef<HTMLButtonElement>(null);
-  const menuFirstRef = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     const onOpenMenu = (event: Event) => {
@@ -80,7 +93,12 @@ export const MediaCard = memo(function MediaCard({ session, item, image, onOpen,
     if (!menuOpen) return;
     let alive = true;
     isFavorite(session, item.Id).then(next => { if (alive) setMenuFavorite(next); }).catch(() => undefined);
-    requestAnimationFrame(() => menuFirstRef.current?.focus());
+    requestAnimationFrame(() => menuRef.current?.querySelector<HTMLElement>("[data-tv-focusable='true']")?.focus());
+    // Play is likely next: make ready for it, as the title's page does.
+    if (playable) {
+      checkSpeedBeforePlay(session);
+      prewarmPlayback(session);
+    }
     const onKey = (event: KeyboardEvent) => {
       if (!["Escape", "Backspace", "Back", "GoBack", "BrowserBack"].includes(event.key) && event.keyCode !== 461 && event.keyCode !== 10009) return;
       event.preventDefault();
@@ -142,10 +160,10 @@ export const MediaCard = memo(function MediaCard({ session, item, image, onOpen,
     <button
       ref={cardRef}
       data-tv-focusable="true"
-      data-menu-context="true"
+      data-menu-context={menu ? "true" : undefined}
       data-media-id={item.Id}
       className={`media-card ${landscape ? "landscape" : ""} ${watched ? "watched" : ""} ${browse ? "browse" : ""} ${browse && (square ?? item.Type === "AudioBook") ? "square" : ""}`}
-      onClick={onOpen}
+      onClick={() => onOpen()}
       aria-label={cardSpeech(live.Name, metaText, watched, progress)}
     >
       <div className="media-card-art">
@@ -168,10 +186,16 @@ export const MediaCard = memo(function MediaCard({ session, item, image, onOpen,
     </button>
     {menuOpen ? createPortal(
       <div className="details-more-scrim" data-modal="true" onClick={() => { setMenuOpen(false); requestAnimationFrame(() => cardRef.current?.focus({ preventScroll: true })); }}>
-        <div className="details-more card-menu" role="dialog" aria-label={`${item.Name} Actions`} onClick={event => event.stopPropagation()}>
-          <button ref={menuFirstRef} type="button" data-tv-focusable="true" className="browse-panel-row" onClick={() => { setMenuOpen(false); onOpen(); }}>
-            <span>Play</span>
-          </button>
+        <div ref={menuRef} className="details-more card-menu" role="dialog" aria-label={`${item.Name} Actions`} onClick={event => event.stopPropagation()}>
+          {playable ? (
+            <button type="button" data-tv-focusable="true" className="browse-panel-row" onClick={() => {
+              setMenuOpen(false);
+              cardRef.current?.focus({ preventScroll: true });
+              onOpen({ play: true });
+            }}>
+              <span>Play</span>
+            </button>
+          ) : null}
           {item.Type !== "Series" && item.Type !== "AudioBook" ? (
             <button type="button" data-tv-focusable="true" className="browse-panel-row" onClick={() => void toggleMenuWatched(!watched)}>
               <span>{watched ? "Mark Unwatched" : "Mark Watched"}</span>
@@ -187,6 +211,19 @@ export const MediaCard = memo(function MediaCard({ session, item, image, onOpen,
           {tunesRecommendations ? (
             <button type="button" data-tv-focusable="true" className="browse-panel-row" onClick={() => void toggleMenuNotInterested(live.NotInterested !== true)}>
               <span>{live.NotInterested ? "Show in Recommendations" : "Not Interested"}</span>
+            </button>
+          ) : null}
+          {onRemove ? (
+            <button type="button" data-tv-focusable="true" className="browse-panel-row" onClick={() => {
+              setMenuOpen(false);
+              // Focus goes from the card to its neighbour, so it has to be on the card first.
+              cardRef.current?.focus({ preventScroll: true });
+              onRemove();
+            }}>
+              <span className="browse-panel-row-copy">
+                <span>{`Remove from ${rowTitle}`}</span>
+                {droppedSeriesId(item) ? <small>Hides the whole show until you watch it again</small> : null}
+              </span>
             </button>
           ) : null}
         </div>

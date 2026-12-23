@@ -351,7 +351,8 @@ function focusElement(element: HTMLElement) {
     return;
   }
   if (element.closest(".library-grid")) {
-    keepInViewVertically(element);
+    // A person's page keeps its heading in view while the first row fits under it (#457).
+    keepInViewVertically(element, Boolean(element.closest(".person-screen")));
     return;
   }
   element.scrollIntoView({ behavior: "smooth", block: "nearest", inline: "nearest" });
