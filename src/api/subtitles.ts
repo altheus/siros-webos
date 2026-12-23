@@ -1,4 +1,5 @@
 import type { Session } from "../types";
+import { errorStatus, refusalText, responseError } from "./errors";
 import { ensureAccessToken, requestV2 } from "./silo";
 
 export type SubtitleSearchResult = {
@@ -60,19 +61,9 @@ export function startAiTranslate(session: Session, body: { mediaFileId: number |
   });
 }
 
-export function apiErrorMessage(reason: unknown, fallback: string) {
-  if (!(reason instanceof Error) || !reason.message) return fallback;
-  const start = reason.message.indexOf("{");
-  if (start >= 0) {
-    try {
-      const body = JSON.parse(reason.message.slice(start)) as { message?: string; error?: string | { message?: string }; detail?: string };
-      const text = body.message ?? (typeof body.error === "string" ? body.error : body.error?.message) ?? body.detail;
-      if (text) return text;
-    } catch { /* fall through */ }
-  }
-  return fallback;
-}
-export const apiErrorStatus = (reason: unknown) => reason instanceof Error ? Number(/: (\d{3}) /.exec(reason.message)?.[1] ?? 0) : 0;
+/** What to show when a subtitle job is refused: the server's reason (a quota, say), else a plain one. */
+export const apiErrorMessage = refusalText;
+export const apiErrorStatus = (reason: unknown) => errorStatus(reason) ?? 0;
 
 export type SubtitleTiming = { offset_ms: number; scale: number };
 export type SubtitleSyncJob = { id?: string; status: string; trigger?: string; phase?: string; progress?: number | null; failure?: string; confidence?: number | null; result?: SubtitleTiming; created_at?: string; finished_at?: string | null };
@@ -94,7 +85,7 @@ export async function resetSubtitleTiming(session: Session, fileId: number | str
     ...(session.profileId ? { "X-Profile-Id": session.profileId } : {}),
     ...(session.profileToken ? { "X-Profile-Token": session.profileToken } : {})
   };
-  const fail = async (response: Response) => new Error(`${syncPath(fileId, key)}: ${response.status} ${response.statusText}: ${await response.text().catch(() => "")}`);
+  const fail = (response: Response) => responseError(syncPath(fileId, key), response);
   const read = await fetch(`${root}/api/v2${syncPath(fileId, key)}`, { headers });
   if (!read.ok) throw await fail(read);
   const validator = read.headers.get("ETag");

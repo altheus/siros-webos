@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { findPersonId, getPerson, getPersonFilmographyCounts, getPersonFilmographyPage, imageUrl } from "../api/silo";
+import { errorText, PlainError } from "../api/errors";
 import type { PersonDetail } from "../api/silo";
 import { MediaCard } from "../components/MediaCard";
 import { showAppNotice } from "../core/appNotice";
@@ -8,6 +9,7 @@ import { loadToPlace } from "../core/returnPlace";
 import { useGridEntryFocus } from "../navigation/entryFocus";
 import type { Session, SiloItem } from "../types";
 import { LoadingState } from "../components/LoadingState";
+import { LoadError } from "../components/LoadError";
 
 const SORT_LABELS: Record<FilmographySort, string> = { newest: "Newest First", title: "Title A–Z" };
 const TYPE_LABELS: Record<FilmographyType, string> = { movie: "Movies", series: "Series" };
@@ -24,7 +26,8 @@ export function PersonScreen({ session, personId, name, returnTo, onOpen }: {
   const [items, setItems] = useState<SiloItem[]>([]);
   const [cursor, setCursor] = useState<string | undefined>();
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
+  const [error, setError] = useState<unknown>(null);
+  const [attempt, setAttempt] = useState(0);
   const [bioOpen, setBioOpen] = useState(false);
   const [view, setView] = useState<FilmographyView>(returnTo?.view ?? { sort: "newest" });
   const [counts, setCounts] = useState<FilmographyCounts | undefined>(returnTo?.counts);
@@ -41,28 +44,28 @@ export function PersonScreen({ session, personId, name, returnTo, onOpen }: {
     const own = ++listing.current;
     const current = () => alive && own === listing.current;
     setLoading(true);
-    setError("");
     (async () => {
       const id = personId ?? await findPersonId(session, name);
-      if (!id) throw new Error("This person could not be found.");
+      if (!id) throw new PlainError("This person could not be found.");
       resolvedId.current = id;
       const [detail, page] = await Promise.all([getPerson(session, id), loadToPlace(next => getPersonFilmographyPage(session, id, view, next), returnTo, () => alive)]);
       if (!current()) return;
       setPerson(detail);
       setItems(page.items);
       setCursor(page.nextCursor);
+      setError(null);
       shown.current = { view, cursor: page.nextCursor };
       if (counts) return;
       if (!page.nextCursor && !view.type) { setCounts(countFilmography(page.items)); return; }
       // Without the counts the page only lacks its sort and split.
       getPersonFilmographyCounts(session, id).then(next => { if (alive) setCounts(next); }).catch(() => undefined);
     })()
-      .catch(cause => { if (alive) setError(cause instanceof Error ? cause.message : "Could not load this person."); })
+      .catch(cause => { if (alive) setError(cause); })
       .finally(() => { if (alive) setLoading(false); });
     return () => { alive = false; };
     // Sorting or splitting reads the list on its own (choose), without the loading screen.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [session, personId, name]);
+  }, [session, personId, name, attempt]);
 
   /** Another sort or split: the list again from the server. The titles shown stay until it answers, and stay for good if it doesn't. */
   async function choose(next: FilmographyView) {
@@ -78,17 +81,17 @@ export function PersonScreen({ session, personId, name, returnTo, onOpen }: {
       shown.current = { view: next, cursor: page.nextCursor };
       setItems(page.items);
       setCursor(page.nextCursor);
-    } catch {
+    } catch (cause) {
       if (own !== listing.current) return;
       setView(before.view);
       setCursor(before.cursor);
-      showAppNotice("Couldn't load these titles. Try again.");
+      showAppNotice(errorText(cause, "Couldn't load these titles."));
     }
   }
   useEffect(() => () => { listing.current++; }, []);
 
   const cardIds = useMemo(() => items.map(item => item.Id), [items]);
-  useGridEntryFocus(loading, cardIds, returnTo);
+  useGridEntryFocus(loading || Boolean(error), cardIds, returnTo);
 
   useEffect(() => {
     const target = sentinel.current;
@@ -122,7 +125,9 @@ export function PersonScreen({ session, personId, name, returnTo, onOpen }: {
 
   return (
     <main className="content-screen person-screen">
-      {loading ? <LoadingState label="Loading" /> : error ? <div className="screen-state">{error}</div> : person ? (
+      {error ? (
+        <LoadError title={`Couldn't load ${name || "this person"}`} cause={error} busy={loading} placesFocus onRetry={() => setAttempt(value => value + 1)} />
+      ) : loading ? <LoadingState label="Loading" /> : person ? (
         <>
           <header className="person-header">
             <div className="person-photo">
