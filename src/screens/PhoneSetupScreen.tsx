@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { bindingForServer, newDeviceLoginBinding, pollDeviceLogin, sessionFromApprovedDeviceLogin, startDeviceLogin, type DeviceLoginBinding } from "../api/deviceLogin";
+import { errorText, PlainError } from "../api/errors";
 import { TvButton } from "../components/TvButton";
 import { getDeviceId } from "../platform/device";
 import {
@@ -78,7 +79,7 @@ export function PhoneSetupScreen({
           started = await startDeviceLogin(push.serverURL, undefined, binding);
         } catch {
           failure = "unreachable";
-          throw new Error("Couldn't reach that server from this TV.");
+          throw new PlainError("Couldn't reach that server from this TV.");
         }
         if (!current()) return;
         setCode(started.user_code);
@@ -93,7 +94,7 @@ export function PhoneSetupScreen({
         const expiresAt = Date.parse(started.expires_at) || Date.now() + started.expires_in * 1000;
         let interval = Math.max(1, started.interval || 5);
         while (current()) {
-          if (Date.now() >= expiresAt) { failure = "expired"; throw new Error("The code expired."); }
+          if (Date.now() >= expiresAt) { failure = "expired"; throw new PlainError("The code expired."); }
           await sleep(interval * 1000);
           if (!current()) return;
           const result = await pollDeviceLogin(push.serverURL, started.device_code, binding);
@@ -106,8 +107,8 @@ export function PhoneSetupScreen({
             onPairedRef.current(session);
             return;
           }
-          if (result.status === "denied") { failure = "denied"; throw new Error("The request was declined."); }
-          if (["expired", "consumed", "canceled"].includes(result.status)) { failure = "expired"; throw new Error("The code expired."); }
+          if (result.status === "denied") { failure = "denied"; throw new PlainError("The request was declined."); }
+          if (["expired", "consumed", "canceled"].includes(result.status)) { failure = "expired"; throw new PlainError("The code expired."); }
           interval = Math.max(1, result.poll_after ?? interval);
         }
       } catch (cause) {
@@ -115,7 +116,7 @@ export function PhoneSetupScreen({
         setCode("");
         setAttemptActive(false);
         setStatus("Looking for your phone…");
-        setError(cause instanceof Error ? cause.message : "Pairing failed.");
+        setError(errorText(cause, "Pairing failed."));
         await sendPairingMessage({ type: "serverResult", serverURL: push.serverURL, status: "failed", error: failure }).catch(() => undefined);
         await closePairingConnection();
       }
@@ -125,7 +126,7 @@ export function PhoneSetupScreen({
       try {
         await startPairing("LG webOS TV", getDeviceId());
       } catch (cause) {
-        if (alive) setError(cause instanceof Error ? cause.message : "Couldn't start phone pairing.");
+        if (alive) setError(errorText(cause, "Couldn't start phone pairing."));
         return;
       }
       const tick = async () => {

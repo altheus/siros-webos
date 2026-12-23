@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import { deleteProfile, getHouseholdProfiles, profileErrorMessage, verifyProfilePin, type HouseholdManager } from "../api/silo";
+import { errorText, mayPass } from "../api/errors";
 import { focusFirstContentCard } from "../navigation/spatial";
 import type { Session, SiloProfile } from "../types";
 import { AvatarPicture } from "../components/AvatarPicture";
 import { profileAvatarText, profileAvatarUrl } from "../core/profileAvatars";
 import { LoadingState } from "../components/LoadingState";
+import { LoadError } from "../components/LoadError";
 import { ProfileEditorScreen } from "./ProfileEditorScreen";
 
 /** Android householdPrimary(): the primary profile, else the only one. */
@@ -34,6 +36,8 @@ export function ProfileSelectionScreen({ session, onSelect, onChangeAccount, onS
   const [loading, setLoading] = useState(true);
   const [verifying, setVerifying] = useState(false);
   const [error, setError] = useState("");
+  /** Why there are no profiles to show. */
+  const [loadError, setLoadError] = useState<unknown>(null);
   const [reloadToken, setReloadToken] = useState(0);
   // Manage mode acts as the household primary; null = not managing.
   const [manager, setManager] = useState<HouseholdManager | null>(null);
@@ -49,9 +53,14 @@ export function ProfileSelectionScreen({ session, onSelect, onChangeAccount, onS
 
   useEffect(() => {
     let alive = true;
+    setLoading(true);
     getHouseholdProfiles(session)
-      .then(result => { if (alive) setProfiles(result); })
-      .catch(cause => { if (alive) setError(cause instanceof Error ? cause.message : "Could not load household profiles."); })
+      .then(result => { if (alive) { setProfiles(result); setLoadError(null); } })
+      .catch(cause => {
+        if (!alive) return;
+        if (profiles.length) setError(errorText(cause, "Couldn't load the profiles again."));
+        else setLoadError(cause);
+      })
       .finally(() => { if (alive) setLoading(false); });
     return () => { alive = false; };
   }, [session, reloadToken]);
@@ -65,10 +74,10 @@ export function ProfileSelectionScreen({ session, onSelect, onChangeAccount, onS
   }, [startAdding, loading, canManage]);
 
   useEffect(() => {
-    if (loading || selected || editor) return;
+    if (loading || loadError || selected || editor) return;
     const frame = requestAnimationFrame(focusFirstContentCard);
     return () => cancelAnimationFrame(frame);
-  }, [loading, selected, editor, profiles]);
+  }, [loading, loadError, selected, editor, profiles]);
 
   // Back closes the delete prompt, the editor, then the PIN pad, then leaves manage mode, before the app's Back.
   useEffect(() => {
@@ -148,7 +157,7 @@ export function ProfileSelectionScreen({ session, onSelect, onChangeAccount, onS
       if (profile.id === session.profileId) onActiveProfileDeleted?.();
       setReloadToken(token => token + 1);
     } catch (cause) {
-      setError(profileErrorMessage(cause, "Failed to delete profile"));
+      setError(profileErrorMessage(cause, "Couldn't delete the profile."));
     } finally {
       setDeleting(false);
       setDeleteCandidate(null);
@@ -189,8 +198,10 @@ export function ProfileSelectionScreen({ session, onSelect, onChangeAccount, onS
       }
       onSelect(selected, token);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Could not verify the PIN.");
+      setError(errorText(cause, "Couldn't verify the PIN."));
       setPin("");
+      // Continue is off again without a PIN: focus goes back to the pad.
+      requestAnimationFrame(() => document.querySelector<HTMLElement>(".profile-pin-pad button")?.focus());
     } finally {
       setVerifying(false);
     }
@@ -244,7 +255,10 @@ export function ProfileSelectionScreen({ session, onSelect, onChangeAccount, onS
           <p>{manager ? "Choose a profile to edit." : `Signed in as ${session.username}`}</p>
         </header>
         {error ? <div className="error">{error}</div> : null}
-        {loading ? <LoadingState label="Loading profiles" /> : profiles.length ? (
+        {loadError ? (
+          <LoadError title="Couldn't load the profiles" cause={loadError} busy={loading} onRetry={() => setReloadToken(token => token + 1)}
+            note={mayPass(loadError) ? "You're still signed in." : undefined} />
+        ) : loading && !profiles.length ? <LoadingState label="Loading profiles" /> : profiles.length ? (
           <div className="profile-selection-grid">
             {profiles.map(profile => (
               <div key={profile.id} className="profile-selection-cell">
@@ -288,7 +302,7 @@ export function ProfileSelectionScreen({ session, onSelect, onChangeAccount, onS
               </button>
             ) : null}
           </div>
-        ) : !error ? <div className="empty-state"><h2>No profiles available</h2></div> : null}
+        ) : <div className="empty-state"><h2>No profiles available</h2></div>}
         <footer className="profile-selection-actions">
           {canManage ? (
             <button

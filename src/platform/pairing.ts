@@ -5,6 +5,8 @@
  * login, codes, results) are made by the caller.
  */
 
+import { PlainError } from "../api/errors";
+
 const SERVICE = "luna://com.hopperapp.hopper.service";
 
 /** Pairing messages as sent on the wire (see Android `PairingMessage`). */
@@ -35,7 +37,7 @@ export function pairingAvailable(): boolean {
 function call<T>(method: string, params: Record<string, unknown> = {}): Promise<T> {
   return new Promise((resolve, reject) => {
     if (typeof PalmServiceBridge === "undefined") {
-      reject(new Error("Phone pairing needs a webOS TV."));
+      reject(new PlainError("Phone pairing needs a webOS TV."));
       return;
     }
     const bridge = new PalmServiceBridge();
