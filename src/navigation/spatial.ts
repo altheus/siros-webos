@@ -372,7 +372,7 @@ function focusables(selector: string) {
 let waitingNavItem: HTMLElement | null = null;
 
 /** Whether a screen that has loaded may take focus: not from its own controls, nor from a menu item the viewer moved to. */
-function contentMayTakeFocus() {
+export function contentMayTakeFocus() {
   const active = document.activeElement;
   if (!(active instanceof HTMLElement) || active === document.body || !active.isConnected) return true;
   if (!active.closest(".tv-nav")) return false;

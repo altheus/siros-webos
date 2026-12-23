@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { HomeRail, Session, SiloItem } from "../types";
+import { apiError } from "../api/errors";
 
 const dismissHomeItem = vi.fn();
 const showAppNotice = vi.fn();
@@ -100,11 +101,11 @@ describe("removing a card", () => {
   });
 
   it("puts it back and says so when the server refuses", async () => {
-    dismissHomeItem.mockRejectedValue(new Error("/home/dismissals: 503"));
+    dismissHomeItem.mockRejectedValue(apiError("/home/dismissals/next_up/ep-b2", 503));
     await removeFromHome(session, b2, "Continue Watching");
     expect(cachedHomeRails(session)).toEqual(home);
     expect(withoutRemovedSince(session, home, 0)).toBe(home);
-    expect(showAppNotice).toHaveBeenCalledWith("Couldn't remove Show B from Continue Watching. Try again.");
+    expect(showAppNotice).toHaveBeenCalledWith("Couldn't remove Show B from Continue Watching. The server is having trouble. Try again in a moment.");
     expect(publishRailsChanged).not.toHaveBeenCalled();
     // And it can be tried again.
     dismissHomeItem.mockResolvedValue(undefined);

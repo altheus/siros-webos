@@ -41,8 +41,12 @@ export function BoxSetScreen({ session, boxSetId, libraryId, title, onOpen, onPl
   }, [session, boxSetId, libraryId, attempt]);
 
   useEffect(() => {
-    if (!boxSet || returnedToRow.current) return;
-    const frame = requestAnimationFrame(() => playRef.current?.focus({ preventScroll: true }));
+    if (!boxSet) return;
+    const frame = requestAnimationFrame(() => {
+      // The film's card has focus by now, unless a key (Try Again) ended the return to it.
+      if (returnedToRow.current && document.activeElement !== document.body) return;
+      playRef.current?.focus({ preventScroll: true });
+    });
     return () => cancelAnimationFrame(frame);
   }, [boxSet?.id]);
 

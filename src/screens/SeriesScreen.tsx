@@ -123,6 +123,8 @@ export function SeriesScreen({ session, series, initialEpisode, onPlayEpisode, o
   const [error, setError] = useState("");
   /** Why the episodes aren't here. */
   const [loadError, setLoadError] = useState<unknown>(null);
+  const loadFailed = useRef(false);
+  if (loadError) loadFailed.current = true;
   const [reload, setReload] = useState(0);
   const [logoFailed, setLogoFailed] = useState(false);
   const extras = useDetailExtras(session, series.Id, series.LibraryId);
@@ -238,7 +240,11 @@ export function SeriesScreen({ session, series, initialEpisode, onPlayEpisode, o
     if (opened?.ParentIndexNumber != null) setMode(String(opened.ParentIndexNumber));
     else if (activeSeason) setMode(String(seasonNumber(activeSeason)));
     if (target) setFocusedEpisodeId(target.Id);
-    if (restoreCastIndex != null || returnedToRow.current) return;
+    if (restoreCastIndex != null || returnedToRow.current) {
+      // Try Again had focus and has gone with the episodes in (#435): nothing else would take it.
+      requestAnimationFrame(() => { if (loadFailed.current && document.activeElement === document.body) playRef.current?.focus({ preventScroll: true }); });
+      return;
+    }
     if (target && target.ParentIndexNumber != null) {
       requestAnimationFrame(() => requestAnimationFrame(() => {
         const card = railRef.current?.querySelector<HTMLElement>(`[data-episode-id="${CSS.escape(target.Id)}"]`);

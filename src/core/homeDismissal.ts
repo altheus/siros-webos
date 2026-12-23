@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { Dispatch, SetStateAction } from "react";
+import { errorText } from "../api/errors";
 import { dismissHomeItem } from "../api/silo";
 import type { HomeRail, Session, SiloItem } from "../types";
 import { showAppNotice } from "./appNotice";
@@ -75,10 +76,9 @@ export async function removeFromHome(session: Session, item: SiloItem, row: stri
   try {
     await dismissHomeItem(session, dismissal.surface, item.Id, dismissal.anchor);
   } catch (cause) {
-    console.warn("[Hopper] could not remove a card from Home", cause);
     removals = removals.filter(other => other !== removal);
     publish();
-    showAppNotice(`Couldn't remove ${droppedSeriesId(item) ? item.SeriesName ?? item.Name : item.Name} from ${row}. Try again.`);
+    showAppNotice(errorText(cause, `Couldn't remove ${droppedSeriesId(item) ? item.SeriesName ?? item.Name : item.Name} from ${row}.`));
     return;
   }
   removal.confirmedAt = performance.now();
