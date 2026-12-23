@@ -1,4 +1,5 @@
 import { getEffectiveSettings } from "./api/settings";
+import { errorText, mayPass, PlainError } from "./api/errors";
 import { showAppNotice } from "./core/appNotice";
 import { hydrateTitleArt } from "./core/titleArt";
 import { hydrateAdvisoryAge } from "./core/advisoryAge";
@@ -43,7 +44,7 @@ import { configureRemoteControl, startRemoteControl, type BorrowedPlayback } fro
 import type { LaunchIntent } from "./control/protocol";
 import { showRemoteNotice } from "./components/remoteNotice";
 import { scheduleBandwidthProbe } from "./core/bandwidthProbe";
-import { subscribeReload, subscribeSessionExpired, watchServer } from "./api/connection";
+import { holdBlipReload, subscribeReload, subscribeSessionExpired, watchServer } from "./api/connection";
 import { ConnectionLost } from "./components/ConnectionLost";
 import { PhoneApproval } from "./components/PhoneApproval";
 import type { Account, HomeRail, ServerEntry, Session, SiloCollection, SiloItem, SiloLibrary, SiloProfile } from "./types";
@@ -96,6 +97,8 @@ function preloadScreens(signedIn: boolean) {
 
 /** How long after launch, or after signing in, the preload waits before it starts. */
 const PRELOAD_DELAY_MS = 4000;
+/** How soon the library list is asked for again after the server had trouble. */
+const LIBRARIES_RETRY_MS = 10_000;
 
 installClientLogCapture();
 
@@ -217,6 +220,7 @@ export default function App() {
   const [sectionBrowse, setSectionBrowse] = useState<SectionBrowseArgs | null>(null);
   const [libraries, setLibraries] = useState<SiloLibrary[]>([]);
   const [librariesLoaded, setLibrariesLoaded] = useState(false);
+  const [librariesAttempt, setLibrariesAttempt] = useState(0);
   const [requestsAvailable, setRequestsAvailable] = useState<boolean | undefined>();
   /** The profiles screen was opened from the profile menu's Add Profile (#176). */
   const [addingProfile, setAddingProfile] = useState(false);
@@ -278,18 +282,18 @@ export default function App() {
   remoteLaunchRef.current = async (intent, borrowed) => {
     const current = sessionRef.current;
     const profileId = remoteProfileRef.current?.id;
-    if (!current?.profileId || profileId !== current.profileId) throw new Error("Choose a profile on the TV first.");
+    if (!current?.profileId || profileId !== current.profileId) throw new PlainError("Choose a profile on the TV first.");
     if (borrowed) {
       // The phone's own profile (#156): the title is read, and played, as that profile.
       const item = await getCatalogItem(borrowed.session, intent.contentId);
-      if (borrowed.session.temporary?.ended) throw new Error("The phone profile session ended. Try again.");
-      if (sessionRef.current?.serverUrl !== current.serverUrl || sessionRef.current?.userId !== current.userId) throw new Error("The TV signed out. Try again.");
+      if (borrowed.session.temporary?.ended) throw new PlainError("The phone profile session ended. Try again.");
+      if (sessionRef.current?.serverUrl !== current.serverUrl || sessionRef.current?.userId !== current.userId) throw new PlainError("The TV signed out. Try again.");
       setRoute({ name: "player", item, startPosition: intent.startPosition, choices: intent.choices, remoteLaunch: Date.now(), borrowed });
       return;
     }
     const item = await getCatalogItem(current, intent.contentId);
     // The profile changed (or the picker opened) while the title loaded: it was for the old one.
-    if (remoteProfileRef.current?.id !== profileId || sessionRef.current?.profileId !== profileId) throw new Error("The profile on the TV changed. Try again.");
+    if (remoteProfileRef.current?.id !== profileId || sessionRef.current?.profileId !== profileId) throw new PlainError("The profile on the TV changed. Try again.");
     const returnTo = item.Type === "Episode" && item.SeriesId
       ? { series: { Id: item.SeriesId, Name: item.SeriesName ?? "Series", Type: "Series" }, selectedEpisode: item }
       : undefined;
@@ -323,7 +327,7 @@ export default function App() {
         setProfileHydrated(true);
       })
       .catch((error) => {
-        if (alive) setProfileError(error instanceof Error ? error.message : "Could not select profile.");
+        if (alive) setProfileError(errorText(error, "Couldn't select profile."));
       });
     return () => { alive = false; };
   }, [session, profileHydrated, connectionEpoch]);
@@ -336,6 +340,8 @@ export default function App() {
       return;
     }
     let alive = true;
+    let again: number | undefined;
+    let release: (() => void) | undefined;
     getLibraries(session)
       .then((next) => {
         if (!alive) return;
@@ -346,9 +352,17 @@ export default function App() {
           if (matches.length === 0) setSection("home");
         }
       })
-      .catch((error) => { console.error("[Hopper] libraries", error); if (alive) setLibrariesLoaded(true); });
-    return () => { alive = false; };
-  }, [session, connectionEpoch]);
+      .catch((error) => {
+        console.error("[Hopper] libraries", error);
+        if (!alive) return;
+        setLibrariesLoaded(true);
+        // Without the list, Movies and Series are missing from the top menu: ask until it comes (#435).
+        if (!mayPass(error)) return;
+        release = holdBlipReload();
+        again = window.setTimeout(() => setLibrariesAttempt(attempt => attempt + 1), LIBRARIES_RETRY_MS);
+      });
+    return () => { alive = false; window.clearTimeout(again); release?.(); };
+  }, [session, connectionEpoch, librariesAttempt]);
 
   // Poster badges (#175): read once per server and profile; cards share the result.
   useEffect(() => {

@@ -1,5 +1,6 @@
 import type { Session } from "../types";
 import { serverFetch } from "./connection";
+import { responseError } from "./errors";
 
 export type DeviceLoginStart = {
   device_code: string;
@@ -60,10 +61,7 @@ async function jsonRequest<T>(
     }
   });
 
-  if (!response.ok) {
-    const body = await response.text().catch(() => "");
-    throw new Error(`${response.status} ${response.statusText}${body ? `: ${body}` : ""}`);
-  }
+  if (!response.ok) throw await responseError(path.replace("/api/v2", ""), response);
 
   return response.json() as Promise<T>;
 }
@@ -320,5 +318,5 @@ export async function logoutSession(session: Session, { onProfiles }: { onProfil
     onProfiles(profileIds);
   }
   const response = await call("/auth/logout", "POST");
-  if (!response.ok && response.status !== 401) throw new Error(`/auth/logout: ${response.status}`);
+  if (!response.ok && response.status !== 401) throw await responseError("/auth/logout", response);
 }

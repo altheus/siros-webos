@@ -4193,16 +4193,21 @@ body {
   line-height: 1;
 }
 
-.browse-error-state {
-  display: grid;
-  justify-items: center;
-  gap: 20px;
-  padding: 48px 0;
+/* A screen's content couldn't be loaded (components/LoadError). */
+.load-error h2 { font-size: 1.75rem; }
+.load-error p { max-width: 900px; font-size: 1.5rem; }
+.load-error p + p { margin-top: 8px; }
+
+.load-error-actions {
+  display: flex;
+  justify-content: center;
+  margin-top: 28px;
 }
 
-.browse-error-actions {
-  display: flex;
-  gap: 12px;
+.load-error-actions .tv-button {
+  min-width: 240px;
+  opacity: 1;
+  margin: 0 8px;
 }
 
 .library-collections-screen .library-collection-grid {

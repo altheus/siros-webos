@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { signUp } from "../api/silo";
+import { refusalText } from "../api/errors";
 import { TvButton } from "../components/TvButton";
 import type { Session } from "../types";
 
@@ -56,7 +57,7 @@ export function SignupScreen({ serverUrl, onComplete, onBackToLogin }: {
     try {
       onComplete(await signUp(serverUrl, username, email, password, inviteCode));
     } catch (cause) {
-      setError(cause instanceof TypeError ? "Network error. Please check your connection." : cause instanceof Error ? cause.message : "Signup failed");
+      setError(refusalText(cause, "Couldn't create the account."));
       setBusy(false);
     }
   }
@@ -103,7 +104,7 @@ export function SignupScreen({ serverUrl, onComplete, onBackToLogin }: {
         {error ? <div className="error" role="alert">{error}</div> : null}
 
         <div className="pair-actions">
-          <TvButton onClick={() => void submit()} disabled={busy}>
+          <TvButton onClick={() => void submit()} aria-disabled={busy}>
             {busy ? "Creating account…" : "Create account"}
           </TvButton>
           <TvButton className="secondary" onClick={onBackToLogin} disabled={busy}>

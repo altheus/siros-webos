@@ -4,6 +4,7 @@
  * App.tsx starts and configures it; PlayerScreen registers itself as the player.
  */
 import { cancelDeviceLogin, getDeviceLoginCapability, logoutSession, pollDeviceLogin, startRemotePlaybackLogin } from "../api/deviceLogin";
+import { errorText } from "../api/errors";
 import { getServerIdentity, settleTemporaryRefresh } from "../api/silo";
 import { allowPhone, forgetAllPhones, forgetPhone, isPhoneAllowed } from "../core/allowedPhones";
 import { serverRegistry } from "../core/serverRegistry";
@@ -242,7 +243,7 @@ function applyLaunch(state: Running, id: string, intent: LaunchIntent, borrowed:
     if (identity) state.handoff.launchFailed(identity);
     // Only this launch: a later one may have taken over after LAUNCH_WAIT_MS.
     if (state.launch === launch) state.launch = null;
-    send(id, errorMessage("launch_failed", reason instanceof Error ? reason.message : "The TV could not play that title."));
+    send(id, errorMessage("launch_failed", errorText(reason, "The TV could not play that title.")));
     publishState(state);
   });
 }

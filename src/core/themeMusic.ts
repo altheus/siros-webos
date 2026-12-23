@@ -1,4 +1,5 @@
 import { requestV2 } from "../api/silo";
+import { answeredWith } from "../api/errors";
 import type { Session } from "../types";
 
 export type ThemeSelection = { ownerId: string; themes: Array<{ id: string }> };
@@ -164,7 +165,7 @@ function readCapability() {
   const current = session;
   capabilityRead = requestV2<{ state?: string; allowed?: boolean }>(current, "/catalog/themes/capabilities")
     .then(result => { if (asked === identity) { available = result.state === "available" && result.allowed !== false; availableAt = Date.now(); } })
-    .catch(error => { if (asked === identity && /404/.test(String(error))) { available = false; availableAt = Date.now(); } })
+    .catch(error => { if (asked === identity && answeredWith(error, 404)) { available = false; availableAt = Date.now(); } })
     .finally(() => { capabilityRead = null; apply(); });
 }
 
