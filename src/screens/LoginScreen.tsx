@@ -10,8 +10,9 @@ type Props = {
   notice?: string;
   onLogin: (session: Session) => void;
   onDeviceLogin: () => void;
-  onCreateAccount: () => void;
-  onChangeServer: () => void;
+  onCreateAccount?: () => void;
+  /** Absent while signing in again to remove a forgotten PIN (#450): only this account will do. */
+  onChangeServer?: () => void;
 };
 
 export function LoginScreen({
@@ -92,7 +93,7 @@ export function LoginScreen({
           <TvButton onClick={submit} disabled={!username} aria-disabled={busy}>
             {busy ? "Connecting…" : "Sign in"}
           </TvButton>
-          {signupEnabled ? (
+          {signupEnabled && onCreateAccount ? (
             <TvButton className="secondary" onClick={onCreateAccount}>
               Create account
             </TvButton>
@@ -100,9 +101,9 @@ export function LoginScreen({
           <TvButton className="secondary" onClick={onDeviceLogin}>
             Use another device
           </TvButton>
-          <TvButton className="secondary" onClick={onChangeServer}>
+          {onChangeServer ? <TvButton className="secondary" onClick={onChangeServer}>
             Change server
-          </TvButton>
+          </TvButton> : null}
         </div>
       </section>
     </main>
