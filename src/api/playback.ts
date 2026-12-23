@@ -1,4 +1,4 @@
-import { localDolbyVisionEnabled, localForceDvProfile7, localForceHdrPassthrough, localHdrEnabled } from "../core/playerSettings";
+import { localDolbyVisionEnabled, localDirectPlayOnly, localForceDvProfile7, localForceHdrPassthrough, localHdrEnabled } from "../core/playerSettings";
 import { displayHdrDetail, displayHdrEvidence, displayHdrReady, displaySupportsHdr } from "../platform/displayHdr";
 import { advertisableDolbyVisionProfiles } from "../platform/dolbyVision";
 import { mediaAudioTracksSupported, probeAudioFileCodecs, probePlaybackCapabilities } from "../platform/capabilities";
@@ -215,6 +215,10 @@ const PROFILE7_TRANSFORMATIONS = [
 const CLIENT_VIDEO_TRANSFORMS_FEATURE = "client_video_transformations_v1";
 let directPlayAllowed = true;
 export function allowDirectPlay(allowed: boolean) { directPlayAllowed = allowed; }
+/** Direct Play Only never gives direct play up: there is nothing to fall back to. */
+const directPlayOffered = () => directPlayAllowed || localDirectPlayOnly();
+/** `quality_preference` for the file as it is. Silo reads it as Auto, which only a limit lowers. */
+const ORIGINAL_QUALITY = "original";
 /**
  * The file a plan plays: the plan's `effective_media_file_id`, else the version Hopper asked for.
  * Subtitles downloaded, translated or synced are stored against a file, and the plan's subtitle list
@@ -326,22 +330,23 @@ function snapshot(audioOnly = false) {
   // DTS is claimed for direct play only, where the TV says it can play it (#273), and with TrueHD
   // where Force Audio Passthrough does. HLS keeps its own list without them, and Silo reads each
   // delivery's list on its own, so HLS still converts them.
-  const added = directPlayAllowed ? addedDirectAudio() : [];
+  const directOnly = localDirectPlayOnly();
+  const added = directPlayOffered() ? addedDirectAudio() : [];
   const deviceAudio = [...audio, ...added];
   const subtitles = { embedded_text: false, sidecar_text: true, ass_styling: false, embedded_bitmap: false, sidecar_bitmap: false, font_attachments: false };
   const delivery = (containers: string[]) => ({ enabled: true, supported_on_device: true, containers, video_codecs: video, audio_decode_codecs: audio, audio_passthrough_codecs: [], max_channels: 8, subtitles, features: [], auth_header_refresh: false, validated_claims: [], transformations: [] });
   const unavailable = { ...delivery([]), enabled: false, supported_on_device: false, failure_reason: "webos_html_video_requires_hls_execution" };
-  const progressive = audioOnly ? { ...delivery(["mp4"]), video_codecs: [] } : unavailable;
+  const progressive = audioOnly && !directOnly ? { ...delivery(["mp4"]), video_codecs: [] } : unavailable;
   const audioFile = audioOnly ? audioFileDirectPlay(probeAudioFileCodecs()) : null;
-  const direct = !directPlayAllowed ? unavailable
+  const direct = !directPlayOffered() ? unavailable
     : audioFile ? { ...delivery(audioFile.containers), video_codecs: [], audio_decode_codecs: audioFile.codecs }
     : { ...delivery(DIRECT_PLAY_CONTAINERS), video_codecs: video.filter(codec => DIRECT_PLAY_VIDEO.includes(codec)), audio_decode_codecs: deviceAudio.filter(codec => DIRECT_PLAY_AUDIO.includes(codec) || added.includes(codec)), validated_claims: mediaAudioTracksSupported() ? [CLIENT_SELECTED_AUDIO_CLAIM] : [], transformations: localForceDvProfile7() ? PROFILE7_TRANSFORMATIONS : [] };
   const display = hdrDisplayClaim(localHdrEnabled(), localForceHdrPassthrough(), displaySupportsHdr(), displayHdrEvidence());
   const hdrOutput = display.hdr;
   const dolbyProfiles = advertisableDolbyVisionProfiles(localDolbyVisionEnabled());
   const hdr_details = { hdr10: hdrOutput, hdr10_plus: false, hlg: hdrOutput, dolby_vision_profiles: dolbyProfiles.map(entry => entry.profile), ...(dolbyProfiles.length ? { dolby_vision_profile_levels: dolbyProfiles } : {}) };
-  const client_capabilities = { video_evidence: "declared", audio_evidence: "declared", codecs_video: video, codecs_video_hardware: [], codecs_audio: audioFile ? [...new Set([...deviceAudio, ...audioFile.codecs])] : deviceAudio, containers: ["hls", "mpegts", "fmp4", ...DIRECT_PLAY_CONTAINERS, ...(audioFile ? audioFile.containers : [])], max_resolution: "2160p", hdr: hdrOutput, video_decode: [] };
-  const client_playback_context = { protocol_version: 3, form_factor: "tv", app_version: clientIdentity.version, device: { platform: "webos", manufacturer: "LG", platform_details: { user_agent: navigator.userAgent.slice(0, 128) } }, output: { display: { hdr_evidence: display.evidence, hdr_types: hdr_details }, hdr_details }, deliveries: { original_http: direct, progressive, hls: delivery(["hls", "mpegts", "fmp4", "mp4"]) } };
+  const client_capabilities = { video_evidence: "declared", audio_evidence: "declared", codecs_video: video, codecs_video_hardware: [], codecs_audio: audioFile ? [...new Set([...deviceAudio, ...audioFile.codecs])] : deviceAudio, containers: [...(directOnly ? [] : ["hls", "mpegts", "fmp4"]), ...DIRECT_PLAY_CONTAINERS, ...(audioFile ? audioFile.containers : [])], max_resolution: "2160p", hdr: hdrOutput, video_decode: [] };
+  const client_playback_context = { protocol_version: 3, form_factor: "tv", app_version: clientIdentity.version, device: { platform: "webos", manufacturer: "LG", platform_details: { user_agent: navigator.userAgent.slice(0, 128) } }, output: { display: { hdr_evidence: display.evidence, hdr_types: hdr_details }, hdr_details }, deliveries: { original_http: direct, progressive, hls: directOnly ? { ...unavailable, failure_reason: "direct_play_only" } : delivery(["hls", "mpegts", "fmp4", "mp4"]) } };
   return { client_capabilities, client_playback_context };
 }
 
@@ -708,10 +713,21 @@ export class PlaybackRefused extends Error {
   }
 }
 
+/** What the viewer is told when Direct Play Only leaves nothing to play. */
+export function directPlayOnlyRefusal(why?: string) {
+  return `Direct Play Only is on, and this can't play as the original file${why ? ` (${why.replace(/[.\s]+$/, "")})` : ""}.`;
+}
+
 function requirePlan(decision: Decision): PlaybackPlan {
-  if (decision.outcome !== "playable" || !decision.playback_plan) throw new PlaybackRefused(decision.terminal?.message ?? decision.terminal?.reason ?? "Silo could not create a playback plan.", decision.terminal?.reason);
+  if (decision.outcome !== "playable" || !decision.playback_plan) {
+    const why = decision.terminal?.message ?? decision.terminal?.reason;
+    throw new PlaybackRefused(localDirectPlayOnly() ? directPlayOnlyRefusal(why) : why ?? "Silo could not create a playback plan.", decision.terminal?.reason);
+  }
   return decision.playback_plan;
 }
+
+/** Direct Play Only's last check: a plan that isn't the original file is never played. */
+function refusesPlan(plan: PlaybackPlan) { return localDirectPlayOnly() && !isDirectPlay(plan); }
 
 /**
  * Short-lived /watch cache: Details reads it, then the player needs the same response moments
@@ -890,7 +906,9 @@ export function pickedAudioIndex(picked: boolean, version: Pick<FileVersion, "au
  * sends it again, because Silo replaces the session's cap with each replan's own.
  */
 export async function startPlaybackV3(session: Session, detail: WatchDetail, version: FileVersion, quality: string = startQuality(version), audioIndex?: number, subtitleIndex?: number, startPosition?: number, bandwidthEstimateKbps?: number | null, progress: "server" | "client" = "server", capKbps?: number | null) {
-  const cap = capKbps !== undefined ? capKbps : isAudioOnlyFile(version) ? null : savedCapKbps;
+  const directOnly = localDirectPlayOnly();
+  if (directOnly) quality = ORIGINAL_QUALITY;
+  const cap = directOnly ? null : capKbps !== undefined ? capKbps : isAudioOnlyFile(version) ? null : savedCapKbps;
   if (!session.profileId) throw new Error("A Silo profile is required for playback.");
   const playbackAttemptId = uuid("webos");
   const subtitle = subtitleIndex != null && subtitleIndex >= 0
@@ -904,6 +922,8 @@ export async function startPlaybackV3(session: Session, detail: WatchDetail, ver
     await speedTestSettled();
     bandwidthEstimateKbps = freshProbeKbps(session);
   }
+  // A slow reading would make Silo convert the file to fit it.
+  if (directOnly) bandwidthEstimateKbps = null;
   notePlaybackStarted();
   // First: it also tells this function what the server supports, which the fields below depend on.
   const installationId = await playbackInstallationId(session);
@@ -915,13 +935,18 @@ export async function startPlaybackV3(session: Session, detail: WatchDetail, ver
   const buffering = {
     // A current speed-test reading (core/bandwidthProbe), as Android sends it with source "probe".
     ...(bandwidthEstimateKbps != null && bandwidthEstimateKbps > 0 ? { bandwidth_estimate_kbps: Math.round(bandwidthEstimateKbps), ...(bufferingFeatureOn() ? { bandwidth_estimate_source: "probe" } : {}) } : {}),
-    ...(bufferingFeatureOn() && bufferingMode === "never" ? { learned_limit: LEARNED_LIMIT_IGNORE } : {})
+    ...(bufferingFeatureOn() && (directOnly || bufferingMode === "never") ? { learned_limit: LEARNED_LIMIT_IGNORE } : {})
   };
   const body = { installation_id: installationId, protocol_version: 3, client_features: clientFeatures(), ...buffering, file_id: version.file_id, profile_id: session.profileId, playback_attempt_id: playbackAttemptId, quality_preference: quality, subtitle_fidelity_preference: "compatible", progress_persistence: progress, start_position: startPosition ?? detail.user_data?.position_seconds ?? 0, ...(audioIndex == null ? {} : { audio_track_id: `file:${version.file_id}:audio:${audioIndex}`, audio_track_index: audioIndex }), ...subtitle, metered: false, ...bandwidthCapField(cap), ...(pinnedFile ? { allow_alternate_versions: false } : {}), ...(partyPreparation ? { watch_party_preparation: partyPreparation } : {}), ...capabilities };
   await Promise.all([stopsSettled(), summariesSettled()]);
   const decision = await requestV2<Decision>(session, "/playback/start", { method: "POST", body: JSON.stringify(body) });
   noteServerFeatures(decision);
-  return { plan: requirePlan(decision), playbackAttemptId, planAttemptId: uuid("plan"), capKbps: cap, quality };
+  const plan = requirePlan(decision);
+  if (refusesPlan(plan)) {
+    void stopPlayback(session, plan.session_id).catch(() => undefined);
+    throw new PlaybackRefused(directPlayOnlyRefusal("Silo offered a converted stream"));
+  }
+  return { plan, playbackAttemptId, planAttemptId: uuid("plan"), capKbps: cap, quality };
 }
 
 /**
@@ -935,7 +960,9 @@ export async function startPlaybackV3(session: Session, detail: WatchDetail, ver
  * now in force.
  */
 export async function replanPlaybackV3(session: Session, state: { plan: PlaybackPlan; playbackAttemptId: string; planAttemptId: string; attemptedKeys: string[]; capKbps?: number | null }, operation: "track_change" | "quality_change" | "seek_reanchor" | "failure_recovery", position: number, quality: string, selected: { audio?: TrackIdentity; subtitle?: TrackIdentity }, bufferingQuality: BufferingQualityReplan | null = null, failure?: PlaybackFailure, capKbps?: number | null) {
-  const cap = capKbps !== undefined ? capKbps : state.capKbps ?? null;
+  const directOnly = localDirectPlayOnly();
+  if (directOnly) { quality = ORIGINAL_QUALITY; bufferingQuality = null; keptEstimate = null; }
+  const cap = directOnly ? null : capKbps !== undefined ? capKbps : state.capKbps ?? null;
   // A failure recovery names every plan this attempt already tried, so Silo routes around all of them.
   const attemptedKeys = operation === "failure_recovery" ? [...new Set([...state.attemptedKeys, state.plan.plan_attempt_key])] : [state.plan.plan_attempt_key];
   const fields = withKeptStepDownEstimate({
@@ -944,7 +971,7 @@ export async function replanPlaybackV3(session: Session, state: { plan: Playback
     qualityPreference: quality,
     bandwidthEstimateKbps: bufferingQuality?.bandwidthEstimateKbps,
     bandwidthEstimateSource: bufferingQuality?.bandwidthEstimateSource,
-    learnedLimit: bufferingQuality?.learnedLimit ?? (bufferingMode === "never" ? LEARNED_LIMIT_IGNORE : undefined)
+    learnedLimit: bufferingQuality?.learnedLimit ?? (directOnly || bufferingMode === "never" ? LEARNED_LIMIT_IGNORE : undefined)
   }, keptEstimate, bufferingQuality);
   keptEstimate = fields.kept;
   const gated = bufferingFeatureOn();
@@ -959,7 +986,9 @@ export async function replanPlaybackV3(session: Session, state: { plan: Playback
   const body = { installation_id: await playbackInstallationId(session), protocol_version: 3, client_features: clientFeatures(), ...buffering, operation, playback_attempt_id: state.playbackAttemptId, replan_request_id: uuid("replan"), failed_plan_id: state.plan.plan_id, plan_attempt_id: state.planAttemptId, plan_attempt_key: state.plan.plan_attempt_key, attempted_plan_keys: attemptedKeys, attempt_count: attemptedKeys.length, quality_preference: quality, position_seconds: position, metered: false, selected_tracks: selected, local_mutations: [], ...(failure ? { failure } : {}), ...bandwidthCapField(cap), ...capabilities };
   const decision = await requestV2<Decision>(session, `/playback/${encodeURIComponent(state.plan.session_id)}/replan`, { method: "POST", body: JSON.stringify(body) });
   noteServerFeatures(decision);
-  return { plan: requirePlan(decision), playbackAttemptId: state.playbackAttemptId, planAttemptId: uuid("plan"), attemptedKeys: operation === "failure_recovery" ? attemptedKeys : [], capKbps: cap };
+  const plan = requirePlan(decision);
+  if (refusesPlan(plan)) throw new PlaybackRefused(directPlayOnlyRefusal("Silo offered a converted stream"));
+  return { plan, playbackAttemptId: state.playbackAttemptId, planAttemptId: uuid("plan"), attemptedKeys: operation === "failure_recovery" ? attemptedKeys : [], capKbps: cap };
 }
 
 const progressSequences = new Map<string, number>();

@@ -114,7 +114,7 @@ function writeLocalSettings(values: Record<string, unknown>) {
  * defines one, Settings saves it there, so the value it ends up with is copied to the TV too;
  * otherwise a server-side switch never reached playback.
  */
-const PLAYER_READS_LOCALLY = ["player.hdr_enabled", "player.dolby_vision_enabled", "player.force_hdr_passthrough", "player.force_dv_profile7"];
+const PLAYER_READS_LOCALLY = ["player.hdr_enabled", "player.dolby_vision_enabled", "player.force_hdr_passthrough", "player.force_dv_profile7", "player.direct_play_only"];
 
 function mirrorForPlayer(entries: Iterable<[string, unknown]>) {
   const local = readLocalSettings();
@@ -169,6 +169,7 @@ const DEVICE_DEFAULTS: Record<string, unknown> = {
   "player.dv_profile7_hdr10_fallback": false,
   "player.force_hdr_passthrough": false,
   "player.force_dv_profile7": false,
+  "player.direct_play_only": false,
   "player.true_black_bars": false
 };
 
@@ -1057,6 +1058,7 @@ export function SettingsScreen({
           {dolbyOn ? deviceToggle("player.dv_profile7_hdr10_fallback", "Profile 7 HDR10 Fallback") : null}
           {deviceToggle("player.force_hdr_passthrough", "Force HDR Passthrough")}
           {dolbyOn ? deviceToggle("player.force_dv_profile7", "Force Profile 7 Passthrough") : null}
+          {deviceToggle("player.direct_play_only", "Direct Play Only")}
           {segmentedRow("force-audio-passthrough", "Force Audio Passthrough", FORCE_AUDIO_OPTIONS, forceAudio, value => { setLocalForceAudioPassthrough(value); setForceAudio(value); })}
           {deviceToggle("player.true_black_bars", "True Black Bars")}
         </section>
@@ -1664,6 +1666,7 @@ export function SettingsScreen({
       case "player.dv_profile7_hdr10_fallback": return "Applies from the next title you start. With HDR off, Silo converts HDR titles to SDR.";
       case "player.force_hdr_passthrough": return "Sends HDR even when the TV doesn't report it. Turn on only if your TV shows HDR.";
       case "player.force_dv_profile7": return "Sends Dolby Vision Profile 7 files as they are, which keeps the original sound. Turn on only if your TV plays them.";
+      case "player.direct_play_only": return "Plays the original file or shows an error. Silo never converts picture, sound or quality for this TV.";
       case "force-audio-passthrough": return "Sends the original sound even when the TV doesn't report it. If your TV can't play it, there may be no sound.";
       case "player.true_black_bars": return "Silo stops drawing the bars around the picture. Try it if they look grey in HDR.";
       case "reset-playback": return "Use your profile's playback defaults here. Subtitles and the settings under Advanced stay as they are.";

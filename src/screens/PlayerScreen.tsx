@@ -8,7 +8,7 @@ import { noteCadence, notePlan, notePlaybackEvent } from "../core/playbackSummar
 import { frameRateLabel, nextCadence, NO_CADENCE, type Cadence } from "../core/frameRate";
 import { nextSeekStep, type SeekStep } from "../core/seekLanding";
 import { decideSeek, mountedFileRange } from "../core/seekPolicy";
-import { allowDirectPlay, claimedAudioLeftOut, pinMediaFile, PlaybackRefused, serverPlaybackFeatures, isAudioOnlyFile, pickedQualityCap, pickedQualityOf, startCapKbps, type PickedQuality, recoveryFeatureOn, planSummaryDiagnostics, reportPlanSummary, type ReportedPlan, degradationCodes, elementAudioTrack, playingFileId, playingVersion, playsProfile7, syncProgress, isDirectPlay, allowDolbyAudio, playbackServerEnd, playbackServerEndNotice, setBufferingQualityMode, selectPlaybackVersion, getMarkers, isDolbyAudio, getTrickplay, getWatchDetail, prefetchWatchDetail, playbackUrl, replanPlaybackV3, reportProgress, saveAudioPreference, saveSubtitlePreference, startPlaybackV3, startQuality, stopPlayback, stopPlaybackKeepalive, type AudioTrack, type FileMarkers, subtitleUnplayable, type PlaybackChoices, type PlaybackFailure, type PlaybackPlan, type Quality, type SubtitleInventory, type Trickplay, type WatchDetail } from "../api/playback";
+import { allowDirectPlay, claimedAudioLeftOut, directPlayOnlyRefusal, pinMediaFile, PlaybackRefused, serverPlaybackFeatures, isAudioOnlyFile, pickedQualityCap, pickedQualityOf, startCapKbps, type PickedQuality, recoveryFeatureOn, planSummaryDiagnostics, reportPlanSummary, type ReportedPlan, degradationCodes, elementAudioTrack, playingFileId, playingVersion, playsProfile7, syncProgress, isDirectPlay, allowDolbyAudio, playbackServerEnd, playbackServerEndNotice, setBufferingQualityMode, selectPlaybackVersion, getMarkers, isDolbyAudio, getTrickplay, getWatchDetail, prefetchWatchDetail, playbackUrl, replanPlaybackV3, reportProgress, saveAudioPreference, saveSubtitlePreference, startPlaybackV3, startQuality, stopPlayback, stopPlaybackKeepalive, type AudioTrack, type FileMarkers, subtitleUnplayable, type PlaybackChoices, type PlaybackFailure, type PlaybackPlan, type Quality, type SubtitleInventory, type Trickplay, type WatchDetail } from "../api/playback";
 import { lowerQualityOfferText, lowerQualityOption, ProgressWatch, RebufferWatch, usePartyBinding, type PartyExit, type PartyPlayback } from "./playerWatchParty";
 import { WatchPartyOverPlayer } from "./WatchPartyScreen";
 import { IDLE_OBSERVATION, roomTransportAuthorized, type RoomPlayerObservation } from "../core/roomPlaybackBinding";
@@ -47,7 +47,7 @@ import { markerRanges, rangeKey, upNextStart } from "../core/markerTimeline";
 import { forgetLeftRanges, SKIP_PROMPT_SECONDS, skipOfferAt } from "../core/skipPill";
 import { episodeLabel } from "../core/episodeLabel";
 import { createSubtitleSyncStore, delaySecondsLabel, FORBIDDEN_MESSAGE, timingActionsFor, timingValue, type SubtitleSyncStore, type SyncUiState } from "../core/subtitleSync";
-import { crossesNextUpPoint, DEFAULT_NEXT_UP_PROMPT_SECONDS, delayLabel, localAudioSyncMs, nextUpOpensItself, nextUpPromptSeconds, localPassOutThreshold, localResumeRewindSeconds, localSubtitleSyncMs, markerAction, resumePositionWithRewind, setLocalAudioSyncMs, setLocalSubtitleSyncMs } from "../core/playerSettings";
+import { crossesNextUpPoint, DEFAULT_NEXT_UP_PROMPT_SECONDS, delayLabel, localAudioSyncMs, localDirectPlayOnly, nextUpOpensItself, nextUpPromptSeconds, localPassOutThreshold, localResumeRewindSeconds, localSubtitleSyncMs, markerAction, resumePositionWithRewind, setLocalAudioSyncMs, setLocalSubtitleSyncMs } from "../core/playerSettings";
 
 type PlaybackState = { plan: PlaybackPlan; playbackAttemptId: string; planAttemptId: string; attemptedKeys: string[]; capKbps?: number | null };
 const ACTIVE_PLAYBACK_KEY = "silo-webos-active-playback-v1";
@@ -863,7 +863,8 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
       video.load();
       awaitStart();
       // A TV that can't play DTS, TrueHD or Dolby Vision Profile 7 may neither start nor report an error.
-      if (playsAddedAudio(next.plan) || playsProfile7(next.plan)) {
+      // Direct Play Only has no other stream to try, so a slow start is left to load.
+      if (!localDirectPlayOnly() && (playsAddedAudio(next.plan) || playsProfile7(next.plan))) {
         let started = false;
         video.addEventListener("playing", () => { started = true; }, { once: true });
         window.setTimeout(() => {
@@ -1196,7 +1197,8 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
       const bufferingMode = bufferingQualityModeFrom(settings.get("playback.buffering_quality_mode")?.value) ?? DEFAULT_BUFFERING_QUALITY_MODE;
       // In a party the buffering controller doesn't act on stalls, as on Android TV: the room's
       // lower-quality offer does (`lowerQualityOffered`). Its plan summaries still go out.
-      bufferQuality.setMode(partyRef.current ? "never" : bufferingMode);
+      // Nor with Direct Play Only: there is no lower quality to change to.
+      bufferQuality.setMode(partyRef.current || localDirectPlayOnly() ? "never" : bufferingMode);
       setBufferingQualityMode(bufferingMode);
       setAutoPlayNext(settings.get("playback.auto_play_next")?.value !== false);
       setNextUpSeconds(nextUpPromptSeconds(settings.get("playback.next_up_prompt_seconds")?.value));
@@ -1742,6 +1744,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
   async function replan(operation: "track_change" | "quality_change", quality: string, audio?: { id: string; index?: number }, subtitle?: { id: string; index?: number }, capKbps?: number | null): Promise<boolean> {
     const active = stateRef.current;
     if (!active) return false;
+    if (operation === "quality_change" && localDirectPlayOnly()) { setPassingError("Direct Play Only is on, so the original quality stays."); return false; }
     replanning.current = true;
     setBusy(true); setError("");
     const pick = operation === "quality_change";
@@ -2266,6 +2269,16 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     }
     // A file the TV would not play as it is: play it again over HLS, before any other recovery.
     if (isDirectPlay(active.plan)) {
+      // Direct Play Only: say so instead. The caller shows the TV's own error; a file that opened
+      // without the right track, or never started, has none.
+      if (localDirectPlayOnly()) {
+        clientDiagnostic("direct play failed; Direct Play Only is on", { reason });
+        if (!session.temporary) notePlaybackEvent(`direct play failed, Direct Play Only is on: ${String(reason)}`);
+        videoRef.current?.pause();
+        setBusy(false);
+        setError(directPlayOnlyRefusal(String(reason)));
+        return true;
+      }
       clientDiagnostic("direct play failed; starting again over HLS", { reason });
       if (!session.temporary) notePlaybackEvent(`direct play failed, HLS instead: ${String(reason)}`);
       allowDirectPlay(false);

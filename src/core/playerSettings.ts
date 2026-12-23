@@ -103,6 +103,15 @@ export function localForceDvProfile7() {
   return localDolbyVisionEnabled() && readLocalSetting("player.force_dv_profile7") === true;
 }
 
+/**
+ * Direct Play Only: play the original file or nothing. Hopper offers Silo no other delivery, sends no
+ * quality, speed or bitrate limit that would make it convert, and shows an error where it would
+ * have fallen back to HLS. Device-local and off by default.
+ */
+export function localDirectPlayOnly() {
+  return readLocalSetting("player.direct_play_only") === true;
+}
+
 export function setLocalDolbyVisionEnabled(value: boolean) {
   writeLocal("player.dolby_vision_enabled", value);
 }
