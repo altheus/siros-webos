@@ -4,6 +4,7 @@ import type { ThemeSelection } from "../core/themeMusic";
 import type { DisplayRating, HomeRail, ItemsResponse, Session, TemporaryLane, SiloCalendarDay, SiloBoxSet, SiloCalendarItem, SiloCollection, SiloItem, SiloLibrary, SiloMediaRequest, SiloProfile, SiloRequestResult } from "../types";
 import { serverRegistry } from "../core/serverRegistry";
 import { pickerCategories, type AvatarCategory } from "../core/profileAvatars";
+import { FILMOGRAPHY_SORTS, type FilmographyCounts, type FilmographyType, type FilmographyView } from "../core/personPage";
 import { getDeviceId } from "../platform/device";
 import { publishSessionExpired, serverFetch } from "./connection";
 import { answeredWith, apiError, authExpired, PlainError, refusalText, responseError } from "./errors";
@@ -267,6 +268,9 @@ type NativeItem = Record<string, unknown> & {
   episode_count?: number;
   season_count?: number;
   air_date?: string;
+  air_time?: string | null;
+  air_timezone?: string | null;
+  upcoming_event?: { air_date?: string; air_time?: string | null } | null;
   episode_labels?: string;
   runtime?: number;
   runtime_minutes?: number;
@@ -301,14 +305,21 @@ type NativeItem = Record<string, unknown> & {
   /** A title page's ratings, chosen and formatted by the server (CatalogRating). */
   ratings?: unknown;
   logo_url?: string;
+  progress_updated_at?: string;
+  is_specials?: boolean;
+  play_content_id?: string;
+  play_season_number?: number;
   still_url?: string;
   /** Episode lists (seasons/{n}/episodes) send the still's thumbhash and flag under these names. */
   still_thumbhash?: string;
   still_is_episode_still?: boolean;
   progress_percent?: number;
   position_seconds?: number;
+  /** A season's or a series' is a rollup of its episodes. */
   user_data?: {
     played?: boolean;
+    watched_count?: number;
+    in_progress_count?: number;
     position_seconds?: number;
     progress_percent?: number;
   };
@@ -574,6 +585,9 @@ function toItem(item: NativeItem): SiloItem {
     DateAdded: item.added_at ?? item.date_added,
     ReleaseDate: item.sort_metrics?.release_date ?? item.release_date,
     AirDate: item.air_date,
+    AirTime: item.air_time || undefined,
+    AirTimezone: item.air_timezone || undefined,
+    UpcomingEvent: item.upcoming_event?.air_date ? { AirDate: item.upcoming_event.air_date, AirTime: item.upcoming_event.air_time || undefined } : undefined,
     EpisodeLabels: item.episode_labels,
     SeasonCount: item.season_count,
     EpisodeCount: item.episode_count,
@@ -624,6 +638,7 @@ function toItem(item: NativeItem): SiloItem {
     PosterIsEpisodeStill: item.poster_is_episode_still ?? (item.poster_url ? undefined : item.still_is_episode_still),
     BackdropIsEpisodeStill: item.backdrop_is_episode_still,
     LogoUrl: item.logo_url,
+    ProgressUpdatedAt: item.progress_updated_at,
     UserRating: typeof item.user_rating === "number" ? item.user_rating : undefined,
     NotInterested: typeof item.user_state?.not_interested === "boolean" ? item.user_state.not_interested : undefined,
     UserData: hasUserState ? userState : undefined
@@ -638,6 +653,18 @@ export async function setUserRating(session: Session, itemId: string, rating: nu
   const path = `/ratings/${encodeURIComponent(itemId)}`;
   if (rating <= 0) await requestV2<void>(session, path, { method: "DELETE" });
   else await requestV2<void>(session, path, { method: "PUT", body: JSON.stringify({ rating: Math.min(10, Math.round(rating)) }) });
+}
+
+/**
+ * Takes a card off the profile's Continue Watching or Next Up (#440). `anchor` is the card's
+ * `progress_updated_at` for the first and its series for the second. An episode takes its whole
+ * show with it, on both lists, until the profile plays one of its episodes again.
+ */
+export async function dismissHomeItem(session: Session, surface: "continue_watching" | "next_up", itemId: string, anchor: string): Promise<void> {
+  await requestV2<void>(session, `/home/dismissals/${surface}/${encodeURIComponent(itemId)}`, {
+    method: "PUT",
+    body: JSON.stringify(surface === "continue_watching" ? { progress_updated_at: anchor } : { series_id: anchor })
+  });
 }
 
 /**
@@ -672,6 +699,7 @@ type NativeProfile = {
   avatar_url?: string;
   has_pin?: boolean;
   is_primary?: boolean;
+  is_child?: boolean;
 };
 
 /**
@@ -692,7 +720,8 @@ export async function getProfiles(session: Session): Promise<SiloProfile[]> {
     avatarEmoji: profile.avatar ?? profile.avatar_emoji,
     avatarUrl: profile.avatar_url,
     hasPin: Boolean(profile.has_pin),
-    isPrimary: Boolean(profile.is_primary)
+    isPrimary: Boolean(profile.is_primary),
+    isChild: Boolean(profile.is_child)
   }));
 }
 
@@ -704,7 +733,8 @@ export async function getHouseholdProfiles(session: Session): Promise<SiloProfil
     avatarEmoji: profile.avatar ?? profile.avatar_emoji,
     avatarUrl: profile.avatar_url,
     hasPin: Boolean(profile.has_pin),
-    isPrimary: Boolean(profile.is_primary)
+    isPrimary: Boolean(profile.is_primary),
+    isChild: Boolean(profile.is_child)
   }));
 }
 
@@ -722,7 +752,6 @@ export async function verifyProfilePin(session: Session, profileId: string, pin:
 
 /** A household profile as the create/edit form reads it (v2 `ProfileV2`). */
 export type EditableProfile = SiloProfile & {
-  isChild: boolean;
   maxContentRating: string | null;
   qualityPreference: string | null;
   subtitleMode: string | null;
@@ -755,7 +784,6 @@ export async function getEditableProfiles(session: Session): Promise<EditablePro
 export async function getEditableProfileList(session: Session): Promise<{ profiles: EditableProfile[]; requestsAllowedSupported: boolean; farmAvatarsSupported: boolean }> {
   const data = await requestApi<{ requests_allowed_supported?: boolean; farm_avatars_supported?: boolean; items?: Array<NativeProfile & {
     requests_allowed?: boolean;
-    is_child?: boolean;
     max_content_rating?: string;
     quality_preference?: string;
     subtitle_mode?: string;
@@ -835,6 +863,7 @@ export async function restoreDefaultProfile(session: Session): Promise<Session> 
     profileId: profile.id,
     profileAvatar: profile.avatarUrl ?? profile.avatarEmoji,
     profileMetadataLoaded: true,
+    profileIsChild: profile.isChild,
     username: profile.name
   };
 }
@@ -980,6 +1009,12 @@ async function browseArtworkParams(session: Session): Promise<Array<[string, str
   return slots.has("poster") ? [["poster_width", "260"]] : [];
 }
 
+/** Artwork width parameters for one request, for the slots the server takes. */
+export async function artworkWidthParams(session: Session, widths: Array<[slot: string, px: number]>): Promise<Array<[string, string]>> {
+  const slots = await acceptedWidthSlots(session);
+  return widths.filter(([slot]) => slots.has(slot)).map(([slot, px]) => [`${slot}_width`, String(px)]);
+}
+
 /**
  * Random movies and series with backdrops, for the screensaver (#209): `GET /catalog`, sorted
  * `random`. A server that doesn't sort this listing at random (422 `invalid_sort_field`, seen on a
@@ -1028,7 +1063,7 @@ export async function getHomeRails(session: Session): Promise<HomeRail[]> {
   const sections = layout.sections ?? [];
   const cardArtwork = await wideCardArtworkQuery(session);
 
-  const results = await Promise.allSettled(
+  const sectionResults = Promise.allSettled(
     sections.map((section) =>
       requestV2<NativeHomeSectionResponse>(
         session,
@@ -1037,8 +1072,9 @@ export async function getHomeRails(session: Session): Promise<HomeRail[]> {
     )
   );
   // Wide rails draw 410px cards but share a URL sized for the 1230px hero: ask for a second,
-  // card-sized copy so each card decodes a fraction of the pixels. Best effort.
-  const cardResults = await Promise.allSettled(
+  // card-sized copy so each card decodes a fraction of the pixels. Best effort. Asked for with the
+  // rows, not after them, because Home waits for both (#424).
+  const cardSectionResults = Promise.allSettled(
     sections.map((section) => cardArtwork && isWideSection(section)
       ? requestV2<NativeHomeSectionResponse>(
         session,
@@ -1046,6 +1082,8 @@ export async function getHomeRails(session: Session): Promise<HomeRail[]> {
       )
       : Promise.resolve<NativeHomeSectionResponse | null>(null))
   );
+  const results = await sectionResults;
+  const cardResults = await cardSectionResults;
 
   const rails = sections.map((section, index) => {
     const result = results[index];
@@ -1062,6 +1100,7 @@ export async function getHomeRails(session: Session): Promise<HomeRail[]> {
       id: String(section.id),
       title: section.title ?? section.section_type ?? "Silo",
       featured: section.featured,
+      sectionType: section.section_type,
       sectionId: String(section.id),
       libraryId: null,
       cardLibraryId: section.library_id == null ? undefined : String(section.library_id),
@@ -1365,6 +1404,7 @@ export async function getLibraryRails(session: Session, library: SiloLibrary): P
       id: `${library.id}-${section.id}`,
       title: section.title ?? section.section_type ?? library.name,
       featured: section.featured,
+      sectionType: section.section_type,
       sectionId: String(section.id),
       libraryId: library.id,
       items: inLibrary(items, library.id)
@@ -1885,9 +1925,16 @@ export async function searchBoxSets(session: Session, query: string): Promise<Si
   }
 }
 
+/** The episode a series' own detail would play, with its season (core/lastWatched). */
+function playTarget(data: { play_content_id?: string; play_season_number?: number }): SiloItem["PlayTarget"] {
+  return data.play_content_id ? { id: data.play_content_id, season: data.play_season_number } : undefined;
+}
+
 export async function getCatalogItem(session: Session, contentId: string, libraryId?: string): Promise<SiloItem> {
   const data = await requestV2<NativeItem>(session, `/catalog/items/${encodeURIComponent(contentId)}${libraryQuery(libraryId)}`);
-  return inLibrary([toItem(data)], libraryId)[0];
+  const item = toItem(data);
+  if (item.Type === "Series") item.PlayTarget = playTarget(data);
+  return inLibrary([item], libraryId)[0];
 }
 
 /**
@@ -1952,9 +1999,13 @@ export type DetailExtras = {
   originalLanguage?: string;
   trailers: DetailTrailer[];
   themes: ThemeSelection | null;
+  /** On a series: see playTarget. */
+  playTarget?: SiloItem["PlayTarget"];
 };
 
 type NativeDetailExtras = {
+  play_content_id?: string;
+  play_season_number?: number;
   tagline?: string;
   cast?: Array<{ name: string; character?: string; order?: number; person_id?: string | number; photo_url?: string }>;
   crew?: Array<{ name: string; job?: string; person_id?: string | number; photo_url?: string }>;
@@ -1986,6 +2037,7 @@ export async function getDetailExtras(session: Session, contentId: string, libra
     trailers.push({ key, title: video.name || video.kind || "Trailer", kind: "youtube", youtubeKey: video.site_key, thumbnail: `https://i.ytimg.com/vi/${video.site_key}/hqdefault.jpg` });
   }
   return {
+    playTarget: playTarget(data),
     tagline: data.tagline,
     cast: [...(data.cast ?? [])].sort((l, r) => (l.order ?? 0) - (r.order ?? 0)).map(member => ({ name: member.name, role: member.character, personId: member.person_id == null ? undefined : String(member.person_id), photoUrl: assetUrl(session, member.photo_url) || undefined })),
     crew: (data.crew ?? []).map(member => ({ name: member.name, role: member.job, personId: member.person_id == null ? undefined : String(member.person_id), photoUrl: assetUrl(session, member.photo_url) || undefined })),
@@ -2013,14 +2065,27 @@ export async function findPersonId(session: Session, name: string): Promise<stri
   return match ? String(match.id) : undefined;
 }
 
-export async function getPersonFilmographyPage(session: Session, personId: string, cursor?: string): Promise<{ items: SiloItem[]; nextCursor?: string }> {
-  const params = new URLSearchParams({ source: "person", person_id: personId, limit: "60" });
+/** A page of a person's titles, sorted and split by the server. Catalog cards carry no role. */
+export async function getPersonFilmographyPage(session: Session, personId: string, view: FilmographyView, cursor?: string): Promise<{ items: SiloItem[]; nextCursor?: string }> {
+  const params = new URLSearchParams({ source: "person", person_id: personId, sort: FILMOGRAPHY_SORTS[view.sort], limit: "60" });
+  if (view.type) params.set("type", view.type);
   if (cursor) params.set("cursor", cursor);
   const page = await requestV2<NativeCatalogPage>(session, `/catalog?${params}`);
   return {
     items: (page.items ?? []).map(toItem).filter(item => item.Id),
     nextCursor: page.page?.has_more ? page.page.next_cursor : undefined
   };
+}
+
+/** How many titles a person has, for a filmography longer than one page: a one-title read of each kind, as Android TV's filters do. */
+export async function getPersonFilmographyCounts(session: Session, personId: string): Promise<FilmographyCounts> {
+  const count = async (type?: FilmographyType) => {
+    const params = new URLSearchParams({ source: "person", person_id: personId, limit: "1" });
+    if (type) params.set("type", type);
+    return (await requestV2<{ total?: number }>(session, `/catalog?${params}`)).total ?? 0;
+  };
+  const [all, movie, series] = await Promise.all([count(), count("movie"), count("series")]);
+  return { all, movie, series };
 }
 
 /** The server's accent colour from its public branding (#201): the admin's "#rrggbb", or null when unset. */
@@ -2051,7 +2116,12 @@ export async function getSeasons(session: Session, seriesId: string, libraryId?:
     session,
     `/catalog/series/${encodeURIComponent(seriesId)}/seasons${libraryQuery(libraryId)}`
   );
-  return inLibrary((data.items ?? []).map((season) => toItem({ ...season, type: "season" })), libraryId);
+  return inLibrary((data.items ?? []).map((season) => ({
+    ...toItem({ ...season, type: "season" }),
+    IsSpecials: season.is_specials === true || season.season_number === 0,
+    PlayTarget: season.play_content_id ? { id: season.play_content_id, season: season.season_number } : undefined,
+    SeasonProgress: { watched: season.user_data?.watched_count ?? 0, inProgress: season.user_data?.in_progress_count ?? 0 }
+  })), libraryId);
 }
 
 export async function getEpisodes(session: Session, seriesId: string, seasonNumber: number, libraryId?: string): Promise<SiloItem[]> {

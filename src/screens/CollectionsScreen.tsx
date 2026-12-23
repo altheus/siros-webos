@@ -1,21 +1,30 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { getCollectionItemsPage, getCollections, imageUrl } from "../api/silo";
 import { errorText } from "../api/errors";
 import { MediaCard } from "../components/MediaCard";
 import { ArtworkImage } from "../components/ArtworkImage";
-import { focusAddedCards, focusFirstContentCard } from "../navigation/spatial";
-import type { Session, SiloCollection, SiloItem } from "../types";
+import { forgetPlace, loadToPlace, rememberedPlace, rememberPlace, type CardPlace } from "../core/returnPlace";
+import { useGridEntryFocus } from "../navigation/entryFocus";
+import { focusAddedCards } from "../navigation/spatial";
+import type { OpenItem, Session, SiloCollection, SiloItem } from "../types";
 import { LoadingState } from "../components/LoadingState";
 import { LoadError } from "../components/LoadError";
 
+/** Where Back returns to: the title, in the collection it was opened from. */
+type CollectionPlace = CardPlace & { collection: SiloCollection; opener?: string };
+
 export function CollectionsScreen({ session, onOpen, initialCollection, onLeave }: {
   session: Session;
-  onOpen: (item: SiloItem) => void;
+  onOpen: OpenItem;
   /** Opened from a Home row of collections (#170): show this collection straight away. */
   initialCollection?: SiloCollection;
   /** Back from `initialCollection` returns to where it was opened, not to the Collections grid. */
   onLeave?: () => void;
 }) {
+  const [returned] = useState(() => {
+    const place = rememberedPlace<CollectionPlace>(session, "collections");
+    return place && place.opener === initialCollection?.id ? place : undefined;
+  });
   const [collections, setCollections] = useState<SiloCollection[]>([]);
   const [selected, setSelected] = useState<SiloCollection | null>(null);
   const [items, setItems] = useState<SiloItem[]>([]);
@@ -30,6 +39,8 @@ export function CollectionsScreen({ session, onOpen, initialCollection, onLeave 
   const [loadMoreError, setLoadMoreError] = useState("");
   const seenCursors = useRef(new Set<string>());
   const loadSentinel = useRef<HTMLDivElement>(null);
+  /** The collection to open with the screen has been opened. */
+  const openedInitial = useRef(false);
 
   useEffect(() => {
     let alive = true;
@@ -43,11 +54,8 @@ export function CollectionsScreen({ session, onOpen, initialCollection, onLeave 
 
   const busy = selected ? itemsLoading : loading;
   const failed = selected ? itemsError : error;
-  useEffect(() => {
-    if (busy || failed) return;
-    const frame = requestAnimationFrame(focusFirstContentCard);
-    return () => cancelAnimationFrame(frame);
-  }, [busy, failed, selected, items]);
+  const cardIds = useMemo(() => selected ? items.map(item => item.Id) : [], [selected, items]);
+  useGridEntryFocus(busy || Boolean(failed), cardIds, returned, () => forgetPlace("collections"));
 
   useEffect(() => {
     if (!selected || !cursor || itemsLoading || loadingMore || loadMoreError) return;
@@ -60,15 +68,16 @@ export function CollectionsScreen({ session, onOpen, initialCollection, onLeave 
     return () => observer.disconnect();
   }, [selected, cursor, itemsLoading, loadingMore, loadMoreError, items]);
 
-  const openedInitial = useRef(false);
   useEffect(() => {
-    if (!initialCollection || openedInitial.current) return;
+    if (openedInitial.current) return;
+    const opened = returned?.collection ?? initialCollection;
+    if (!opened) return;
     openedInitial.current = true;
-    void openCollection(initialCollection);
+    void openCollection(opened, returned);
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialCollection]);
 
-  async function openCollection(collection: SiloCollection) {
+  async function openCollection(collection: SiloCollection, place?: CardPlace) {
     setSelected(collection);
     setItemsLoading(true);
     if (collection.id !== selected?.id) setItemsError(null);
@@ -77,7 +86,8 @@ export function CollectionsScreen({ session, onOpen, initialCollection, onLeave 
     setCursor(undefined);
     seenCursors.current.clear();
     try {
-      const page = await getCollectionItemsPage(session, collection);
+      // Back loads as far as the card that was opened.
+      const page = await loadToPlace(next => getCollectionItemsPage(session, collection, next), place);
       setItems(page.items);
       setCursor(page.nextCursor);
       setItemsError(null);
@@ -134,10 +144,10 @@ export function CollectionsScreen({ session, onOpen, initialCollection, onLeave 
         <button type="button" className="tv-button secondary" data-tv-focusable="true" onClick={() => setSelected(null)}>‹ Collections</button>
         <h1 className="collection-title">{selected.name}</h1>
         {itemsError ? (
-          <LoadError title="Couldn't load this collection" cause={itemsError} busy={itemsLoading} onRetry={() => void openCollection(selected)} />
+          <LoadError title="Couldn't load this collection" cause={itemsError} busy={itemsLoading} placesFocus onRetry={() => void openCollection(selected, returned?.collection.id === selected.id ? returned : undefined)} />
         ) : itemsLoading ? <LoadingState label="Loading collection" /> : items.length ? (
           <div className="library-grid">
-            {items.map(item => <MediaCard key={item.Id} session={session} item={item} image={imageUrl(session, item)} onOpen={() => onOpen(item)} />)}
+            {items.map((item, index) => <MediaCard key={item.Id} session={session} item={item} image={imageUrl(session, item)} onOpen={options => { rememberPlace<CollectionPlace>(session, "collections", { id: item.Id, index, collection: selected, opener: initialCollection?.id }); onOpen(item, options); }} />)}
           </div>
         ) : <div className="empty-state compact-empty-state"><h2>This collection is empty</h2></div>}
         {loadMoreError ? <div className="error" role="alert">{loadMoreError}</div> : null}
@@ -153,7 +163,7 @@ export function CollectionsScreen({ session, onOpen, initialCollection, onLeave 
   return (
     <main className="content-screen collection-screen">
       {error ? (
-        <LoadError title="Couldn't load your collections" cause={error} busy={loading} onRetry={() => setAttempt(value => value + 1)} />
+        <LoadError title="Couldn't load your collections" cause={error} busy={loading} placesFocus onRetry={() => setAttempt(value => value + 1)} />
       ) : loading ? <LoadingState label="Loading collections" /> : collections.length ? (
         <div className="collection-grid">
           {collections.map(collection => {
@@ -165,7 +175,7 @@ export function CollectionsScreen({ session, onOpen, initialCollection, onLeave 
                   <ArtworkImage url={posterImage} thumbhash={poster.PosterThumbhash} kind="Video" width={400} height={600} />
                 </div>
                 <strong>{collection.name}</strong>
-                <small>{collection.itemCount ?? 0} titles{collection.groupName ? ` · ${collection.groupName}` : ""}</small>
+                <small>{collection.itemCount ?? 0} {collection.itemCount === 1 ? "title" : "titles"}{collection.groupName ? ` · ${collection.groupName}` : ""}</small>
               </button>
             );
           })}

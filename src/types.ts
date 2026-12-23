@@ -6,6 +6,8 @@ export type Session = {
   profileToken?: string;
   profileAvatar?: string;
   profileMetadataLoaded?: boolean;
+  /** A child's profile (#450); absent until the profile list has been read since the profile was chosen. */
+  profileIsChild?: boolean;
   userId: string;
   username: string;
   /** A phone profile's borrowed sign-in (#156): memory only, refreshed in its own lane. */
@@ -46,6 +48,11 @@ export type SiloItem = {
   DateAdded?: string;
   ReleaseDate?: string;
   AirDate?: string;
+  /** A series' broadcast time (HH:MM) and its network's IANA time zone, on item detail (#455). */
+  AirTime?: string;
+  AirTimezone?: string;
+  /** The next airing the server announces for the title, where it sends one (#455). */
+  UpcomingEvent?: { AirDate: string; AirTime?: string };
   /** "air_date" when the series labels its episodes by air date (#231); see core/episodeLabel. */
   EpisodeLabels?: string;
   /** The library the title is being viewed in (#230): set by library pages and by Home rows the
@@ -53,6 +60,12 @@ export type SiloItem = {
    *  library's versions (`catalog.scope_versions_to_library`). */
   LibraryId?: string;
   SeasonCount?: number;
+  /** On a season: Specials, and the profile's episodes watched and in progress there (#474). */
+  IsSpecials?: boolean;
+  SeasonProgress?: { watched: number; inProgress: number };
+  /** On a series' own detail or a season: the episode Silo would play, with its season (core/lastWatched).
+   *  Never from a card, where it can be the episode the row is about. */
+  PlayTarget?: { id: string; season?: number };
   EpisodeCount?: number;
   Resolution?: string;
   Author?: string;
@@ -100,6 +113,8 @@ export type SiloItem = {
   CollectionCard?: { source: "library" | "user"; libraryId?: number; itemCount: number };
   /** The profile's own rating, 1 to 10 (#180); undefined when unrated. */
   UserRating?: number;
+  /** When the profile last played it, on a card in progress: what a removal from Continue Watching names (#440). */
+  ProgressUpdatedAt?: string;
   /** Marked Not interested (#179); undefined where the server doesn't say. */
   NotInterested?: boolean;
   /** A card for a movie box set (#171), not a title. */
@@ -115,6 +130,12 @@ export type SiloItem = {
   };
 };
 
+/** How a card's title is opened: its page, or `play` to start it at once, as its page's Play would (#439). */
+export type OpenOptions = { play?: boolean; /** The card, when it is in a row. */ place?: RowPlace };
+/** A card in a row on a title's page, to return to (navigation/rowReturn). */
+export type RowPlace = { railId: string; id: string; index: number };
+export type OpenItem = (item: SiloItem, options?: OpenOptions) => void;
+
 export type ItemsResponse = {
   Items: SiloItem[];
   TotalRecordCount?: number;
@@ -124,6 +145,8 @@ export type HomeRail = {
   id: string;
   title: string;
   featured?: boolean;
+  /** The server's kind of row, such as "continue_watching"; absent on rows Hopper makes itself. */
+  sectionType?: string;
   /** Server section id; with `libraryId` it addresses the row's full page. */
   sectionId?: string;
   /** Owning library for library rows; null for Home rows. */
@@ -214,6 +237,7 @@ export type SiloProfile = {
   avatarUrl?: string;
   hasPin: boolean;
   isPrimary: boolean;
+  isChild: boolean;
 };
 
 export type SiloCollection = {

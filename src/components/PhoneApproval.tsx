@@ -1,5 +1,6 @@
 import { useEffect, useRef, useSyncExternalStore } from "react";
 import { answerPhoneRequest, phoneRequests, subscribePhoneRequests } from "../control/hub";
+import { pinRequest, subscribePinRequest } from "../core/pinPrompt";
 
 const isBack = (event: KeyboardEvent) =>
   ["Escape", "Backspace", "Back", "GoBack", "BrowserBack"].includes(event.key) || event.keyCode === 461 || event.keyCode === 10009;
@@ -11,7 +12,10 @@ const isEnter = (event: KeyboardEvent) => event.key === "Enter" || event.keyCode
  * underneath nor the player's own key map acts on them, and returns focus when it closes.
  */
 export function PhoneApproval() {
-  const request = useSyncExternalStore(subscribePhoneRequests, () => phoneRequests()[0] ?? null);
+  const waiting = useSyncExternalStore(subscribePhoneRequests, () => phoneRequests()[0] ?? null);
+  // One question at a time: the children's PIN (#450) is answered first.
+  const asking = useSyncExternalStore(subscribePinRequest, pinRequest);
+  const request = asking ? null : waiting;
   const dialog = useRef<HTMLDivElement>(null);
   const returnFocus = useRef<HTMLElement | null>(null);
   const id = request?.id;

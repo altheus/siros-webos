@@ -9,9 +9,13 @@ import { PlainError } from "../api/errors";
 
 const SERVICE = "luna://com.hopperapp.hopper.service";
 
-/** Pairing messages as sent on the wire (see Android `PairingMessage`). */
+/**
+ * Pairing messages as sent on the wire (see Android `PairingMessage`). The phone sends one
+ * `pushServer` per account. `accountName` is who it says it will approve as: for display only,
+ * since nothing checks it.
+ */
 export type PairingMessage =
-  | { type: "pushServer"; serverURL: string; serverName?: string; serverIdentity?: string; endpoints?: Array<{ url: string; kind: string }> }
+  | { type: "pushServer"; serverURL: string; serverName?: string; serverIdentity?: string; endpoints?: Array<{ url: string; kind: string }>; accountName?: string }
   | { type: "deviceStarted"; serverURL: string; userCode: string; matchCode: string }
   | { type: "serverResult"; serverURL: string; status: "signedIn" | "failed"; error?: string }
   | { type: "done" }

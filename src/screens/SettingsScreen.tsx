@@ -31,6 +31,9 @@ import { versionLabel } from "../core/appVersion";
 import { SettingsGlyph } from "../components/icons";
 import { isChildProfile } from "../api/diagnostics";
 import { clearClientLogs, exportClientLogs, getClientLogCount, getClientLogEntries, isDebugLoggingEnabled, setDebugLoggingEnabled } from "../core/clientLogs";
+import { HouseholdPinEditor } from "../components/HouseholdPin";
+import { householdPinSet, householdPinSupported, subscribeHouseholdPin } from "../core/childLock";
+import { ConfirmDialog, SignOutDialog } from "../components/ConfirmDialog";
 import { LicensesDialog } from "../components/LicensesDialog";
 import { LoadingState } from "../components/LoadingState";
 import { TvButton } from "../components/TvButton";
@@ -432,6 +435,9 @@ export function SettingsScreen({
   const [confirmSignOut, setConfirmSignOut] = useState(false);
   /** Settings → Account & Server: the account whose Sign Out is being confirmed (#181). */
   const [confirmAccount, setConfirmAccount] = useState<{ server: ServerEntry; account: Account; index: number } | null>(null);
+  /** Account & Server: the children's PIN (#450) being set, changed or removed. */
+  const [pinEditor, setPinEditor] = useState<"set" | "change" | "remove" | null>(null);
+  const childPin = useSyncExternalStore(subscribeHouseholdPin, householdPinSet);
   /** Goes up when an account is signed out here, so the list is read again. */
   const [, setAccountsVersion] = useState(0);
   const [diagEligible, setDiagEligible] = useState<boolean | null>(null);
@@ -621,21 +627,6 @@ export function SettingsScreen({
   }, []);
 
   useEffect(() => {
-    if (!confirmAccount) return;
-    const back = () => document.querySelector<HTMLElement>(`[data-setting-key="account-${confirmAccount.index}"]`)?.focus();
-    requestAnimationFrame(() => document.querySelector<HTMLElement>(".settings-confirm [data-tv-focusable='true']")?.focus());
-    const onKey = (event: KeyboardEvent) => {
-      if (!isBackKey(event)) return;
-      event.preventDefault();
-      event.stopImmediatePropagation();
-      setConfirmAccount(null);
-      requestAnimationFrame(back);
-    };
-    window.addEventListener("keydown", onKey, true);
-    return () => window.removeEventListener("keydown", onKey, true);
-  }, [confirmAccount]);
-
-  useEffect(() => {
     if (!playbackAdvanced) return;
     const onKey = (event: KeyboardEvent) => {
       if (!isBackKey(event) || document.querySelector('[data-modal="true"]')) return;
@@ -647,20 +638,6 @@ export function SettingsScreen({
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
   }, [playbackAdvanced]);
-
-  useEffect(() => {
-    if (!confirmSignOut) return;
-    requestAnimationFrame(() => document.querySelector<HTMLElement>(".settings-confirm [data-tv-focusable='true']")?.focus());
-    const onKey = (event: KeyboardEvent) => {
-      if (!isBackKey(event)) return;
-      event.preventDefault();
-      event.stopImmediatePropagation();
-      setConfirmSignOut(false);
-      requestAnimationFrame(() => document.querySelector<HTMLElement>("[data-settings-signout]")?.focus());
-    };
-    window.addEventListener("keydown", onKey, true);
-    return () => window.removeEventListener("keydown", onKey, true);
-  }, [confirmSignOut]);
 
   const definitions = useMemo(() => new Map((contract?.definitions ?? []).map(definition => [definition.key, definition])), [contract]);
 
@@ -1599,6 +1576,18 @@ export function SettingsScreen({
     );
   }
 
+  /** The children's PIN (#450), on an adult's profile only: a child's could lock the parents out. */
+  function renderChildPin() {
+    if (session.profileIsChild !== false || !householdPinSupported()) return null;
+    return (
+      <section className="settings-group">
+        <h3>Children's Profiles</h3>
+        <button data-tv-focusable="true" data-setting-key="child-pin" className="option-row settings-row" onClick={() => setPinEditor(childPin ? "change" : "set")}><span>{childPin ? "Change PIN" : "PIN for Leaving"}</span><strong>{childPin ? "On" : "Off"}</strong></button>
+        {childPin ? <button data-tv-focusable="true" data-setting-key="child-pin-remove" className="option-row settings-row" onClick={() => setPinEditor("remove")}><span>Remove PIN</span></button> : null}
+      </section>
+    );
+  }
+
   function signOutConfirmed() {
     if (!confirmAccount) return;
     const { server, account, index } = confirmAccount;
@@ -1628,6 +1617,7 @@ export function SettingsScreen({
     if (key.startsWith("subtitle-appearance-")) return subtitleDeviceOnly ? "Saved only on this device." : "Shared across your devices.";
     if (key.startsWith("subtitle-brightness-")) return "Dims subtitles without making them transparent; not ones drawn into the picture.";
     if (key.startsWith("phone-")) return "To add a phone, open Silo on a phone on this network and choose this TV. A phone you forget is asked about again.";
+    if (key.startsWith("child-pin")) return "Asked for before leaving a child's profile, or opening Settings on one. Kept on this TV only. The Home button still leaves Hopper.";
     if (key.startsWith("account-")) return "Servers and the accounts signed in to them on this TV.";
     if (key.startsWith("player.video_skip_")) return "Used by left and right presses and the on-screen skip buttons. Applies to every device on this profile.";
     if (key.startsWith("player.audiobook_skip_")) return "Used by the audiobook player's skip buttons. Applies to every device on this profile.";
@@ -1678,7 +1668,7 @@ export function SettingsScreen({
 
   let pane;
   if (category === "account") {
-    pane = <>{renderAccounts()}{renderPhoneRemote()}</>;
+    pane = <>{renderAccounts()}{renderChildPin()}{renderPhoneRemote()}</>;
   } else if (category === "support") {
     // Report a Problem and the debug logs are for adult profiles; About is for everyone, as on Android TV.
     pane = (
@@ -1902,57 +1892,42 @@ export function SettingsScreen({
       ) : null}
 
       {confirmReset ? (
-        <div className="details-more-scrim" data-modal="true" onClick={() => setConfirmReset(false)}>
-          <div className="details-more settings-confirm" role="alertdialog" aria-label="Reset playback for this device" onClick={event => event.stopPropagation()}>
-            <h2>Reset playback for this device?</h2>
-            <p>Clears this device's playback overrides. Subtitles and hardware settings stay as they are.</p>
-            <div className="settings-confirm-actions">
-              <TvButton className="secondary" onClick={() => { setConfirmReset(false); refocus("reset-playback"); }}>Cancel</TvButton>
-              {/* The row goes once nothing is overridden; its notice stays in the Reset group, so focus waits there on the Advanced row. */}
-              <TvButton className="destructive" autoFocus onClick={() => { setConfirmReset(false); refocus("reset-playback"); void resetPlaybackOverrides().then(() => refocus(document.querySelector("[data-setting-key='reset-playback']") ? "reset-playback" : "playback-advanced")); }}>Reset</TvButton>
-            </div>
-          </div>
-        </div>
+        <ConfirmDialog
+          title="Reset playback for this device?"
+          body="Clears this device's playback overrides. Subtitles and hardware settings stay as they are."
+          confirm="Reset"
+          onCancel={() => { setConfirmReset(false); refocus("reset-playback"); }}
+          // The row goes once nothing is overridden; its notice stays in the Reset group, so focus waits there on the Advanced row.
+          onConfirm={() => { setConfirmReset(false); refocus("reset-playback"); void resetPlaybackOverrides().then(() => refocus(document.querySelector("[data-setting-key='reset-playback']") ? "reset-playback" : "playback-advanced")); }}
+        />
       ) : null}
-
 
       {confirmSubtitleReset ? (
-        <div className="details-more-scrim" data-modal="true" onClick={() => setConfirmSubtitleReset(false)}>
-          <div className="details-more settings-confirm" role="alertdialog" aria-label="Reset subtitle style" onClick={event => event.stopPropagation()}>
-            <h2>Reset subtitle style?</h2>
-            <p>Restores font, color, background, position, and brightness to defaults.</p>
-            <div className="settings-confirm-actions">
-              <TvButton className="secondary" onClick={() => { setConfirmSubtitleReset(false); refocus("subtitle-appearance-reset"); }}>Cancel</TvButton>
-              <TvButton className="destructive" autoFocus onClick={() => { setConfirmSubtitleReset(false); void resetSubtitleAppearance(); refocus("subtitle-appearance-reset"); }}>Reset</TvButton>
-            </div>
-          </div>
-        </div>
+        <ConfirmDialog
+          title="Reset subtitle style?"
+          body="Restores font, color, background, position, and brightness to defaults."
+          confirm="Reset"
+          onCancel={() => { setConfirmSubtitleReset(false); refocus("subtitle-appearance-reset"); }}
+          onConfirm={() => { setConfirmSubtitleReset(false); void resetSubtitleAppearance(); refocus("subtitle-appearance-reset"); }}
+        />
       ) : null}
 
+      {pinEditor ? <HouseholdPinEditor mode={pinEditor} onDone={() => { setPinEditor(null); refocus("child-pin"); }} /> : null}
+
       {confirmAccount ? (
-        <div className="details-more-scrim" data-modal="true" onClick={() => setConfirmAccount(null)}>
-          <div className="details-more settings-confirm" role="alertdialog" aria-label="Sign out" onClick={event => event.stopPropagation()}>
-            <h2>Sign out of {confirmAccount.account.username || "this account"}?</h2>
-            <p>It is removed from this TV, with what the TV kept for its profiles. Its profiles and watch history stay on {confirmAccount.server.name}.</p>
-            <div className="settings-confirm-actions">
-              <TvButton className="secondary" onClick={() => { const at = confirmAccount.index; setConfirmAccount(null); requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-setting-key="account-${at}"]`)?.focus()); }}>Cancel</TvButton>
-              <TvButton className="destructive" autoFocus onClick={signOutConfirmed}>Sign out</TvButton>
-            </div>
-          </div>
-        </div>
+        <SignOutDialog
+          username={confirmAccount.account.username}
+          serverName={confirmAccount.server.name}
+          onCancel={() => { const at = confirmAccount.index; setConfirmAccount(null); refocus(`account-${at}`); }}
+          onConfirm={signOutConfirmed}
+        />
       ) : null}
 
       {confirmSignOut ? (
-        <div className="details-more-scrim" data-modal="true" onClick={() => setConfirmSignOut(false)}>
-          <div className="details-more settings-confirm" role="alertdialog" aria-label="Sign out" onClick={event => event.stopPropagation()}>
-            <h2>Sign out?</h2>
-            <p>This TV goes back to the sign-in screen. Your profiles and watch history stay on the server.</p>
-            <div className="settings-confirm-actions">
-              <TvButton className="secondary" onClick={() => setConfirmSignOut(false)}>Cancel</TvButton>
-              <TvButton className="destructive" autoFocus onClick={onSignOut}>Sign out</TvButton>
-            </div>
-          </div>
-        </div>
+        <SignOutDialog
+          onCancel={() => { setConfirmSignOut(false); requestAnimationFrame(() => document.querySelector<HTMLElement>("[data-settings-signout]")?.focus()); }}
+          onConfirm={onSignOut}
+        />
       ) : null}
     </main>
   );
