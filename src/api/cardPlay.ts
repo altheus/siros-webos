@@ -1,19 +1,18 @@
-import { resolveNextUp, resumePosition } from "../core/episodeNavigation";
+import { resolveNextUp, resumePosition, resumeSeason } from "../core/episodeNavigation";
 import { titleStart, withTitleRead } from "../core/titlePlay";
 import type { Session, SiloItem } from "../types";
 import { getWatchDetail } from "./playback";
 import { getCatalogItem, getEpisodes, getSeasons } from "./silo";
 
 /**
- * The episode a series' Play starts (`resolveNextUp`), or null when it has none. Silo lists Specials
- * first; they come last here, as on Android TV, so they never start a show on their own.
+ * The episode a series' Play starts, by the series page's rule (#474): its season (`resumeSeason`),
+ * then the episode there (`resolveNextUp`). Null when it has none. Two reads, however many seasons.
  */
 export async function nextUpEpisode(session: Session, series: SiloItem): Promise<SiloItem | null> {
-  const seasons = await getSeasons(session, series.Id, series.LibraryId);
-  const numbers = seasons.map(season => season.IndexNumber ?? season.ParentIndexNumber ?? 0);
-  const ordered = [...numbers.filter(number => number > 0), ...numbers.filter(number => number <= 0)];
-  const lists = await Promise.all(ordered.map(number => getEpisodes(session, series.Id, number, series.LibraryId)));
-  return resolveNextUp(lists.flat()) ?? null;
+  const season = resumeSeason(await getSeasons(session, series.Id, series.LibraryId));
+  if (!season) return null;
+  const episodes = await getEpisodes(session, series.Id, season.IndexNumber ?? season.ParentIndexNumber ?? 0, series.LibraryId);
+  return resolveNextUp(episodes) ?? null;
 }
 
 /**
