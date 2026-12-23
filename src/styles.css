@@ -6341,3 +6341,64 @@ html[data-poster-size="large"] .rail-track.wide-rail { grid-auto-columns: clamp(
 
 /* The Watch Party lobby over a running party player (#329): covers the picture, which plays on underneath. */
 .party-over-player { position: fixed; top: 0; right: 0; bottom: 0; left: 0; z-index: 30; background: var(--background); font-family: var(--font-body); }
+
+/* The player over an HDR picture (#445), `.player-hdr` while HDR10, HLG or Dolby Vision is on screen.
+   The TV shows the page's white at HDR brightness, which glares in a dark room, so the pure whites of
+   the text, the focus fill and the progress line come down to #BDBDBD and the dimmer text to #A8A8A8.
+   Not lower: grey controls have been called unreadable in other apps. The gradient under the controls
+   is darker too, so every line keeps 4.5:1 even over a white picture. Focus is still a light fill with
+   dark text against dark buttons. Colours only: a filter or opacity over the video would cost a layer. */
+.player-hdr { color: #BDBDBD; }
+/* The Watch Party lobby is a page of its own over the player. */
+.player-hdr .party-over-player { color: var(--foreground); }
+.player-hdr .player-scrim { height: 720px; background: linear-gradient(to bottom, rgba(0,0,0,0) 0%, rgba(0,0,0,.34) 24%, rgba(0,0,0,.66) 42%, rgba(0,0,0,.79) 52%, rgba(0,0,0,.9) 100%); }
+.player-hdr .player-title-text,
+.player-hdr .scrub-clocks,
+.player-hdr .scrub-preview-time,
+.player-hdr .player-sleep-chip,
+.player-hdr .player-error,
+.player-hdr .player-failed-card,
+.player-hdr .player-outage,
+.player-hdr .party-player-notice,
+.player-hdr .party-quality-offer,
+.player-hdr .skip-feedback-chip,
+.player-hdr .hold-seek-chip,
+.player-hdr .buffering-pill,
+.player-hdr .buffering-notice,
+.player-hdr .player-next-up-line strong,
+.player-hdr .player-on-deck-card:focus strong,
+.player-hdr .option-row { color: #BDBDBD; }
+.player-hdr .player-eyebrow,
+.player-hdr .player-title-text small,
+.player-hdr .player-delivered,
+.player-hdr .scrub-clocks span:last-child,
+.player-hdr .skip-feedback-chip span,
+.player-hdr .hold-seek-chip span,
+.player-hdr .hold-seek-hint { color: #A8A8A8; }
+.player-hdr .scrub-fill { background: var(--server-accent, #BDBDBD); }
+.player-hdr .scrub-puck,
+.player-hdr .skip-feedback-track b,
+.player-hdr .hold-seek-track b,
+.player-hdr .auto-seek-chip { background: #BDBDBD; }
+.player-hdr .player-loading circle { stroke: #BDBDBD; }
+.player-hdr .player-next-up-count .arc { stroke: #BDBDBD; }
+.player-hdr .transport-button { background: rgba(0,0,0,.6); box-shadow: inset 0 0 0 2px rgba(255,255,255,.2); color: #BDBDBD; }
+.player-hdr .transport-button:focus,
+.player-hdr .transport-button:focus:not(.labeled) { background: #BDBDBD; box-shadow: 0 10px 20px rgba(0,0,0,.38); color: #0B0B0C; }
+.player-hdr .option-row:focus,
+.player-hdr .player-next-up-toggle:focus { background: #BDBDBD; color: #0B0B0C; }
+.player-hdr .player-next-up .tv-button,
+.player-hdr .player-failed .tv-button { background: #BDBDBD; }
+.player-hdr .player-next-up .tv-button.secondary,
+.player-hdr .player-failed .tv-button.secondary { background: var(--secondary); color: #BDBDBD; }
+.player-hdr .option-row:focus,
+.player-hdr .player-next-up-toggle:focus,
+.player-hdr .player-next-up .tv-button:focus,
+.player-hdr .player-failed .tv-button:focus { box-shadow: 0 0 0 3px #0B0B0C, 0 0 0 6px #BDBDBD !important; }
+.player-hdr .option-row:focus small { color: rgba(11,11,12,.78); }
+.player-hdr .skip-pill-capsule { background: rgba(0,0,0,.78); color: #A8A8A8; }
+.player-hdr .skip-pill-capsule:focus { border-color: #BDBDBD; color: #D0D0D0; }
+.player-hdr .skip-pill-capsule:focus .skip-pill-fill { background: rgba(255,255,255,.24); }
+.player-hdr .buffering-pill-button.primary { color: #BDBDBD; }
+.player-hdr .buffering-pill-button:focus { border-color: #BDBDBD; background: #BDBDBD; color: #000; }
+.player-hdr .player-on-deck-card:focus .player-on-deck-art { box-shadow: 0 0 0 3px #BDBDBD, 0 10px 24px rgba(0,0,0,.46); }

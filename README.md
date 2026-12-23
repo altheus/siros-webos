@@ -80,6 +80,7 @@ Hopper is an independent, community-built client. It is not affiliated with or e
 - Watch Party: watch a movie or episode together with other people on your Silo server, with play, pause and skips kept in step. Start one from the profile menu or from More on a title's page, share the code, and pick what to watch or let everyone vote. At the end of an episode the party moves on to the next one together. On a slow connection, the TV offers to lower its own quality. The server has to support Watch Party and allow it for your profile.
 - The player shows what it is really playing beside the title, such as 4K · Dolby Vision · Dolby 5.1. Playback → Stats says in plain words why Silo converts a title.
 - A film or episode opens on its own logo and artwork, dimmed, until the picture starts.
+- The player's controls dim over HDR and Dolby Vision, so they don't glare in a dark room.
 - Pause a title and its name, cast, overview and time left appear beside the picture a few seconds after the controls hide.
 - Sleep timer in the player. HDR and Dolby Vision are switched on or off in Settings → Playback → Advanced.
 - Dolby Digital and Dolby Digital Plus audio is sent to the TV untouched, so the TV can pass it to a soundbar or receiver. If the stream fails, playback starts again where it stopped, and the server converts the audio if it fails a second time. When nothing helps, the player says so in plain words and offers Try Again, which carries on from the same position.
