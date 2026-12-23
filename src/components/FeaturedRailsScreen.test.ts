@@ -19,7 +19,7 @@ async function show() {
   const host = document.createElement("div");
   document.body.append(host);
   const root = createRoot(host);
-  await act(async () => { root.render(createElement(FeaturedRailsScreen, { rails, session, onOpen: () => undefined, emptyTitle: "", emptyDescription: "" })); });
+  await act(async () => { root.render(createElement(FeaturedRailsScreen, { rails, session, onOpen: () => undefined, errorTitle: "", onRetry: () => undefined, retrying: false, emptyTitle: "", emptyDescription: "" })); });
   return () => act(async () => { root.unmount(); });
 }
 
