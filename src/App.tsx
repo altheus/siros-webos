@@ -1368,11 +1368,7 @@ export default function App() {
         session={session}
         onLeave={() => setRoute(pickRoute.back)}
         onOpen={openItem}
-        // Leaving the player returns to the pick; after a next episode, to the series' page, as from there.
-        onPlay={(title, start) => setRoute({
-          name: "player", item: start.item, startPosition: start.position, choices: {}, back: pickRoute,
-          returnTo: title.Type === "Series" ? { series: title, selectedEpisode: start.item, back: pickRoute } : undefined
-        })}
+        onPlay={start => setRoute({ name: "player", item: start.item, startPosition: start.startPosition, back: pickRoute })}
       />
       {overlays}
       </>

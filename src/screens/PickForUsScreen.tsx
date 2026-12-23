@@ -1,8 +1,8 @@
 import { useEffect, useReducer, useRef, useState } from "react";
+import { resolveCardPlay } from "../api/cardPlay";
 import { getPickPage } from "../api/pickForUs";
 import { prewarmPlayback } from "../api/playback";
 import { backdropUrl, getCatalogItem, mediaLogoUrl } from "../api/silo";
-import { titlePlay, type TitlePlay } from "../api/titlePlay";
 import { HeroFacts } from "../components/HeroFacts";
 import { TvBackdrop, type TvBackdropHandle } from "../components/HomeHero";
 import { PlayIcon } from "../components/icons";
@@ -24,10 +24,12 @@ const AHEAD = 4;
 /** What Play would start is looked up once a title has stayed this long, not for each one passed over. */
 const PREPARE_MS = 600;
 
+type TitlePlay = NonNullable<Awaited<ReturnType<typeof resolveCardPlay>>>;
+
 type Props = {
   session: Session;
-  /** Plays what the title's own Play would (`titlePlay`). */
-  onPlay: (title: SiloItem, start: TitlePlay) => void;
+  /** Plays what the title's own Play would (`resolveCardPlay`). */
+  onPlay: (start: TitlePlay) => void;
   onOpen: (title: SiloItem) => void;
   onLeave: () => void;
 };
@@ -216,7 +218,7 @@ export function PickForUsScreen({ session, onPlay, onOpen, onLeave }: Props) {
 
   function prepare(title: SiloItem) {
     if (prepared.current?.id !== title.Id) {
-      const start = titlePlay(session, title);
+      const start = resolveCardPlay(session, title);
       prepared.current = { id: title.Id, start };
       start.catch(() => { if (prepared.current?.start === start) prepared.current = null; });
     }
@@ -227,7 +229,7 @@ export function PickForUsScreen({ session, onPlay, onOpen, onLeave }: Props) {
     if (!item) return;
     const lookUp = () => { prepare(item).then(start => setResumes(known => {
       const next = new Set(known);
-      if (start && start.position > 0) next.add(item.Id); else next.delete(item.Id);
+      if (start?.startPosition) next.add(item.Id); else next.delete(item.Id);
       return next;
     })).catch(() => undefined); };
     const timer = window.setTimeout(lookUp, PREPARE_MS);
@@ -250,8 +252,10 @@ export function PickForUsScreen({ session, onPlay, onOpen, onLeave }: Props) {
     try {
       const start = await prepare(title);
       if (token !== run.current) return;
-      if (start) { onPlay(title, start); return; }
-      setNotice("There are no episodes to play yet.");
+      // The app was left meanwhile: nothing may start playing behind it.
+      if (document.hidden) { setStarting(false); return; }
+      if (start) { onPlay(start); return; }
+      setNotice("There's nothing to play for this one yet.");
     } catch (error) {
       if (token !== run.current) return;
       console.warn("[Hopper] pick for us: play", error);
