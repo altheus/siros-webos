@@ -307,14 +307,18 @@ type NativeItem = Record<string, unknown> & {
   ratings?: unknown;
   logo_url?: string;
   progress_updated_at?: string;
+  is_specials?: boolean;
   still_url?: string;
   /** Episode lists (seasons/{n}/episodes) send the still's thumbhash and flag under these names. */
   still_thumbhash?: string;
   still_is_episode_still?: boolean;
   progress_percent?: number;
   position_seconds?: number;
+  /** A season's or a series' is a rollup of its episodes. */
   user_data?: {
     played?: boolean;
+    watched_count?: number;
+    in_progress_count?: number;
     position_seconds?: number;
     progress_percent?: number;
   };
@@ -2100,7 +2104,11 @@ export async function getSeasons(session: Session, seriesId: string, libraryId?:
     session,
     `/catalog/series/${encodeURIComponent(seriesId)}/seasons${libraryQuery(libraryId)}`
   );
-  return inLibrary((data.items ?? []).map((season) => toItem({ ...season, type: "season" })), libraryId);
+  return inLibrary((data.items ?? []).map((season) => ({
+    ...toItem({ ...season, type: "season" }),
+    IsSpecials: season.is_specials === true || season.season_number === 0,
+    SeasonProgress: { watched: season.user_data?.watched_count ?? 0, inProgress: season.user_data?.in_progress_count ?? 0 }
+  })), libraryId);
 }
 
 export async function getEpisodes(session: Session, seriesId: string, seasonNumber: number, libraryId?: string): Promise<SiloItem[]> {

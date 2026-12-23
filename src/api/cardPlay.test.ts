@@ -41,22 +41,26 @@ describe("what a card's Play starts (#439)", () => {
     expect(await resolveCardPlay(session, { Id: "m", Name: "Movie", Type: "Movie" })).toBeNull();
   });
 
-  it("plays a series' episode in progress, else its first unwatched, in the card's library", async () => {
+  it("plays a series' episode in the season the viewer is in, in the card's library", async () => {
     const series: SiloItem = { Id: "show", Name: "Show", Type: "Series", LibraryId: "4" };
-    const seasons: Record<number, SiloItem[]> = {
-      1: [episode(1, 1, seen), episode(1, 2)],
-      2: [episode(2, 1, { UserData: { PlaybackPositionTicks: 600 * 10_000_000 } })]
+    const season = (IndexNumber: number, watched: number, inProgress: number, Played = false) => ({ IndexNumber, EpisodeCount: 2, SeasonProgress: { watched, inProgress }, UserData: { Played } });
+    const episodes: Record<number, SiloItem[]> = {
+      0: [episode(0, 1)],
+      1: [episode(1, 1), episode(1, 2)],
+      2: [episode(2, 1, seen), episode(2, 2, { UserData: { PlaybackPositionTicks: 600 * 10_000_000 } })]
     };
-    getSeasons.mockResolvedValue([{ IndexNumber: 1 }, { IndexNumber: 2 }]);
-    getEpisodes.mockImplementation(async (_session: Session, _id: string, number: number) => seasons[number]);
-    expect(await resolveCardPlay(session, series)).toMatchObject({ item: { Id: "s2e1" }, startPosition: 600 });
-    expect(getEpisodes).toHaveBeenCalledWith(session, "show", 2, "4");
-    seasons[2] = [episode(2, 1)];
-    expect(await resolveCardPlay(session, series)).toMatchObject({ item: { Id: "s1e2" }, startPosition: 0 });
-    // Unwatched Specials, listed first, don't start the show.
-    seasons[0] = [episode(0, 1)];
-    getSeasons.mockResolvedValue([{ IndexNumber: 0 }, { IndexNumber: 1 }, { IndexNumber: 2 }]);
-    expect(await resolveCardPlay(session, series)).toMatchObject({ item: { Id: "s1e2" } });
+    getEpisodes.mockImplementation(async (_session: Session, _id: string, number: number) => episodes[number]);
+    getSeasons.mockResolvedValue([season(0, 0, 0), season(1, 0, 0), season(2, 1, 1)]);
+    expect(await resolveCardPlay(session, series)).toMatchObject({ item: { Id: "s2e2" }, startPosition: 600 });
+    // Only that season's episodes are read.
+    expect(getEpisodes.mock.calls).toEqual([[session, "show", 2, "4"]]);
+    // Season 1 was skipped, and nothing is in progress: still Season 2, as the official apps have it.
+    episodes[2] = [episode(2, 1, seen), episode(2, 2)];
+    getSeasons.mockResolvedValue([season(0, 0, 0), season(1, 0, 0), season(2, 1, 0)]);
+    expect(await resolveCardPlay(session, series)).toMatchObject({ item: { Id: "s2e2" }, startPosition: 0 });
+    // A new show starts at its first numbered season.
+    getSeasons.mockResolvedValue([season(0, 0, 0), season(1, 0, 0), season(2, 0, 0)]);
+    expect(await resolveCardPlay(session, series)).toMatchObject({ item: { Id: "s1e1" } });
     getSeasons.mockResolvedValue([]);
     expect(await resolveCardPlay(session, series)).toBeNull();
   });

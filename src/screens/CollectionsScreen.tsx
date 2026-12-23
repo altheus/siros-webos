@@ -39,6 +39,8 @@ export function CollectionsScreen({ session, onOpen, initialCollection, onLeave 
   const [loadMoreError, setLoadMoreError] = useState("");
   const seenCursors = useRef(new Set<string>());
   const loadSentinel = useRef<HTMLDivElement>(null);
+  /** The collection to open with the screen has been opened. */
+  const openedInitial = useRef(false);
 
   useEffect(() => {
     let alive = true;
@@ -66,7 +68,6 @@ export function CollectionsScreen({ session, onOpen, initialCollection, onLeave 
     return () => observer.disconnect();
   }, [selected, cursor, itemsLoading, loadingMore, loadMoreError, items]);
 
-  const openedInitial = useRef(false);
   useEffect(() => {
     if (openedInitial.current) return;
     const opened = returned?.collection ?? initialCollection;
