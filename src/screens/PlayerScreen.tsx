@@ -10,7 +10,7 @@ import { frameRateLabel, nextCadence, NO_CADENCE, type Cadence } from "../core/f
 import { playerBack } from "../core/playerBack";
 import { nextSeekStep, type SeekStep } from "../core/seekLanding";
 import { decideSeek, mountedFileRange, mountedStreamRange } from "../core/seekPolicy";
-import { IN_PLACE_RULES, NEW_STREAM_RULE, skipLanded, SkipWatch } from "../core/skipWatch";
+import { bufferedEndAt, IN_PLACE_RULES, NEW_STREAM_RULE, skipLanded, SkipWatch } from "../core/skipWatch";
 import { type Chapter, allowDirectPlay, invalidateWatchDetail, pinMediaFile, PlaybackRefused, serverPlaybackFeatures, isAudioOnlyFile, pickedQualityCap, pickedQualityOf, startCapKbps, type PickedQuality, recoveryFeatureOn, planSummaryDiagnostics, reportPlanSummary, type ReportedPlan, degradationCodes, elementAudioTrack, playingFileId, playingVersion, syncProgress, isDirectPlay, allowDolbyAudio, playbackServerEnd, playbackServerEndNotice, setBufferingQualityMode, selectPlaybackVersion, getMarkers, isDolbyAudio, getTrickplay, getWatchDetail, prefetchWatchDetail, playbackUrl, replanPlaybackV3, reportProgress, saveAudioPreference, startPlaybackV3, startQuality, stopPlayback, stopPlaybackKeepalive, type AudioTrack, type FileMarkers, subtitleUnplayable, type PlaybackChoices, type PlaybackFailure, type PlaybackPlan, type Quality, type SubtitleInventory, type Trickplay, type WatchDetail } from "../api/playback";
 import { autoSubtitleIndex, profileSubtitleLanguage, saveSubtitlePreference, subtitlePreferencesReady } from "../api/subtitlePreference";
 import { refusedForSubtitle } from "../core/autoSubtitle";
@@ -19,7 +19,7 @@ import { WatchPartyOverPlayer } from "./WatchPartyScreen";
 import { IDLE_OBSERVATION, roomTransportAuthorized, type RoomPlayerObservation } from "../core/roomPlaybackBinding";
 import { currentParty, requestSourceFallback } from "../core/watchParty";
 import type { RoomSnapshot } from "../api/watchParty";
-import { audioChoiceLabel } from "../components/PlaybackOptions";
+import { audioChoiceLabel, audioTrackName } from "../components/PlaybackOptions";
 import { classifyPlaybackFailure, recoveryStep } from "./playbackFailure";
 import { playerErrorCode, playerErrorText } from "./playerError";
 import { currentAudioTrack, isAudioOnly, nowPlayingByline } from "./playerAudio";
@@ -33,6 +33,7 @@ import { displayHdrEvidence, displaySupportsHdr } from "../platform/displayHdr";
 import { detectedDolbyVisionProfiles } from "../platform/dolbyVision";
 import { artUrl, getHomeRails, getShuffle, skipShuffle } from "../api/silo";
 import { cachedHomeRails, storeHomeRails } from "../core/homeRailsCache";
+import { withoutRemovedSince } from "../core/homeDismissal";
 import { stripPlaylistToken, withPlaylistToken } from "../core/hlsPlaylistToken";
 import type { HlsConfig, Loader, LoaderCallbacks, LoaderConfiguration, PlaylistLoaderContext } from "hls.js";
 import { parseSubtitleAppearance, SUBTITLE_APPEARANCE_CHOICES, SUBTITLE_APPEARANCE_FIELDS, subtitleChoiceLabel, subtitleCueCss } from "../core/subtitleStyle";
@@ -41,8 +42,18 @@ import { applySubtitleDelay, attachSecondarySubtitle, attachSidecarSubtitle, sec
 import { audioDelaySupported, setAudioDelay } from "../platform/audioDelay";
 import { patientGapController } from "../platform/startGap";
 import { allowNativeHls, tvPlaysHls } from "../platform/nativeHls";
+import { refreshSoundOutput, soundOutput } from "../platform/soundOutput";
 import { BUFFERING_COPY, usePlayerBufferingQuality } from "./playerBufferingQuality";
 import { bufferingQualityModeFrom, DEFAULT_BUFFERING_QUALITY_MODE, PROMPT_SECONDS, type BufferingQualityReplan } from "../core/bufferingQuality";
+import { AudioHandlingRow, DeliveredLine, DeliveredRows, DeliveryReasons } from "../components/player/DeliveredLine";
+import { PauseScreen, usePauseScreen } from "../components/player/PauseScreen";
+import { CastRow, moveInCast } from "../components/player/CastRow";
+import { StartArtwork } from "../components/player/StartArtwork";
+import { startArtFor } from "../core/startArt";
+import { pauseScreenAllowed, pauseScreenKeyActs } from "../core/pauseScreen";
+import { isUnwatchedEpisode } from "../core/episodeSpoilers";
+import { withSwitchedAudio } from "../core/deliveredFormat";
+import { NoNextEpisode } from "../components/NoNextEpisode";
 import { ChapterPictures } from "../components/player/ChapterPictures";
 import { useSkipBackSubtitles } from "../components/player/useSkipBackSubtitles";
 import { SubtitleSearchDialog } from "../components/SubtitleSearchDialog";
@@ -106,6 +117,8 @@ const POINTER_QUIET_MS = 1500;
 /** How long the message stays for something that failed without stopping playback. */
 const PASSING_ERROR_MS = 6000;
 const SKIP_FEEDBACK_HIDE_MS = 1200;
+/** A pause this soon after the viewer asked the Watch Party for one is theirs. */
+const PARTY_PAUSE_ANSWER_MS = 5000;
 const CLEAN_SEEK_HOLD_THRESHOLD_MS = 300;
 const NEXT_UP_COUNTDOWN_SECONDS = 10;
 // Marker band colors mirror TvPlayerScrubber's track bands.
@@ -353,6 +366,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.repeat) return;
       pressBegan.current = event.key;
+      if (!startedRef.current) setStartTouched(true);
       if (partyLobbyRef.current) lobbyPress.current = event.key;
     };
     window.addEventListener("keydown", onKeyDown, true);
@@ -369,6 +383,16 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
   const [playerStats, setPlayerStats] = useState<{ totalFrames?: number; droppedFrames?: number; resolution?: string; decodedFps?: number }>({});
   // The view inside the open menu: the menu's own list, or (from Playback) Chapters, Info or Stats.
   const [hudTab, setHudTab] = useState<HudTab>("Video");
+  // Where the TV sends its sound, for Stats: asked again each time Stats opens (#464).
+  const [soundOutputLabel, setSoundOutputLabel] = useState("");
+  useEffect(() => {
+    if (hudTab !== "Stats") return;
+    let alive = true;
+    const read = () => { if (alive) setSoundOutputLabel(soundOutput().label); };
+    read();
+    void refreshSoundOutput().then(read);
+    return () => { alive = false; };
+  }, [hudTab]);
   const [busy, setBusy] = useState(true);
   // True from load until the video is actually rendering frames. `busy` ends when the plan is
   // installed, but the manifest fetch and first buffer still leave a black screen after that.
@@ -437,6 +461,18 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
   const [bufferedAhead, setBufferedAhead] = useState(0);
   const [duration, setDuration] = useState(0);
   const [playing, setPlaying] = useState(false);
+  /** The pause screen is up (#445): the key map reads it. */
+  const pauseShownRef = useRef(false);
+  /** When this TV's viewer last asked a Watch Party to pause, and whether the pause on screen is that one. */
+  const partyPauseAsked = useRef(-Infinity);
+  const [pausedHere, setPausedHere] = useState(true);
+  // The title's artwork covers the start until the first frame (#445). The controls wait behind it, as
+  // they have nothing to control yet, unless a key or the pointer asks for them.
+  const [startArt] = useState(() => startArtFor(item));
+  const [started, setStarted] = useState(false);
+  const startedRef = useRef(started);
+  startedRef.current = started;
+  const [startTouched, setStartTouched] = useState(false);
   useEffect(() => {
     if (sleepDeadline == null) { setSleepRemaining(null); return; }
     const tick = () => {
@@ -718,6 +754,8 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     if (!session.temporary) notePlaybackEvent(`playback failed: ${code}`);
     if (failedAt.current == null) failedAt.current = at ?? sourcePosition();
     retryInstead.current = null;
+    // A skip still being watched must not start the stream again behind the dialog.
+    skipWatch.current = null;
     // Whatever is still buffered would play on behind the dialog. In a party the room holds the player.
     if (!partyRef.current) videoRef.current?.pause();
     setPassing("");
@@ -1082,7 +1120,11 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     };
     const cached = cachedHomeRails(session);
     if (cached) fill(cached);
-    else if (playing) void getHomeRails(session).then(rails => fill(storeHomeRails(session, rails))).catch(() => { if (alive) setOnDeckItems([]); });
+    else if (playing) {
+      // Without the cards removed from Home while this was being read (#440).
+      const startedAt = performance.now();
+      void getHomeRails(session).then(rails => fill(storeHomeRails(session, withoutRemovedSince(session, rails, startedAt)))).catch(() => { if (alive) setOnDeckItems([]); });
+    }
     return () => { alive = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [item.Id, session, needsOnDeckFetch && playing]);
@@ -1415,6 +1457,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     pointerAt.current = { x, y };
     if (last?.x === x && last.y === y) return;
     if (performance.now() < pointerQuietUntil.current) return;
+    if (last && !startedRef.current) setStartTouched(true);
     revealHud();
   }
 
@@ -1514,7 +1557,11 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
           onFailed?.();
           if (serverEnded.current(reason)) return;
           // After a skip in place the old stream stands still: start it again, rather than leave it.
-          if (afterInPlace && generation === seekGeneration.current) { restartSkipRef.current(target, "no new stream"); return; }
+          // Not once the viewer has left, or another plan (a track or quality pick) has replaced it.
+          if (afterInPlace && generation === seekGeneration.current) {
+            if (!unmounted.current && stateRef.current === active) restartSkipRef.current(target, "no new stream");
+            return;
+          }
           if (generation === seekGeneration.current) {
             clientDiagnostic("seek failed", { code: playerErrorCode(reason), reason: String(reason) });
             setPassingError(playerErrorText("seek", reason));
@@ -1963,7 +2010,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     const video = videoRef.current;
     const playerTracks = (video as (HTMLVideoElement & { audioTracks?: { length: number } }) | null)?.audioTracks?.length ?? 0;
     if (active && video && isDirectPlay(active.plan) && playerTracks > 1 && enableAudioTrack(video, index)) {
-      const nextPlan = { ...active.plan, selected_tracks: { ...active.plan.selected_tracks, audio } };
+      const nextPlan = withSwitchedAudio({ ...active.plan, selected_tracks: { ...active.plan.selected_tracks, audio } }, track);
       stateRef.current = { ...active, plan: nextPlan };
       setPlan(nextPlan);
       if (!session.temporary) notePlaybackEvent(`audio track ${index} chosen in the player (direct play)`);
@@ -1996,12 +2043,15 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     setHudPicker(null);
     setAiDialog({ language });
   }
+  // The dialogs act on the key-down too: a press that closes one ends with it (#470).
   function closeAiTranslate() {
+    pressBegan.current = null;
     setAiDialog(null);
     revealHud();
     focusTransport();
   }
   function closeSubtitleSearch() {
+    pressBegan.current = null;
     setSubtitleSearch(null);
     revealHud();
     focusTransport();
@@ -2167,6 +2217,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     noteViewerActivity();
     // In a party the room plays and pauses everyone; this player follows its command.
     if (partyRef.current) {
+      if (!viewerPaused()) partyPauseAsked.current = performance.now();
       partyPlayback.binding.current?.requestPlayPause(!viewerPaused());
       return;
     }
@@ -2216,7 +2267,8 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
   function focusHudEntry(tab = hudTab, selector?: string) {
     requestAnimationFrame(() => {
       const pane = document.querySelector<HTMLElement>(`[data-hud-pane="${tab}"]`);
-      // A view with no rows (Info) takes focus itself, so Back and the arrows still reach the menu.
+      // Info takes focus itself, so it opens on its text whether or not its cast is there yet (#453).
+      if (tab === "Info") { pane?.focus(); return; }
       ((selector ? pane?.querySelector<HTMLElement>(selector) : null) ?? pane?.querySelector<HTMLElement>("[data-tv-focusable='true']:not([disabled])") ?? pane)?.focus();
     });
   }
@@ -2243,6 +2295,9 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
   function closePanel() {
     setStyleView(null);
     setPanel(null);
+    // revealHud leaves the controls alone under an open menu, which this one is until the next render:
+    // without this they never hid again by themselves.
+    ui.current = { ...ui.current, panel: null };
     revealHud();
     const origin = menuOrigin.current;
     menuOrigin.current = null;
@@ -2529,7 +2584,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     if (skip.metadataAt == null && !awaitingStart.current) skip.metadataAt = now;
     const room = partyRef.current ? currentParty()?.room : null;
     const partyHolds = partyRef.current != null && !(room?.playbackState === "playing" && !room.isPaused);
-    const bufferedEnd = video.buffered.length ? video.buffered.end(video.buffered.length - 1) : null;
+    const bufferedEnd = bufferedEndAt(video.buffered, video.currentTime);
     const outcome = skip.watch.sample({
       nowMs: now,
       currentTime: video.currentTime,
@@ -2572,7 +2627,10 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     if (pendingSeekTimer.current) window.clearTimeout(pendingSeekTimer.current);
     pendingSeekTimer.current = window.setTimeout(clearPendingSeek, 6000);
     pendingSeekTarget.current = target;
-    recoverStream.current({ classification: "player_failure", message: `a skip never played again (${reason})` });
+    if (recoverStream.current({ classification: "player_failure", message: `a skip never played again (${reason})` })) return;
+    // Nothing left to try by itself: say so, and Try Again goes on from the target. Not while the
+    // server is away: that wait starts the stream again when it answers.
+    if (!outageWait.current) failPlayback(playerErrorText("play"), `skip: ${reason}`, { target }, target);
   }
   restartSkipRef.current = restartSkip;
 
@@ -2640,6 +2698,12 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
           pressBegan.current = null;
           buttons[Math.max(0, index)]?.click();
         }
+        return;
+      }
+      // The pause screen (#445): OK and the media keys go on below; any other key only brings the controls back.
+      if (pauseShownRef.current && !pauseScreenKeyActs(event.key, lgMediaKey(event))) {
+        event.preventDefault(); event.stopPropagation();
+        revealHud("transport");
         return;
       }
       // The buffering pill (Android TvBufferingPillCard): Left and Right move between its actions
@@ -2756,6 +2820,10 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
           rows[event.key === "ArrowDown" ? index + 1 : index - 1]?.focus();
           return;
         }
+        if (snapshot.hudTab === "Info" && event.key.startsWith("Arrow") && moveInCast(event.key, event.repeat)) {
+          event.preventDefault(); event.stopPropagation();
+          return;
+        }
         // Along a row of pictures a held arrow keeps going, as in the app's other rows.
         if (event.key.startsWith("Arrow") && movePictureRows(event.key)) {
           event.preventDefault(); event.stopPropagation();
@@ -2773,7 +2841,10 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
         }
         if (event.key === "Enter" || event.key === "OK" || event.key === " ") {
           event.preventDefault(); event.stopPropagation();
-          if (!event.repeat) (document.activeElement as HTMLElement | null)?.click();
+          if (event.repeat) return;
+          // The press ends here: under a row that closes the menu, its release would pause the title or press the button behind (#470).
+          pressBegan.current = null;
+          (document.activeElement as HTMLElement | null)?.click();
           return;
         }
         if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
@@ -3095,6 +3166,10 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
   // As tvOS (#301): an episode's series on a small line above its title, with its code beside the
   // title; a movie shows only its title. Audio keeps a type label until it has its own player (#253).
   const seriesLine = detail?.series_title || item.SeriesName || "";
+  // Before /watch answers the code comes from the item, so the line doesn't change under the viewer.
+  const startCode = item.ParentIndexNumber != null && item.IndexNumber != null ? episodeLabel(item.EpisodeLabels, item.AirDate, `S${item.ParentIndexNumber}:E${item.IndexNumber}`) : "";
+  /** "S2:E5 · A Light Where None Should Be", under the series' name; "" for a film. */
+  const titleLine = seriesLine ? [episodeCode || startCode, detail?.title ?? item.Name].filter(Boolean).join(" · ") : "";
   const eyebrowText = seriesLine
     || (item.Type?.toLowerCase() === "audiobook" ? "Audiobook" : isAudioOnly(item.Type, playingFile) ? "Music" : "");
   const audioTracks = playingFile?.audio_tracks ?? [];
@@ -3184,7 +3259,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
       }
       switch (command.name) {
         case "play": noteViewerActivity(); if (partyRef.current) partyPlayback.binding.current?.requestPlayPause(false); else if (viewerPaused()) playVideo(); break;
-        case "pause": noteViewerActivity(); if (partyRef.current) partyPlayback.binding.current?.requestPlayPause(true); else pauseVideo(); break;
+        case "pause": noteViewerActivity(); if (partyRef.current) { partyPauseAsked.current = performance.now(); partyPlayback.binding.current?.requestPlayPause(true); } else pauseVideo(); break;
         case "play_pause": togglePlayPause(); break;
         case "seek":
           if (command.seconds == null) return refused("No position given.");
@@ -3231,7 +3306,24 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
   const coverWash = audioOnly ? thumbhashToDataURL(item.PosterThumbhash ?? item.BackdropThumbhash) : null;
   const byline = audioOnly ? nowPlayingByline(item) : undefined;
 
-  return <main className="player-shell" onMouseMove={event => notePointerMove(event.clientX, event.clientY)}>
+  const pauseAllowed = pauseScreenAllowed({
+    started: hasPlayed.current && !videoRef.current?.ended,
+    paused: !playing,
+    pausedHere,
+    audioOnly,
+    controls: hud,
+    menu: Boolean(panel || hudPicker || subtitleSearch || aiDialog || partyLobby),
+    upNext: upNextCard != null,
+    trouble: Boolean(error) || connectionLost || busy || buffering,
+    pill: pill?.secondsRemaining != null || bufferQuality.notice != null || bufferQuality.pill.kind !== "hidden" || offeredQuality != null,
+    seeking: cleanSeek != null || scrubPreview != null || tapPreview != null || skipFeedback != null
+  });
+  const pauseShown = usePauseScreen(pauseAllowed);
+  pauseShownRef.current = pauseShown;
+  // Hidden until the profile's settings are in: an overview that shows and then goes has been read.
+  const overviewHidden = item.Type === "Episode" && (!playerSettingsLoaded || (hideUnwatchedOverview && isUnwatchedEpisode(item)));
+
+  return <main className={subtitleRange === "sdr" ? "player-shell" : "player-shell player-hdr"} data-pause-screen={pauseShown || undefined} onMouseMove={event => notePointerMove(event.clientX, event.clientY)}>
     {subtitleCss ? <style>{subtitleCss}</style> : null}
     {party && !partyLobby && (partyPlayback.lines.length || partyPlayback.notice) ? (
       <div className="party-player-status" aria-live="off">
@@ -3244,11 +3336,15 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
       onMouseDown={event => event.preventDefault()}
       onClick={clickPicture}
       onPlay={() => { setPlaying(true); revealHudForMedia(); }}
-      onPause={() => { setPlaying(false); revealHudForMedia(); }}
+      onPause={() => { setPlaying(false); setPausedHere(!partyRef.current || performance.now() - partyPauseAsked.current < PARTY_PAUSE_ANSWER_MS); revealHudForMedia(); }}
       onLoadStart={() => setBuffering(true)}
       onWaiting={() => setBuffering(true)}
-      onPlaying={() => { hasPlayed.current = true; setBuffering(false); outageRestarts.current = 0; }}
-      onCanPlay={() => setBuffering(false)}
+      onPlaying={() => { hasPlayed.current = true; setStarted(true); setBuffering(false); outageRestarts.current = 0; }}
+      onCanPlay={event => {
+        setBuffering(false);
+        // A start that stops on its first frame: paused while it loaded, or waiting for a Watch Party.
+        if (event.currentTarget.paused) setStarted(true);
+      }}
       onEnded={handleMediaEnded}
       onSeeked={event => {
         const video = event.currentTarget;
@@ -3285,12 +3381,20 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
       </div>
     </div> : null}
 
-    <div className={`player-chrome ${hud ? "visible" : ""}`}>
+    {audioOnly ? null : <StartArtwork art={startArt} name={seriesLine || (detail?.title ?? item.Name)} line={titleLine} started={started} quiet={connectionLost || failure != null} />}
+    <PauseScreen allowed={pauseAllowed} shown={pauseShown} session={session} item={item} seriesId={item.SeriesId ?? detail?.series_id}
+      name={seriesLine || (detail?.title ?? item.Name)} episodeLine={titleLine}
+      overview={overviewHidden ? undefined : detail?.overview || item.Overview} position={position} duration={duration} />
+
+    <div className={`player-chrome ${hud && (started || startTouched || audioOnly) ? "visible" : ""}`}>
       <div className="player-scrim" />
       {sleepRemaining != null ? <div className="player-sleep-chip" aria-label={`Sleep timer ${formatClock(sleepRemaining)}`}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.2A8 8 0 1 1 9.8 4a6.3 6.3 0 0 0 10.2 10.2z" fill="currentColor" /></svg><span>{formatClock(sleepRemaining)}</span></div> : null}
       <div className="player-overlay-block">
         {eyebrowText ? <div className="player-eyebrow">{eyebrowText}</div> : null}
-        <h2 className="player-title-text"><span>{detail?.title ?? item.Name}</span>{episodeCode ? <small>{episodeCode}</small> : null}</h2>
+        <div className="player-title-row">
+          <h2 className="player-title-text"><span>{detail?.title ?? item.Name}</span>{episodeCode ? <small>{episodeCode}</small> : null}</h2>
+          {audioOnly ? null : <DeliveredLine plan={plan} />}
+        </div>
 
         <div ref={scrubberRef} className="player-scrubber" tabIndex={-1} data-active={scrubberFocused || scrubPreview != null} data-focused={scrubberFocused}
           role="slider" aria-label="Playback position" aria-valuemin={0} aria-valuemax={Math.round(duration)} aria-valuenow={Math.round(labelSeconds)} aria-valuetext={`${formatClock(labelSeconds)} of ${formatClock(duration)}`}
@@ -3393,7 +3497,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
 
     {/* Also outside .player-chrome: loading, network loss and errors must always show. */}
     {connectionLost && !error ? <div className="player-outage" role="alert">Connection lost<small>Playback continues when the server answers. Press Back to leave.</small></div> : null}
-    {busy || outage || (buffering && !error) ? <div className="player-loading" role="status" aria-label="Loading"><svg viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="28" /></svg></div> : null}
+    {(started || audioOnly) && (busy || outage || (buffering && !error)) ? <div className="player-loading" role="status" aria-label="Loading"><svg viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="28" /></svg></div> : null}
     {passingError && failure == null ? <div className="player-error" role="alert">{passingError}</div> : null}
     {failedShown ? <div className="player-failed" data-modal="true"><div className="player-failed-card" ref={failedDialog} role="alertdialog" aria-label="Playback problem" aria-describedby="player-failed-message">
       <p id="player-failed-message">{failure}</p>
@@ -3425,7 +3529,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
             {shuffle ? <button data-tv-focusable="true" className="tv-button secondary player-next-up-pick" disabled={shufflePicking} onClick={pickAnotherShuffle}>Pick Another</button> : null}
           </> : <>
             <h2>{upNextCard.videoEnded ? "End of playback" : "Almost finished"}</h2>
-            <p className="player-next-up-overview">{shuffle ? "Nothing else in this shuffle can play." : onDeckItems.length ? "No next episode is available. Pick something from On Deck instead." : "No next episode is available."}</p>
+            <p className="player-next-up-overview">{shuffle ? "Nothing else in this shuffle can play." : <NoNextEpisode session={session} item={item}>{onDeckItems.length ? "No next episode is available. Pick something from On Deck instead." : "No next episode is available."}</NoNextEpisode>}</p>
           </>}
           <div className="player-next-up-secondary">
             {!upNextCard.videoEnded ? <button autoFocus={!upNext} data-tv-focusable="true" data-setting="keep" className="tv-button secondary" onClick={keepWatching}>Keep Watching</button> : null}
@@ -3447,29 +3551,27 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
       audioSources={audioTracks.map((track, i): AiSource => ({ label: audioTrackDescription(track, i), index: track.index ?? i, language: track.language ?? "" }))} /> : null}
     {panel ? <section className="player-options" data-modal="true" aria-label={panel === "audio" ? "Audio" : panel === "subtitles" ? "Subtitles" : panel === "info" ? "Info" : "Playback"}>
       <div className="player-hud-card" data-hud-pane={hudTab} tabIndex={-1}>
-        {hudTab === "Info" ? <div className="player-hud-columns">
+        {hudTab === "Info" ? <><div className="player-hud-columns">
           <div><div className="player-hud-eyebrow">Title</div>
             {seriesLine ? <small className="player-hud-episode">{seriesLine}</small> : null}
             <h2>{detail?.title ?? item.Name}</h2>
             {episodeCode ? <p className="player-hud-code">{episodeCode}</p> : null}
             {item.ProductionYear || duration > 0 ? <p>{[item.ProductionYear ? String(item.ProductionYear) : "", duration > 0 ? runtimeLabel(duration) : ""].filter(Boolean).join("  ·  ")}</p> : null}
-            {detail?.overview || item.Overview ? <p className="player-hud-overview">{detail?.overview || item.Overview}</p> : null}
+            {!overviewHidden && (detail?.overview || item.Overview) ? <p className="player-hud-overview">{detail?.overview || item.Overview}</p> : null}
           </div>
           <div><div className="player-hud-eyebrow">Now Playing</div>
-            {playingFile?.codec_video ? <div className="player-hud-readonly"><span>Video</span><strong>{[playingFile.resolution, playingFile.codec_video.toUpperCase()].filter(Boolean).join(" ")}</strong></div> : null}
-            {selectedAudioTrack ? <div className="player-hud-readonly"><span>Audio</span><strong>{audioTrackDescription(selectedAudioTrack, audioTracks.indexOf(selectedAudioTrack))}</strong></div> : null}
+            <DeliveredRows plan={plan} audioName={selectedAudioTrack ? audioTrackName(selectedAudioTrack, audioTracks.indexOf(selectedAudioTrack)) : ""} />
             <div className="player-hud-readonly"><span>Subtitles</span><strong>{subtitleValue}</strong></div>
             {plan ? <div className="player-hud-readonly"><span>Playback</span><strong>{isDirectPlay(plan) ? "Direct play" : plan.delivery ? plan.delivery.replace(/_/g, " ") : "—"}</strong></div> : null}
             {currentChapterTitle ? <div className="player-hud-readonly"><span>Chapter</span><strong>{currentChapterTitle}</strong></div> : null}
           </div>
-        </div> : null}
+        </div><CastRow session={session} item={item} seriesId={item.SeriesId ?? detail?.series_id} /></> : null}
         {hudTab === "Stats" ? <div className="player-hud-columns">
           <div><div className="player-hud-eyebrow">Delivery</div>
             <div className="player-hud-readonly"><span>Route</span><strong>{plan?.delivery || "—"}</strong></div>
             <div className="player-hud-readonly"><span>Protocol</span><strong>{plan?.stream.protocol?.toUpperCase() || "—"}</strong></div>
             {plan?.stream.container ? <div className="player-hud-readonly"><span>Container</span><strong>{plan.stream.container.toUpperCase()}</strong></div> : null}
-            {plan?.decision_reason ? <div className="player-hud-readonly"><span>Reason</span><strong>{plan.decision_reason.replace(/_/g, " ")}</strong></div> : null}
-            {degradationCodes(plan).map(code => <div key={code} className="player-hud-readonly"><span>Warning</span><strong>{code.replace(/_/g, " ")}</strong></div>)}
+            <DeliveryReasons plan={plan} />
           </div>
           <div><div className="player-hud-eyebrow">Playback</div>
             {playerStats.resolution ? <div className="player-hud-readonly"><span>Resolution</span><strong>{playerStats.resolution}</strong></div> : null}
@@ -3478,7 +3580,8 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
             {frameRateLabel(plan?.source?.frame_rate) ? <div className="player-hud-readonly"><span>Frame rate</span><strong>{frameRateLabel(plan?.source?.frame_rate)}</strong></div> : null}
             {playerStats.decodedFps != null ? <div className="player-hud-readonly"><span>Decoding at</span><strong>{`${playerStats.decodedFps.toFixed(2)} fps`}</strong></div> : null}
             <div className="player-hud-readonly"><span>Audio codec</span><strong>{deliveredAudioCodec || "—"}</strong></div>
-            <div className="player-hud-readonly"><span>Audio mode</span><strong>Browser managed</strong></div>
+            <AudioHandlingRow plan={plan} />
+            {soundOutputLabel ? <div className="player-hud-readonly"><span>Sound output</span><strong>{soundOutputLabel}</strong></div> : null}
           </div>
         </div> : null}
         {hudTab === "Video" ? <div className="player-hud-video-grid">

@@ -2,8 +2,12 @@ import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "rea
 import type { FocusEvent } from "react";
 import { cardBackdropUrl, imageUrl } from "../api/silo";
 import { isTvDevice, warmArtworkImage } from "../core/artwork";
-import type { HomeRail, Session, SiloItem } from "../types";
+import type { HomeRail, OpenItem, OpenOptions, Session, SiloItem } from "../types";
 import { MediaCard } from "./MediaCard";
+import { placeIndex } from "../core/returnPlace";
+import { useRowReturn } from "../navigation/rowReturn";
+import { focusNavigationTarget } from "../navigation/spatial";
+import { homeDismissal } from "../core/homeDismissal";
 
 // Android SECTION_ROW_MAX_ITEMS: a row shows at most 20 cards; the rest live
 // on the row's full page behind the trailing "Explore all" card.
@@ -28,15 +32,19 @@ export const MediaRail = memo(function MediaRail({
   session,
   onOpen,
   onExplore,
+  onRemove,
   live = true,
   initialAnchor = 0,
-  slide = false
+  slide = false,
+  offersPlay = true
 }: {
   rail: HomeRail;
   session: Session;
-  onOpen: (item: SiloItem) => void;
+  onOpen: OpenItem;
   /** Opens the row's full page. Omit to render the row without Explore all. */
   onExplore?: (rail: HomeRail) => void;
+  /** Removes a card from this row (#440). Only rows of what the profile has played take it. */
+  onRemove?: (item: SiloItem, row: string) => void;
   /** False for a row far from focus: it keeps its heading and height but renders no cards. */
   live?: boolean;
   /** Card position to build the first window around, when focus is about to be restored there. */
@@ -46,6 +54,8 @@ export const MediaRail = memo(function MediaRail({
    * scrolling it. Used where the screen drives the row itself, as Home does.
    */
   slide?: boolean;
+  /** False where a card's menu must not offer Play: Watch Party's picker, which only chooses. */
+  offersPlay?: boolean;
 }) {
   const isContinueWatching = rail.title.toLocaleLowerCase().includes("continue watching");
   const landscape = Boolean(rail.featured || isContinueWatching);
@@ -58,10 +68,21 @@ export const MediaRail = memo(function MediaRail({
     [onExplore, rail.items, collectionRow]
   );
   /** Position of the card that last had focus in this row; the rendered window follows it. */
-  const [anchor, setAnchor] = useState(initialAnchor);
+  const rowReturn = useRowReturn();
+  /** Back to a card in this row (#439): the row is built around it and takes focus once it is up. */
+  const [returnSlot] = useState(() => rowReturn.current?.railId === rail.id ? placeIndex(items.map(item => item.Id), rowReturn.current) : -1);
+  const [anchor, setAnchor] = useState(returnSlot >= 0 ? returnSlot : initialAnchor);
   const reach = landscape ? WINDOW_WIDE : WINDOW_POSTER;
   const trackRef = useRef<HTMLDivElement>(null);
   const stripRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    // Not once the viewer has pressed a key: the place is dropped then.
+    if (returnSlot < 0 || rowReturn.current?.railId !== rail.id) return;
+    rowReturn.current = undefined;
+    const card = stripRef.current?.children[returnSlot]?.querySelector<HTMLElement>("[data-tv-focusable='true']");
+    if (card) focusNavigationTarget(card);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   /** Height of the track with cards in it, kept so the row holds its place while it has none. */
   const liveHeight = useRef(knownHeights.get(rail.id) ?? 0);
   useLayoutEffect(() => {
@@ -72,8 +93,12 @@ export const MediaRail = memo(function MediaRail({
 
   // One stable handler per item, so a card re-renders only when its own data changes.
   const openHandlers = useMemo(
-    () => new Map(items.map(item => [item.Id, () => onOpen(item)] as const)),
-    [items, onOpen]
+    () => new Map(items.map((item, index) => [item.Id, (options?: OpenOptions) => onOpen(item, { ...options, place: { railId: rail.id, id: item.Id, index } })] as const)),
+    [items, onOpen, rail.id]
+  );
+  const removeHandlers = useMemo(
+    () => new Map(onRemove ? items.filter(item => homeDismissal(item)).map(item => [item.Id, () => onRemove(item, rail.title)] as const) : []),
+    [items, onRemove, rail.title]
   );
 
   // TV: Continue Watching is the first row reached and its wide art is the costliest to decode.
@@ -142,6 +167,9 @@ export const MediaRail = memo(function MediaRail({
               image={landscape ? cardBackdropUrl(session, item) : imageUrl(session, item)}
               landscape={landscape}
               onOpen={openHandlers.get(item.Id)!}
+              offersPlay={offersPlay}
+              onRemove={removeHandlers.get(item.Id)}
+              rowTitle={rail.title}
             />
           ) : (
             <div key={`${rail.id}-${item.Id}`} className="media-card-wrap">

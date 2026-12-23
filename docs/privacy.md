@@ -5,7 +5,7 @@ permalink: /privacy/
 
 # Hopper privacy policy
 
-*Last updated: 22 December 2026*
+*Last updated: 23 December 2026*
 
 Hopper is an app for LG webOS TVs that plays media from a Silo media server. It is developed
 independently and is not affiliated with Silo or LG. This policy covers the Hopper app only.
@@ -24,17 +24,21 @@ Kept in the app's storage on the TV, and nowhere else:
   a key that never leaves the TV;
 - a random identifier for this TV, created on first launch, so your server can tell your
   devices apart;
+- the children's PIN, if you set one, as a salted hash (not the PIN itself), encrypted like the
+  sign-in tokens, with the number of wrong tries and whether a child's profile was the last one open;
 - the names and identifiers of the phones you allow to control the TV (see "Phone remote"
   below);
 - app preferences, such as browsing and sort choices, the last screen you were on, and a
   measurement of your network speed used to choose playback quality;
+- each profile's last few searches, shown when that profile opens Search. You can remove them one
+  at a time or all at once;
 - each server's accent colour, so the app shows it straight away at launch, and the accent colour
   each profile picks in Settings.
 
-Signing out of an account removes its sign-in, clears the preferences and accent colours kept
-for its profiles, and ends that session on the server. If the server can't be reached then, or
+Signing out of an account removes its sign-in, clears the preferences, accent colours and recent
+searches kept for its profiles, and ends that session on the server. If the server can't be reached then, or
 doesn't accept the sign-out, the sign-in still leaves the TV, but the session may stay open on the
-server. Deleting the app, or its
+server. Signing out of the last account also removes the children's PIN. Deleting the app, or its
 data, removes all of it.
 
 ## What Hopper sends to your Silo server
@@ -83,8 +87,9 @@ and Hopper does not send crash reports or usage data anywhere.
 
 Settings → Support & About → Report a Problem shows a QR code for Hopper's bug report form on GitHub.
 The link in it carries the app's version, the TV's model and webOS version, and a short summary of
-how playback went since Hopper started: whether the TV said it can show HDR and play DTS audio, what Hopper told your
-server about the screen, and how the last few videos were delivered (for example played directly or
+how playback went since Hopper started: whether the TV said it can show HDR and play DTS audio, where
+the TV sends its sound and which audio formats that output takes, what Hopper told your
+server about the screen and sound, and how the last few videos were delivered (for example played directly or
 converted, and the server's reason). The summary has no titles, server address, account or profile
 names, and is kept in the TV's memory only, until Hopper closes. Playback started from a phone signed in as
 another profile is left out. The form opens with these filled

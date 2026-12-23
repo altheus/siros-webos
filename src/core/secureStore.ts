@@ -19,7 +19,8 @@
  * succeeds.
  */
 
-export type Secrets = { accessToken?: string; refreshToken?: string; profileToken?: string };
+/** `householdPin` is the children's PIN's salted hash (core/childLock), kept under a key of its own. */
+export type Secrets = { accessToken?: string; refreshToken?: string; profileToken?: string; householdPin?: string };
 type Sealed = { iv: string; data: string };
 
 const SEALED_KEY = "silo-webos-sealed-v1";
@@ -88,7 +89,7 @@ function readSealed(): Record<string, Sealed> {
 
 async function seal(secrets: Secrets): Promise<Sealed> {
   const iv = crypto.getRandomValues(new Uint8Array(12));
-  const plain = new TextEncoder().encode(JSON.stringify({ refreshToken: secrets.refreshToken, profileToken: secrets.profileToken }));
+  const plain = new TextEncoder().encode(JSON.stringify({ refreshToken: secrets.refreshToken, profileToken: secrets.profileToken, householdPin: secrets.householdPin }));
   const data = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key!, plain));
   return { iv: toBase64(iv), data: toBase64(data) };
 }
@@ -102,7 +103,7 @@ async function unseal(sealed: Sealed): Promise<Secrets> {
 async function writeSealed() {
   const next: Record<string, Sealed> = {};
   for (const [url, secrets] of memory) {
-    if (secrets.refreshToken || secrets.profileToken) next[url] = await seal(secrets);
+    if (secrets.refreshToken || secrets.profileToken || secrets.householdPin) next[url] = await seal(secrets);
   }
   localStorage.setItem(SEALED_KEY, JSON.stringify(next));
 }
@@ -201,8 +202,8 @@ export function secretsFor(url: string): Secrets | undefined {
 
 export function setSecrets(url: string, secrets: Secrets) {
   const current = memory.get(url);
-  if (current && current.accessToken === secrets.accessToken && current.refreshToken === secrets.refreshToken && current.profileToken === secrets.profileToken) return;
-  const sealedChanged = !current || current.refreshToken !== secrets.refreshToken || current.profileToken !== secrets.profileToken;
+  if (current && current.accessToken === secrets.accessToken && current.refreshToken === secrets.refreshToken && current.profileToken === secrets.profileToken && current.householdPin === secrets.householdPin) return;
+  const sealedChanged = !current || current.refreshToken !== secrets.refreshToken || current.profileToken !== secrets.profileToken || current.householdPin !== secrets.householdPin;
   memory.set(url, { ...secrets });
   // The access token is memory only, so a change to it alone needs no write.
   if (sealedChanged) scheduleSeal();
