@@ -2683,7 +2683,10 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
         }
         if (event.key === "Enter" || event.key === "OK" || event.key === " ") {
           event.preventDefault(); event.stopPropagation();
-          if (!event.repeat) (document.activeElement as HTMLElement | null)?.click();
+          if (event.repeat) return;
+          // The press ends here: its release would reach the player under a card this closes, and pause it.
+          pressBegan.current = null;
+          (document.activeElement as HTMLElement | null)?.click();
           return;
         }
         if (event.key === "ArrowLeft" || event.key === "ArrowRight") { event.preventDefault(); event.stopPropagation(); }
