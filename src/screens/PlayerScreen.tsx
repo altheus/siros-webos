@@ -12,7 +12,7 @@ import { nextSeekStep, type SeekStep } from "../core/seekLanding";
 import { decideSeek, mountedFileRange, mountedStreamRange } from "../core/seekPolicy";
 import { IN_PLACE_RULES, NEW_STREAM_RULE, skipLanded, SkipWatch } from "../core/skipWatch";
 import { allowDirectPlay, invalidateWatchDetail, pinMediaFile, PlaybackRefused, serverPlaybackFeatures, isAudioOnlyFile, pickedQualityCap, pickedQualityOf, startCapKbps, type PickedQuality, recoveryFeatureOn, planSummaryDiagnostics, reportPlanSummary, type ReportedPlan, degradationCodes, elementAudioTrack, playingFileId, playingVersion, syncProgress, isDirectPlay, allowDolbyAudio, playbackServerEnd, playbackServerEndNotice, setBufferingQualityMode, selectPlaybackVersion, getMarkers, isDolbyAudio, getTrickplay, getWatchDetail, prefetchWatchDetail, playbackUrl, replanPlaybackV3, reportProgress, saveAudioPreference, startPlaybackV3, startQuality, stopPlayback, stopPlaybackKeepalive, type AudioTrack, type FileMarkers, subtitleUnplayable, type PlaybackChoices, type PlaybackFailure, type PlaybackPlan, type Quality, type SubtitleInventory, type Trickplay, type WatchDetail } from "../api/playback";
-import { autoSubtitleIndex, saveSubtitlePreference, subtitlePreferencesReady } from "../api/subtitlePreference";
+import { autoSubtitleIndex, profileSubtitleLanguage, saveSubtitlePreference, subtitlePreferencesReady } from "../api/subtitlePreference";
 import { refusedForSubtitle } from "../core/autoSubtitle";
 import { lowerQualityOfferText, lowerQualityOption, ProgressWatch, RebufferWatch, usePartyBinding, type PartyExit, type PartyPlayback } from "./playerWatchParty";
 import { WatchPartyOverPlayer } from "./WatchPartyScreen";
@@ -43,6 +43,7 @@ import { patientGapController } from "../platform/startGap";
 import { allowNativeHls, tvPlaysHls } from "../platform/nativeHls";
 import { BUFFERING_COPY, usePlayerBufferingQuality } from "./playerBufferingQuality";
 import { bufferingQualityModeFrom, DEFAULT_BUFFERING_QUALITY_MODE, PROMPT_SECONDS, type BufferingQualityReplan } from "../core/bufferingQuality";
+import { useSkipBackSubtitles } from "../components/player/useSkipBackSubtitles";
 import { SubtitleSearchDialog } from "../components/SubtitleSearchDialog";
 import { languageSearchCode } from "../core/languageNames";
 import { AiTranslateDialog, type AiSource } from "../components/AiTranslateDialog";
@@ -758,7 +759,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
       ...(session.profileToken ? { "X-Profile-Token": session.profileToken } : {}),
       ...(next.plan.stream.headers ?? {})
     };
-    void attachSidecarSubtitle(video, next.plan, session, sidecarHeaders, sidecarTrack.current, subtitleDelayRef.current).then(track => { sidecarTrack.current = track; }).catch(() => undefined);
+    void attachSidecarSubtitle(video, next.plan, session, sidecarHeaders, sidecarTrack.current, subtitleDelayRef.current).then(track => { sidecarTrack.current = track; skipBackSubtitles.stepAside(); }).catch(() => undefined);
     hlsRef.current?.destroy();
     hlsRef.current = null;
     console.info("[Hopper] installing playback-v3 plan", {
@@ -1442,6 +1443,18 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     transportRef.current?.querySelector<HTMLElement>("button.primary")?.focus();
   }, []);
 
+  // Subtitles for a moment after a short skip back (#444).
+  const skipBackSubtitles = useSkipBackSubtitles({
+    session,
+    video: () => videoRef.current,
+    plan: () => stateRef.current?.plan,
+    forcedTrack: () => stateRef.current?.plan.selected_tracks.subtitle ? sidecarTrack.current : null,
+    allowed: () => !partyRef.current && !secondarySubtitleId,
+    audioLanguage: () => currentAudioTrack(playingFile?.audio_tracks ?? [], Number(stateRef.current?.plan.selected_tracks.audio?.id.match(/audio:(\d+)$/)?.[1]), playingFile?.effective_audio_track_index)?.language,
+    profileLanguage: () => detail ? profileSubtitleLanguage(session, detail) : null,
+    delayMs: () => subtitleDelayRef.current
+  }, plan, hud && cueAppearance?.position !== "top");
+
   /** Seek the negotiated stream to a source-timeline position (re-anchors when the server demands it). */
   /** `onFailed`: the server refused a re-anchoring seek, so the video stayed where it was. */
   /** `afterInPlace`: the same skip was tried in place and didn't play, so only a new stream will do. */
@@ -1449,6 +1462,8 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     const video = videoRef.current;
     const active = stateRef.current;
     if (!video || !active) return;
+    // Trying the same skip again isn't another one.
+    if (!afterInPlace) skipBackSubtitles.onSeek(sourcePosition(), target);
     const offset = active.plan.timeline.timeline_offset_seconds;
     // As Android decides (src/core/seekPolicy): a direct-played file seeks in place within its own
     // seekable range, rather than having Silo open it again at the target (#351), and an HLS stream
@@ -1944,6 +1959,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     void replan("track_change", qualityRef.current, audio, plan?.selected_tracks.subtitle);
   }
   function selectSubtitle(track?: SubtitleInventory) {
+    skipBackSubtitles.end();
     if (detail?.series_id) void saveSubtitlePreference(session, detail.series_id, track).catch(console.error);
     void replan("track_change", qualityRef.current, plan?.selected_tracks.audio, track ? { id: track.track_id, index: track.combined_index } : undefined);
   }
@@ -2054,7 +2070,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     const video = videoRef.current;
     if (!active || !video || active.plan.subtitle.inventory.find(track => track.track_id === active.plan.selected_tracks.subtitle?.id)?.sync_key !== key) return;
     const headers = { Authorization: `Bearer ${session.accessToken}`, ...(session.profileId ? { "X-Profile-Id": session.profileId } : {}), ...(session.profileToken ? { "X-Profile-Token": session.profileToken } : {}), ...(active.plan.stream.headers ?? {}) };
-    void attachSidecarSubtitle(video, active.plan, session, headers, sidecarTrack.current, subtitleDelayRef.current).then(track => { sidecarTrack.current = track; }).catch(() => undefined);
+    void attachSidecarSubtitle(video, active.plan, session, headers, sidecarTrack.current, subtitleDelayRef.current).then(track => { sidecarTrack.current = track; skipBackSubtitles.stepAside(); }).catch(() => undefined);
   };
   useEffect(() => {
     if (aiFileId == null) return;
@@ -3227,6 +3243,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
         releaseReachedSeek(event.currentTarget);
         setPosition(sourcePosition());
         const video = event.currentTarget;
+        skipBackSubtitles.onTime(sourcePosition(), pendingSeekTarget.current == null && !reanchoring.current && startingAt.current == null && !video.seeking);
         setDuration(playingFile?.duration ?? video.duration ?? 0);
         setBufferedAhead(Math.max(0, video.buffered.length ? video.buffered.end(video.buffered.length - 1) - video.currentTime : 0));
       }}
