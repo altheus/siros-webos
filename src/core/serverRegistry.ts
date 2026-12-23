@@ -237,6 +237,48 @@ export const serverRegistry = {
     if (activate) localStorage.setItem(ACTIVE_KEY, entry.id);
   },
 
+  /**
+   * Saves a sign-in a phone sent during setup (#181) and returns its account's id. It goes to
+   * the account of the same server user, or to a new one, and never touches another account:
+   * the session must name its user. Only with `activate` does it become the open account. If
+   * it can't be stored, everything is put back as it was and this throws.
+   */
+  addSignIn(session: Session, { activate }: { activate: boolean }): string {
+    if (!session.userId) throw new Error("The sign-in names no user.");
+    const url = normalize(session.serverUrl);
+    const entries = readAll();
+    let entry = entries.find(item => item.url === url);
+    if (!entry) {
+      entry = { id: newId("srv"), name: serverName(url), url, lastUsedAt: Date.now(), accounts: [] };
+      entries.push(entry);
+    }
+    let account = accountFor(entry, session.userId);
+    if (!account) {
+      account = { id: newId("acct"), userId: session.userId, username: "", lastUsedAt: Date.now() };
+      entry.accounts.push(account);
+    }
+    account.session = session;
+    account.username = session.username || account.username;
+    account.lastUsedAt = Date.now();
+    if (activate) {
+      entry.activeAccountId = account.id;
+      entry.lastUsedAt = Date.now();
+    }
+    const key = secretsKey(url, account.id);
+    const before = { registry: localStorage.getItem(REGISTRY_KEY), secrets: secretsFor(key) };
+    try {
+      writeAll(entries);
+      if (activate) localStorage.setItem(ACTIVE_KEY, entry.id);
+    } catch (error) {
+      if (before.secrets) setSecrets(key, before.secrets);
+      else clearSecrets(key);
+      if (before.registry === null) localStorage.removeItem(REGISTRY_KEY);
+      else localStorage.setItem(REGISTRY_KEY, before.registry);
+      throw error;
+    }
+    return account.id;
+  },
+
   /** The saved sign-in of this server user, if there is one. */
   sessionFor(serverUrl: string, userId: string): Session | undefined {
     const entry = readAll().find(item => item.url === normalize(serverUrl));

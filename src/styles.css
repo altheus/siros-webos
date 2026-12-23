@@ -2042,6 +2042,9 @@ textarea:hover:not(:focus) {
 .phone-setup-copy .pair-status { margin-top: 26px; }
 .phone-setup-alt { margin: 40px 0 0; font-size: 1.25rem; }
 .phone-setup-alt + .tv-button { margin-top: 12px; }
+.phone-setup-copy h1, .phone-setup-copy .pair-account { overflow-wrap: anywhere; }
+.phone-setup-copy .pair-account { margin: 0; font-size: 1.5rem; font-weight: calc(700 + var(--font-weight-boost)); }
+.phone-setup-copy .phone-setup-action { margin-top: 40px; }
 .setup-steps {
   list-style: none;
   margin: 0;

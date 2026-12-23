@@ -89,7 +89,15 @@ function createAdvertiser(options) {
       "v=1", "name=" + label, "id=" + options.id,
       "sid=" + Date.now().toString(36), "st=" + (options.state || "setup")
     ];
-    if (options.state === "login" && options.serverIdentity) pairs.push("srv=" + options.serverIdentity);
+    if (!options.txt) {
+      if (options.state === "login") {
+        if (options.serverIdentity) pairs.push("srv=" + options.serverIdentity);
+      } else {
+        // The TV takes any number of accounts in one setup session and keeps each one (#181).
+        // Phones send one account in all to a TV that doesn't say so. No `lim`: there is no cap.
+        pairs.push("acct=1");
+      }
+    }
     return Buffer.concat(pairs.map(function (s) {
       var b = Buffer.from(s, "utf8");
       return Buffer.concat([Buffer.from([b.length]), b]);
