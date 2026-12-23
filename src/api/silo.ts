@@ -1017,6 +1017,12 @@ async function browseArtworkParams(session: Session): Promise<Array<[string, str
   return slots.has("poster") ? [["poster_width", "260"]] : [];
 }
 
+/** Artwork width parameters for one request, for the slots the server takes. */
+export async function artworkWidthParams(session: Session, widths: Array<[slot: string, px: number]>): Promise<Array<[string, string]>> {
+  const slots = await acceptedWidthSlots(session);
+  return widths.filter(([slot]) => slots.has(slot)).map(([slot, px]) => [`${slot}_width`, String(px)]);
+}
+
 /**
  * Random movies and series with backdrops, for the screensaver (#209): `GET /catalog`, sorted
  * `random`. A server that doesn't sort this listing at random (422 `invalid_sort_field`, seen on a
