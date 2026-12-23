@@ -5,6 +5,7 @@ import { focusFromPointer } from "../navigation/pointer";
 import { forgetPlace, rememberedPlace, rememberPlace } from "../core/returnPlace";
 import { subscribeWatchState } from "../core/watchState";
 import { bootSplashUp, noteLaunchStep, onBootSplashGone } from "../core/bootSplash";
+import { isProgressRow } from "../core/homeDismissal";
 import { HomeHero, warmBackdrop, type HomeHeroHandle } from "./HomeHero";
 import { LoadError } from "./LoadError";
 import { MediaRail } from "./MediaRail";
@@ -16,6 +17,8 @@ type Props = {
   onOpen: OpenItem;
   /** Opens a row's full page; enables the trailing "Explore all" card. */
   onExplore?: (rail: HomeRail) => void;
+  /** Removes a card from Continue Watching or Next Up (#440); offered on those rows only. */
+  onRemove?: (item: SiloItem, row: string) => void;
   /** Why there are no rows, when the load failed: shown with Try Again in place of the page. */
   error?: unknown;
   /** What couldn't be loaded, for that message. */
@@ -100,6 +103,7 @@ function FeaturedRails({
   session,
   onOpen,
   onExplore,
+  onRemove,
   emptyTitle,
   emptyDescription,
   emptyMark = "S",
@@ -450,6 +454,7 @@ function FeaturedRails({
             session={session}
             onOpen={openFromRow}
             onExplore={onExplore ? exploreRail : undefined}
+            onRemove={isProgressRow(rail) ? onRemove : undefined}
             live={live.has(index)}
             initialAnchor={restore && restore.railIndex === index ? restore.index : 0}
             slide

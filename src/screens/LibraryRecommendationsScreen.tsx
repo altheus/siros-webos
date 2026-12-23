@@ -3,6 +3,7 @@ import { getLibrariesRails } from "../api/silo";
 import { FeaturedRailsScreen } from "../components/FeaturedRailsScreen";
 import { RecommendationsContext } from "../components/RecommendationsContext";
 import { focusFirstContentCard } from "../navigation/spatial";
+import { useHomeRemovals, withoutRemovedSince } from "../core/homeDismissal";
 import { useWatchStateRefresh } from "../core/watchState";
 import type { HomeRail, OpenItem, Session, SiloLibrary } from "../types";
 import { LoadingState } from "../components/LoadingState";
@@ -28,8 +29,9 @@ export function LibraryRecommendationsScreen({
   useEffect(() => {
     let alive = true;
     setLoading(true);
+    const startedAt = performance.now();
     getLibrariesRails(session, libraries)
-      .then(next => { if (alive) { setRails(next); setError(null); } })
+      .then(next => { if (alive) { setRails(withoutRemovedSince(session, next, startedAt)); setError(null); } })
       .catch(cause => {
         if (alive) setError(cause);
       })
@@ -37,9 +39,13 @@ export function LibraryRecommendationsScreen({
     return () => { alive = false; };
   }, [session, libraries, title, attempt]);
 
-  const refreshRails = useCallback(() => getLibrariesRails(session, libraries)
-    .then(next => { setRails(next); setError(null); })
-    .catch(() => undefined), [session, libraries]);
+  const refreshRails = useCallback(() => {
+    const startedAt = performance.now();
+    return getLibrariesRails(session, libraries)
+      .then(next => { setRails(withoutRemovedSince(session, next, startedAt)); setError(null); })
+      .catch(() => undefined);
+  }, [session, libraries]);
+  const { visible, remove } = useHomeRemovals(session, rails, setRails);
 
   useWatchStateRefresh(refreshRails, 300, 20_000);
 
@@ -60,10 +66,11 @@ export function LibraryRecommendationsScreen({
   return (
     <RecommendationsContext.Provider value={true}>
     <FeaturedRailsScreen
-      rails={rails}
+      rails={visible}
       session={session}
       onOpen={onOpen}
       onExplore={onExplore}
+      onRemove={remove}
       error={error}
       errorTitle={`Couldn't load ${title}`}
       onRetry={() => setAttempt(value => value + 1)}

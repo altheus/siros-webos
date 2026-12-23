@@ -4873,6 +4873,11 @@ body {
   width: min(420px, 76vw);
 }
 
+/* Remove from Continue Watching has a second line for a show (#440). */
+.card-menu .browse-panel-row-copy { padding: 8px 0; }
+.card-menu .browse-panel-row-copy small { line-height: 1.5rem; }
+.card-menu .browse-panel-row:focus small { color: rgba(0,0,0,.65); }
+
 /* Play from a card's menu, until the player opens (#439). A quick start shows nothing. */
 .card-play-starting {
   position: fixed;
