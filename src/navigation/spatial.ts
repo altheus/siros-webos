@@ -799,6 +799,15 @@ export function heroEntry(scope: ParentNode | null | undefined) {
 }
 
 export function installSpatialNavigation() {
+  // True from the moment a held OK opens a card's menu until that OK is let go. The key goes on
+  // repeating meanwhile, with focus now on the menu's first row, and a webOS 22 TV clicked that row
+  // (Play) just before the release although the repeats' defaults were cancelled.
+  let holdingForMenu = false;
+  const swallowHeldPress = (event: Event) => {
+    if (!holdingForMenu) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  };
   const pendingPress: { current: { element: HTMLElement; timer: number } | null } = { current: null };
   const onKeyDown = (event: KeyboardEvent) => {
     waitingNavItem = null;
@@ -878,6 +887,8 @@ export function installSpatialNavigation() {
 
     const direction = directionKeys[event.key];
     if (event.key === "Enter" || event.key === "OK") {
+      // A new press: the hold is over, even if its release never arrived.
+      if (!event.repeat) holdingForMenu = false;
       const activeElement = document.activeElement;
       if (activeElement instanceof HTMLElement && activeElement.matches("[data-tv-focusable='true']")) {
         event.preventDefault();
@@ -886,6 +897,7 @@ export function installSpatialNavigation() {
             pendingPress.current = { element: activeElement, timer: window.setTimeout(() => {
               pendingPress.current = null;
               consumeEnterKeyUp = true;
+              holdingForMenu = true;
               activeElement.dispatchEvent(new CustomEvent("silo:open-card-menu", { bubbles: true }));
             }, 500) };
           } else {
@@ -1266,6 +1278,7 @@ export function installSpatialNavigation() {
     if (current.closest(".home-rails")) event.preventDefault();
   };
   const onKeyUp = (event: KeyboardEvent) => {
+    if (event.key === "Enter" || event.key === "OK") holdingForMenu = false;
     keyHeld = false;
     if ((event.key === "Enter" || event.key === "OK") && pendingPress.current) {
       const pending = pendingPress.current;
@@ -1289,6 +1302,7 @@ export function installSpatialNavigation() {
   };
   window.addEventListener("keydown", onKeyDown);
   window.addEventListener("keyup", onKeyUp);
+  window.addEventListener("click", swallowHeldPress, true);
   document.addEventListener("focusin", onFocusIn);
   queueMicrotask(() => {
     const active = document.activeElement;
@@ -1302,6 +1316,7 @@ export function installSpatialNavigation() {
   return () => {
     window.removeEventListener("keydown", onKeyDown);
     window.removeEventListener("keyup", onKeyUp);
+    window.removeEventListener("click", swallowHeldPress, true);
     document.removeEventListener("focusin", onFocusIn);
   };
 }
