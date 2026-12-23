@@ -774,6 +774,16 @@ export function fromDeliveryNode(session: Pick<Session, "serverUrl">, plan: Pick
   try { return new URL(plan.stream.url).host !== new URL(session.serverUrl).host; } catch { return false; }
 }
 
+/**
+ * A recovered direct-play plan with what the viewer changed while Silo was answering: the audio
+ * track, and the position they skipped to (null when they didn't). The plan carries the whole file,
+ * so both can be applied here.
+ */
+export function withViewerChanges(plan: PlaybackPlan, audio: TrackIdentity | undefined, position: number | null): PlaybackPlan {
+  const timeline = position == null ? plan.timeline : { ...plan.timeline, source_start_seconds: position, player_start_seconds: Math.max(0, position - plan.timeline.timeline_offset_seconds) };
+  return { ...plan, timeline, selected_tracks: { ...plan.selected_tracks, audio } };
+}
+
 function requirePlan(decision: Decision): PlaybackPlan {
   if (decision.outcome !== "playable" || !decision.playback_plan) throw new PlaybackRefused(decision.terminal?.message?.trim() || "Playback is unavailable right now.", decision.terminal?.reason);
   return decision.playback_plan;

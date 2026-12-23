@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Session } from "../types";
+import type { PlaybackPlan } from "./playback";
 
 const calls: Array<{ path: string; body: any }> = [];
 vi.mock("./silo", () => ({
@@ -11,7 +12,7 @@ vi.mock("./silo", () => ({
 }));
 vi.mock("../platform/displayHdr", async importOriginal => ({ ...(await importOriginal<object>()), displayHdrReady: async () => undefined }));
 
-const { fromDeliveryNode, NODE_REFUSED, replanPlaybackV3, startPlaybackV3 } = await import("./playback");
+const { fromDeliveryNode, NODE_REFUSED, replanPlaybackV3, startPlaybackV3, withViewerChanges } = await import("./playback");
 const session = { serverUrl: "https://silo.test", profileId: "profile", accessToken: "a" } as Session;
 const film = { file_id: 1, container: "mkv", codec_video: "hevc", audio_tracks: [{ index: 0, codec: "eac3", channels: 6, default: true }] };
 const start = () => startPlaybackV3(session, { content_id: "c", title: "t", versions: [film] }, film, "auto", undefined, undefined, 0, 20_000, "server");
@@ -38,5 +39,12 @@ describe("a delivery node that can't be reached", () => {
     expect(from("https://node.test/stream/direct/x")).toBe(true);
     expect(from("https://silo.test/stream/direct/x")).toBe(false);
     expect(from("/stream/direct/x")).toBe(false);
+  });
+
+  it("keeps what the viewer changed while the server was answering", () => {
+    const plan = { timeline: { source_start_seconds: 10, player_start_seconds: 10, timeline_offset_seconds: 0, can_seek_anywhere: true }, selected_tracks: { audio: { id: "file:1:audio:0", index: 0 }, subtitle: { id: "s" } } } as unknown as PlaybackPlan;
+    const audio = { id: "file:1:audio:2", index: 2 };
+    expect(withViewerChanges(plan, audio, 600)).toMatchObject({ timeline: { source_start_seconds: 600, player_start_seconds: 600 }, selected_tracks: { audio, subtitle: { id: "s" } } });
+    expect(withViewerChanges(plan, audio, null).timeline).toEqual(plan.timeline);
   });
 });

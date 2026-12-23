@@ -12,7 +12,7 @@ import { playerBack } from "../core/playerBack";
 import { nextSeekStep, type SeekStep } from "../core/seekLanding";
 import { decideSeek, mountedFileRange, mountedStreamRange } from "../core/seekPolicy";
 import { bufferedEndAt, IN_PLACE_RULES, NEW_STREAM_RULE, skipLanded, SkipWatch } from "../core/skipWatch";
-import { type Chapter, allowDirectPlay, fromDeliveryNode, NODE_REFUSED, invalidateWatchDetail, pinMediaFile, PlaybackRefused, serverPlaybackFeatures, isAudioOnlyFile, pickedQualityCap, pickedQualityOf, startCapKbps, type PickedQuality, recoveryFeatureOn, planSummaryDiagnostics, reportPlanSummary, type ReportedPlan, degradationCodes, elementAudioTrack, playingFileId, playingVersion, syncProgress, isDirectPlay, allowDolbyAudio, playbackServerEnd, playbackServerEndNotice, setBufferingQualityMode, selectPlaybackVersion, getMarkers, isDolbyAudio, getTrickplay, getWatchDetail, prefetchWatchDetail, playbackUrl, replanPlaybackV3, reportProgress, saveAudioPreference, startPlaybackV3, startQuality, stopPlayback, stopPlaybackKeepalive, type AudioTrack, type FileMarkers, subtitleUnplayable, type PlaybackChoices, type PlaybackFailure, type PlaybackPlan, type Quality, type SubtitleInventory, type Trickplay, type WatchDetail } from "../api/playback";
+import { type Chapter, allowDirectPlay, fromDeliveryNode, NODE_REFUSED, withViewerChanges, invalidateWatchDetail, pinMediaFile, PlaybackRefused, serverPlaybackFeatures, isAudioOnlyFile, pickedQualityCap, pickedQualityOf, startCapKbps, type PickedQuality, recoveryFeatureOn, planSummaryDiagnostics, reportPlanSummary, type ReportedPlan, degradationCodes, elementAudioTrack, playingFileId, playingVersion, syncProgress, isDirectPlay, allowDolbyAudio, playbackServerEnd, playbackServerEndNotice, setBufferingQualityMode, selectPlaybackVersion, getMarkers, isDolbyAudio, getTrickplay, getWatchDetail, prefetchWatchDetail, playbackUrl, replanPlaybackV3, reportProgress, saveAudioPreference, startPlaybackV3, startQuality, stopPlayback, stopPlaybackKeepalive, type AudioTrack, type FileMarkers, subtitleUnplayable, type PlaybackChoices, type PlaybackFailure, type PlaybackPlan, type Quality, type SubtitleInventory, type Trickplay, type WatchDetail } from "../api/playback";
 import { autoSubtitleIndex, profileSubtitleLanguage, saveSubtitlePreference, subtitlePreferencesReady } from "../api/subtitlePreference";
 import { refusedForSubtitle } from "../core/autoSubtitle";
 import { lowerQualityOfferText, lowerQualityOption, ProgressWatch, RebufferWatch, usePartyBinding, type PartyExit, type PartyPlayback } from "./playerWatchParty";
@@ -2632,19 +2632,29 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
 
   // Asks for the same file from Silo's main server. If that can't be had, plays it over HLS.
   async function replanFromMainServer(active: PlaybackState, reason: string) {
+    const at = sourcePosition();
     const id = ++restartIdCounter.current;
     restartId.current = id;
+    // Another stream has replaced the failed one. Audio chosen in the player changes the state but
+    // keeps the stream, so compare the plan attempt.
+    const replaced = () => stateRef.current?.planAttemptId !== active.planAttemptId;
     try {
-      const next = await replanPlaybackV3(session, active, "failure_recovery", sourcePosition(), qualityRef.current, active.plan.selected_tracks, null, { classification: NODE_REFUSED, message: reason });
+      const next = await replanPlaybackV3(session, active, "failure_recovery", at, qualityRef.current, active.plan.selected_tracks, null, { classification: NODE_REFUSED, message: reason });
       if (unmounted.current || restartId.current !== id) return;
       restartId.current = 0;
-      if (stateRef.current !== active) return;
+      if (replaced()) return;
       clientDiagnostic("main server replan", { delivery: next.plan.delivery, deliveryNode: fromDeliveryNode(session, next.plan) });
-      installPlan(next);
+      // The viewer may have skipped or picked another audio track while Silo was answering.
+      const audio = stateRef.current?.plan.selected_tracks.audio;
+      const sought = pendingSeekTarget.current !== at ? pendingSeekTarget.current : null;
+      const changed = sought != null || audio?.id !== active.plan.selected_tracks.audio?.id;
+      if (!changed) installPlan(next);
+      else if (isDirectPlay(next.plan)) installPlan({ ...next, plan: withViewerChanges(next.plan, audio, sought) });
+      else restartOverHls("Silo offered a converted stream");
     } catch (failed) {
       if (unmounted.current || restartId.current !== id) return;
       restartId.current = 0;
-      if (serverEnded.current(failed)) return;
+      if (serverEnded.current(failed) || replaced()) return;
       restartOverHls(failed instanceof Error ? failed.message : String(failed));
     }
   }
@@ -2669,8 +2679,9 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     // if Silo sends the file again all the same, that failure counts like any other below.
     if (recoveryStep({ direct: isDirectPlay(active.plan), directGivenUp: directGivenUp.current, attempt: 1, dolby: false }) === "without_direct") {
       // The TV reports a delivery node it can't reach just like a file it can't play. So ask once
-      // for the same file from Silo's main server before converting it.
-      if (fromDeliveryNode(session, active.plan) && nodeRetried.current !== active.playbackAttemptId) {
+      // for the same file from Silo's main server before converting it. Not when the TV opened the
+      // file but the chosen audio track isn't in it: the main server's copy is the same.
+      if (failure.classification !== "audio_track_unmapped" && fromDeliveryNode(session, active.plan) && nodeRetried.current !== active.playbackAttemptId) {
         nodeRetried.current = active.playbackAttemptId;
         clientDiagnostic("direct play from a delivery node failed; asking the main server for the file", { reason });
         if (!session.temporary) notePlaybackEvent(`direct play from a delivery node failed, main server instead: ${reason}`);
