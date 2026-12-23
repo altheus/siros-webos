@@ -1313,6 +1313,25 @@ textarea:hover:not(:focus) {
   margin-top: 20px;
 }
 
+/* Recent searches (#456): one row each, the search and its Remove, then Clear All. */
+.search-recent { width: min(1050px, 86vw); }
+.search-recent ul { margin: 14px 0 0; padding: 0; list-style: none; }
+.search-recent li { display: flex; gap: 12px; margin-bottom: 8px; }
+.search-recent button {
+  min-height: 56px;
+  padding: 0 22px;
+  border: 0;
+  border-radius: 14px;
+  color: var(--foreground);
+  background: rgba(255,255,255,.06);
+  font: inherit;
+  font-size: 1.25rem;
+}
+.search-recent .search-recent-query { flex: 1; min-width: 0; overflow: hidden; text-align: left; text-overflow: ellipsis; white-space: nowrap; }
+.search-recent .search-recent-remove { flex: none; color: rgba(255,255,255,.7); }
+.search-recent .search-recent-clear { margin-top: 10px; }
+.search-recent button:focus { outline: none; color: var(--primary-foreground); background: var(--primary); }
+
 .search-results-heading {
   display: flex;
   align-items: baseline;

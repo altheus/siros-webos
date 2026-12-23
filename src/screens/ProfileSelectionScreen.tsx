@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { deleteProfile, getHouseholdProfiles, profileErrorMessage, verifyProfilePin, type HouseholdManager } from "../api/silo";
+import { forgetRecentSearches } from "../core/recentSearches";
 import { focusFirstContentCard } from "../navigation/spatial";
 import type { Session, SiloProfile } from "../types";
 import { AvatarPicture } from "../components/AvatarPicture";
@@ -145,6 +146,7 @@ export function ProfileSelectionScreen({ session, onSelect, onChangeAccount, onS
     setError("");
     try {
       await deleteProfile(session, manager, profile.id);
+      forgetRecentSearches(session.serverUrl, session.userId, profile.id);
       if (profile.id === session.profileId) onActiveProfileDeleted?.();
       setReloadToken(token => token + 1);
     } catch (cause) {
