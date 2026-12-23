@@ -2144,6 +2144,21 @@ textarea:hover:not(:focus) {
 .player-picture-card strong > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .player-picture-card.is-current { color: #EDEDED; }
 .player-picture-card.is-current strong { font-weight: 600; }
+.player-picture-card small { display: block; margin-top: 2px; color: rgba(237,237,237,.55); font-size: 22.36px; line-height: 28px; font-variant-numeric: tabular-nums; }
+.player-picture-card.is-waiting .player-picture { background-color: rgba(255,255,255,.06); }
+.player-picture-card.is-waiting { height: 260px; }
+.player-picture-watched { position: absolute; top: 12px; right: 12px; display: flex; align-items: center; justify-content: center; width: 40px; height: 40px; border-radius: 50%; background: rgba(0,0,0,.7); color: #EDEDED; }
+.player-picture-watched svg { width: 26px; height: 26px; }
+.player-picture-progress { position: absolute; right: 0; bottom: 0; left: 0; height: 8px; background: rgba(0,0,0,.6); }
+.player-picture-progress b { display: block; height: 100%; background: var(--server-accent, #EDEDED); transform-origin: left; }
+/* The seasons over the episodes (#454): pills, the chosen one filled softly, focus in white like every row here. */
+.player-season-row { margin: -8px -44px 4px; padding: 8px 44px; }
+.player-season-row > .rail-strip { gap: 12px; }
+.player-season { flex: 0 0 auto; padding: 12px 28px; border: 0; border-radius: 999px; background: transparent; color: rgba(237,237,237,.62); font: inherit; font-size: 24.08px; line-height: 32px; font-weight: 600; white-space: nowrap; cursor: pointer; }
+.player-season.is-chosen { background: rgba(255,255,255,.14); color: #EDEDED; }
+.player-season:focus { outline: none; background: #EDEDED; color: #0B0B0C; }
+.player-episodes-note { display: flex; flex-direction: column; align-items: center; justify-content: center; height: 284px; color: rgba(237,237,237,.75); font-size: 25.8px; }
+.player-episodes-note p { margin: 0; }
 .player-playing-mark { flex: 0 0 auto; width: 24px; height: 24px; margin-right: 10px; }
 .player-hud-list .option-row.selected:not(:focus) { background: rgba(255,255,255,.14); }
 .player-hud-note { margin: 16px 20px; color: rgba(237,237,237,.60); font-size: 24.08px; line-height: 30.96px; }

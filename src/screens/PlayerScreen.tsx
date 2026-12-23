@@ -55,6 +55,7 @@ import { isUnwatchedEpisode } from "../core/episodeSpoilers";
 import { withSwitchedAudio } from "../core/deliveredFormat";
 import { NoNextEpisode } from "../components/NoNextEpisode";
 import { ChapterPictures } from "../components/player/ChapterPictures";
+import { EpisodePictures } from "../components/player/EpisodePictures";
 import { FilmEnding, FilmEndingOffer } from "../components/player/FilmEnding";
 import { useFilmEnding } from "../components/player/useFilmEnding";
 import { useSkipBackSubtitles } from "../components/player/useSkipBackSubtitles";
@@ -205,7 +206,7 @@ function runtimeLabel(seconds: number) {
   return minutes >= 60 ? `${Math.floor(minutes / 60)}h ${minutes % 60}m` : `${minutes}m`;
 }
 
-type HudTab = "Info" | "Stats" | "Video" | "Audio" | "Subtitles" | "Chapters";
+type HudTab = "Info" | "Stats" | "Video" | "Audio" | "Subtitles" | "Chapters" | "Episodes";
 type PillKind = "intro" | "credits" | "recap";
 /** A skip offer for one marker range (`start`..`end`); each occurrence has its own `key` (#166). */
 type Pill = { kind: PillKind; key: string; label: string; secondsRemaining: number | null; undo?: boolean; start: number; end: number };
@@ -2305,10 +2306,10 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     focusHudEntry(target, name === "audio" ? "[data-audio-current]" : undefined);
   }
 
-  /** From the Playback menu into one of its views (Chapters, Info, Stats); Back returns to its row. */
-  function openPlaybackView(view: "Chapters" | "Info" | "Stats") {
+  /** From the Playback menu into one of its views (Chapters, Episodes, Info, Stats); Back returns to its row. */
+  function openPlaybackView(view: "Chapters" | "Episodes" | "Info" | "Stats") {
     setHudTab(view);
-    focusHudEntry(view, view === "Chapters" ? "[data-chapter-current]" : undefined);
+    focusHudEntry(view, view === "Chapters" ? "[data-chapter-current]" : view === "Episodes" ? ".player-picture-card[data-row-entry]" : undefined);
   }
 
   function closePanel() {
@@ -2323,6 +2324,12 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     if (origin?.isConnected) origin.focus();
     else focusTransport();
   }
+
+  // For callbacks that outlive a render.
+  const closePanelRef = useRef(closePanel);
+  closePanelRef.current = closePanel;
+  const playOnDeckRef = useRef(playOnDeck);
+  playOnDeckRef.current = playOnDeck;
 
   const hasSidecarSubtitle = Boolean(plan && sidecarSubtitleArtifact(plan));
   const timingActions = timingActionsFor(syncUi, plan?.subtitle.inventory.find(track => track.track_id === plan.selected_tracks.subtitle?.id)?.sync_key);
@@ -2403,7 +2410,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     onBack(position, { stopped, landOn: !shuffle && reachedEnd.current && upNext ? upNext : undefined, notice });
   }
 
-  /** On Deck (#431), and the next film in a box set (#446): leaves this title as Back does, its position saved, and starts the pick on its own. */
+  /** On Deck (#431), the next film in a box set (#446), another episode (#454): leaves this title as Back does, its position saved, and starts the pick on its own. */
   function playOnDeck(pick: SiloItem) {
     const ended = upNextCard?.videoEnded === true || filmEnding.page === "ended";
     setUpNextCard(null);
@@ -2840,7 +2847,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
         if (isBackKey(event)) {
           event.preventDefault(); event.stopPropagation();
           if (snapshot.panel === "quality" && snapshot.hudTab !== "Video") {
-            const row = snapshot.hudTab === "Chapters" ? "detail-chapters" : snapshot.hudTab === "Info" ? "detail-info" : "stats";
+            const row = snapshot.hudTab === "Chapters" ? "detail-chapters" : snapshot.hudTab === "Episodes" ? "detail-episodes" : snapshot.hudTab === "Info" ? "detail-info" : "stats";
             setHudTab("Video");
             requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-hud-row="${row}"]`)?.focus());
             return;
@@ -3230,6 +3237,18 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
   const chapters = playingFile?.chapters ?? [];
   const currentChapterIndex = chapterAt(chapters, position);
   const currentChapterTitle = currentChapterIndex >= 0 ? chapterTitle(chapters[currentChapterIndex], currentChapterIndex) : null;
+  // The series whose episodes the Playback menu lists (#454). A Watch Party chooses together, in its lobby.
+  const episodesSeriesId = item.Type === "Episode" && !party && onPlayOnDeck ? item.SeriesId ?? detail?.series_id : undefined;
+  /** Another episode: a start of its own, like an On Deck pick, once this one's position is saved. */
+  const pickEpisode = useCallback((episode: SiloItem) => {
+    if (episode.Id === item.Id || episode.SpannedEpisodes?.some(part => part.Id === item.Id)) {
+      // The press ends here: its release would reach the player under the menu, and pause it.
+      pressBegan.current = null;
+      closePanelRef.current();
+      return;
+    }
+    playOnDeckRef.current({ ...episode, SeriesId: episode.SeriesId ?? item.SeriesId, SeriesName: episode.SeriesName ?? item.SeriesName });
+  }, [item]);
   const pickChapter = (chapter: Chapter) => { userSeek(chapter.start_seconds); closePanel(); };
   // Brightness for the range on screen (#262); the TV's own caption style is drawn at full brightness.
   const subtitleRange = subtitleRangeForPlan(plan, { known: displayHdrEvidence() === "exact", hdr: displaySupportsHdr(), dolbyVision: detectedDolbyVisionProfiles().length > 0 });
@@ -3633,6 +3652,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
         {hudTab === "Video" ? <div className="player-hud-video-grid">
           <div>
             {chapters.length ? <button data-tv-focusable="true" data-hud-row="detail-chapters" className="option-row" onClick={() => openPlaybackView("Chapters")}><span>Chapters</span><small>{currentChapterTitle ?? ""}</small></button> : null}
+            {episodesSeriesId ? <button data-tv-focusable="true" data-hud-row="detail-episodes" className="option-row" onClick={() => openPlaybackView("Episodes")}><span>Episodes</span><small>{episodeCode}</small></button> : null}
             <button data-tv-focusable="true" data-hud-row="detail-info" className="option-row" onClick={() => openPlaybackView("Info")}><span>Info</span></button>
             <div className="player-hud-eyebrow">Picture</div>
             {qualities.length ? <button data-tv-focusable="true" data-hud-row="quality" className="option-row" onClick={() => presentHudPicker("Quality", [{ label: "Auto", value: "auto" }, ...qualities.map(quality => ({ label: quality.preserves_source ? `Original${quality.height ? ` · ${quality.height}p` : playingFile?.resolution ? ` · ${playingFile.resolution}` : ""}` : quality.label, value: quality.label }))], qualityRef.current, "quality", value => selectQuality({ label: value }))}><span>Quality</span><small>{qualityRef.current === "auto" ? "Auto" : qualityRef.current}</small></button> : null}
@@ -3657,6 +3677,9 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
           {timingActions.inProgress && timingActions.percent != null ? <div className="player-hud-sync"><div className="ai-translate-bar"><div style={{ width: `${timingActions.percent}%` }} /></div>{timingActions.phaseLabel ? <p className="player-hud-note">{timingActions.phaseLabel}</p> : null}</div> : null}
           {(() => { const text = timingActions.forbidden ? FORBIDDEN_MESSAGE : timingActions.error ?? timingActions.result?.text ?? timingActions.note; const color = timingActions.forbidden ? undefined : timingActions.error ? "#FCA5A5" : timingActions.result?.warning ? "#FDE68A" : undefined; return text ? <p className="player-hud-note" style={color ? { color } : undefined}>{text}</p> : null; })()}
         </> : null}</> : appearance && styleView === "list" ? <>{SUBTITLE_APPEARANCE_FIELDS.map(([key, label]) => <button key={key} data-tv-focusable="true" data-style-key={key} className="option-row" onClick={() => openStyleView(key)}><span>{label}</span><small>{subtitleChoiceLabel(key, appearance[key])}</small></button>)}<div className="subtitle-settings-preview" style={{ color: appearance.fontColor, opacity: appearance.textOpacity / 100, fontFamily: appearance.fontFamily }}>Subtitle preview</div></> : appearance && styleView && styleView !== "list" ? SUBTITLE_APPEARANCE_CHOICES[styleView].map(choice => <button key={String(choice.value)} data-tv-focusable="true" data-style-choice={choice.value === appearance[styleView] ? "current" : ""} className="option-row" onClick={() => changeAppearance(styleView, choice.value)}><span>{choice.label}</span>{choice.value === appearance[styleView] ? <small>Current</small> : null}</button>) : null}</div> : null}
+        {hudTab === "Episodes" && episodesSeriesId ? <><div className="player-hud-eyebrow over-pictures">{seriesLine || "Episodes"}</div>
+          <EpisodePictures session={session} playing={item} seriesId={episodesSeriesId} hideImages={hideUnwatchedImages} onPick={pickEpisode} />
+        </> : null}
         {hudTab === "Chapters" ? chaptersHavePictures(chapters, trickplay) ? <><div className="player-hud-eyebrow over-pictures">Chapters</div>
           <ChapterPictures session={session} chapters={chapters} current={currentChapterIndex} hideAhead={hideUnwatchedImages && item.Type === "Episode" && item.UserData?.Played !== true} previewAt={chapterPreview} previews={trickplay} previewVersion={sheetsVersion} clock={formatClock} onPick={pickChapter} />
         </> : <div className="player-hud-list"><div className="player-hud-eyebrow">Chapters</div>{chapters.map((chapter, i) => <button data-tv-focusable="true" data-chapter-current={i === Math.max(0, currentChapterIndex) ? "" : undefined} className={`option-row${i === currentChapterIndex ? " selected" : ""}`} key={`${chapter.index}-${chapter.start_seconds}`} onClick={() => pickChapter(chapter)}><span>{chapterTitle(chapter, i)}</span><small>{formatClock(chapter.start_seconds)}</small></button>)}</div> : null}
