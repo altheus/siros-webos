@@ -675,7 +675,7 @@ export class PlaybackRefused extends PlainError {
 }
 
 function requirePlan(decision: Decision): PlaybackPlan {
-  if (decision.outcome !== "playable" || !decision.playback_plan) throw new PlaybackRefused(decision.terminal?.message ?? decision.terminal?.reason ?? "Silo could not create a playback plan.", decision.terminal?.reason);
+  if (decision.outcome !== "playable" || !decision.playback_plan) throw new PlaybackRefused(decision.terminal?.message?.trim() || "Playback is unavailable right now.", decision.terminal?.reason);
   return decision.playback_plan;
 }
 
