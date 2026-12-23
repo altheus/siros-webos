@@ -3260,7 +3260,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
   const pauseShown = usePauseScreen(pauseAllowed);
   pauseShownRef.current = pauseShown;
   // Hidden until the profile's settings are in: an overview that shows and then goes has been read.
-  const pauseOverviewHidden = item.Type === "Episode" && (!playerSettingsLoaded || (hideUnwatchedOverview && isUnwatchedEpisode(item)));
+  const overviewHidden = item.Type === "Episode" && (!playerSettingsLoaded || (hideUnwatchedOverview && isUnwatchedEpisode(item)));
 
   return <main className={subtitleRange === "sdr" ? "player-shell" : "player-shell player-hdr"} data-pause-screen={pauseShown || undefined} onMouseMove={event => notePointerMove(event.clientX, event.clientY)}>
     {subtitleCss ? <style>{subtitleCss}</style> : null}
@@ -3322,7 +3322,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     {audioOnly ? null : <StartArtwork art={startArt} name={seriesLine || (detail?.title ?? item.Name)} line={titleLine} started={started} quiet={connectionLost || failure != null} />}
     <PauseScreen allowed={pauseAllowed} shown={pauseShown} session={session} item={item} seriesId={item.SeriesId ?? detail?.series_id}
       name={seriesLine || (detail?.title ?? item.Name)} episodeLine={titleLine}
-      overview={pauseOverviewHidden ? undefined : detail?.overview || item.Overview} position={position} duration={duration} />
+      overview={overviewHidden ? undefined : detail?.overview || item.Overview} position={position} duration={duration} />
 
     <div className={`player-chrome ${hud && (started || startTouched || audioOnly) ? "visible" : ""}`}>
       <div className="player-scrim" />
@@ -3495,7 +3495,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
             <h2>{detail?.title ?? item.Name}</h2>
             {episodeCode ? <p className="player-hud-code">{episodeCode}</p> : null}
             {item.ProductionYear || duration > 0 ? <p>{[item.ProductionYear ? String(item.ProductionYear) : "", duration > 0 ? runtimeLabel(duration) : ""].filter(Boolean).join("  ·  ")}</p> : null}
-            {detail?.overview || item.Overview ? <p className="player-hud-overview">{detail?.overview || item.Overview}</p> : null}
+            {!overviewHidden && (detail?.overview || item.Overview) ? <p className="player-hud-overview">{detail?.overview || item.Overview}</p> : null}
           </div>
           <div><div className="player-hud-eyebrow">Now Playing</div>
             {playingFile?.codec_video ? <div className="player-hud-readonly"><span>Video</span><strong>{[playingFile.resolution, playingFile.codec_video.toUpperCase()].filter(Boolean).join(" ")}</strong></div> : null}
