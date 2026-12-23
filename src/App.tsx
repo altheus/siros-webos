@@ -22,7 +22,8 @@ import { HomeScreen } from "./screens/HomeScreen";
 import { AudiobookGroupsScreen, groupSubtitle } from "./screens/AudiobookGroupsScreen";
 import type { GroupKind } from "./screens/AudiobookGroupsScreen";
 import { LibraryRecommendationsScreen } from "./screens/LibraryRecommendationsScreen";
-import { nextInChain } from "./navigation/similarChain";
+import { nextInChain, pageBehind } from "./navigation/similarChain";
+import { forgetPlaces, type CardPlace } from "./core/returnPlace";
 import { clearBackgrounded, markBackgrounded, requiresSelectionAfterBackground, requiresSelectionAtLaunch } from "./core/profileLaunch";
 import { ProfileSelectionScreen } from "./screens/ProfileSelectionScreen";
 import { PhoneSetupScreen } from "./screens/PhoneSetupScreen";
@@ -101,14 +102,16 @@ installClientLogCapture();
 type AuthRoute = "change-account" | "phone-setup" | "server-setup" | "first-run-setup" | "device-login" | "password-login" | "signup";
 type DetailRoute =
   | { name: "main" }
+  /** `back` on a title: the page it was opened from; none when a main screen opened it. */
   | { name: "details"; item: SiloItem; castIndex?: number; chainStart?: TitleRoute; back?: DetailRoute }
   /** A movie box set's page (#171); Back returns to `back`. */
   | { name: "boxset"; boxSetId: string; libraryId: string; title?: string; back: DetailRoute }
-  | { name: "series"; item: SiloItem; selectedEpisode?: SiloItem; castIndex?: number; chainStart?: TitleRoute }
-  | { name: "person"; personId?: string; personName: string; back: DetailRoute }
+  | { name: "series"; item: SiloItem; selectedEpisode?: SiloItem; castIndex?: number; chainStart?: TitleRoute; back?: DetailRoute }
+  /** `place`: the title last opened from the filmography, which Back returns to. */
+  | { name: "person"; personId?: string; personName: string; place?: CardPlace; back: DetailRoute }
   /** Watch Party (#329): the hub, or the lobby of the party this TV is in. */
   | { name: "watch-party"; back: DetailRoute }
-  | { name: "player"; item: SiloItem; startPosition?: number; autoAdvanceCount?: number; choices?: PlaybackChoices; returnTo?: { series: SiloItem; selectedEpisode: SiloItem }; back?: DetailRoute; shuffleId?: string; shuffleNext?: SiloItem; shuffleScope?: string; remoteLaunch?: number; borrowed?: BorrowedPlayback; party?: PartyPlayback };
+  | { name: "player"; item: SiloItem; startPosition?: number; autoAdvanceCount?: number; choices?: PlaybackChoices; returnTo?: { series: SiloItem; selectedEpisode: SiloItem; chainStart?: TitleRoute; back?: DetailRoute }; back?: DetailRoute; shuffleId?: string; shuffleNext?: SiloItem; shuffleScope?: string; remoteLaunch?: number; borrowed?: BorrowedPlayback; party?: PartyPlayback };
 
 /** A title's page. `chainStart`: the page a More Like This chain started from (#177). */
 type TitleRoute = Extract<DetailRoute, { name: "details" | "series" }>;
@@ -416,7 +419,8 @@ export default function App() {
       section,
       route: safeBrowsingRoute(route)
     };
-    localStorage.setItem(NAVIGATION_KEY, JSON.stringify(saved));
+    // Without the pages behind this one: a launch opens the page alone, and a Back chain has no limit.
+    localStorage.setItem(NAVIGATION_KEY, JSON.stringify(saved, (key, value) => key === "back" || key === "chainStart" ? undefined : value));
   }, [navigationRestored, route, section, session?.profileId, session?.serverUrl]);
 
   // The screensaver (#209): after the chosen minutes with no key press or pointer movement, on any
@@ -647,6 +651,12 @@ export default function App() {
           return;
         }
       }
+      // A page over the main screens: back to the page it was opened from, else to the main screen.
+      if (route.name !== "main") {
+        setRoute(pageBehind<DetailRoute>(route) ?? { name: "main" });
+        event.preventDefault();
+        return;
+      }
       const nav = document.querySelector<HTMLElement>(".tv-nav");
       if (nav) {
         const activeElement = document.activeElement;
@@ -663,29 +673,13 @@ export default function App() {
           event.preventDefault();
           return;
         }
-        if (route.name === "main" && sectionBrowse && !(activeElement instanceof HTMLElement && activeElement.closest(".tv-nav"))) {
+        if (sectionBrowse && !(activeElement instanceof HTMLElement && activeElement.closest(".tv-nav"))) {
           setSectionBrowse(null);
           event.preventDefault();
           return;
         }
-        if (route.name === "main" && browseDetail && !(activeElement instanceof HTMLElement && activeElement.closest(".tv-nav"))) {
+        if (browseDetail && !(activeElement instanceof HTMLElement && activeElement.closest(".tv-nav"))) {
           if (!leaveOpenedCollection()) setBrowseDetail(null);
-          event.preventDefault();
-          return;
-        }
-        if (route.name === "person" || route.name === "boxset" || (route.name === "details" && route.back)) {
-          setRoute(route.back!);
-          event.preventDefault();
-          return;
-        }
-        if ((route.name === "details" || route.name === "series") && route.chainStart) {
-          setRoute(route.chainStart);
-          event.preventDefault();
-          return;
-        }
-        if (route.name !== "main") {
-          setRoute({ name: "main" });
-          focusTopNavigation(activeNav);
           event.preventDefault();
           return;
         }
@@ -710,20 +704,14 @@ export default function App() {
         event.preventDefault();
         return;
       }
-      if (route.name === "person" || route.name === "watch-party") {
-        setRoute(route.back);
-        event.preventDefault();
-      } else if (route.name !== "main") {
-        setRoute({ name: "main" });
-        event.preventDefault();
-      } else if (section !== "home") {
+      if (section !== "home") {
         setSection("home");
         event.preventDefault();
       }
     };
     window.addEventListener("keydown", onBack);
     return () => window.removeEventListener("keydown", onBack);
-  }, [session, route.name, section, browseDetail, sectionBrowse, authRoute, profileError]);
+  }, [session, route, section, browseDetail, sectionBrowse, authRoute, profileError]);
 
   useEffect(() => {
     const onVisibility = () => {
@@ -925,8 +913,8 @@ export default function App() {
     setAuthRoute("server-setup");
   }
 
-  function titleRoute(item: SiloItem, options?: { episode?: SiloItem }): TitleRoute {
-    if (item.Type === "Series") return { name: "series", item, selectedEpisode: options?.episode };
+  function titleRoute(item: SiloItem): TitleRoute {
+    if (item.Type === "Series") return { name: "series", item };
     if (item.Type === "Episode" && item.SeriesId) {
       return {
         name: "series",
@@ -938,10 +926,16 @@ export default function App() {
     return { name: "details", item };
   }
 
-  function openItem(item: SiloItem, options?: { episode?: SiloItem }) {
+  /** `from`: the page the title is opened from, as Back should show it again. */
+  function openItem(item: SiloItem, from: DetailRoute = pageAsLeft(route)) {
     if (item.CollectionCard) { openCollectionCard(item); return; }
     if (item.BoxSet) { openBoxSet(item.BoxSet.id, item.BoxSet.libraryId, item.Name); return; }
-    setRoute(titleRoute(item, options));
+    setRoute({ ...titleRoute(item), back: from.name === "main" ? undefined : from });
+  }
+
+  /** A page being left for another or for the player. The cast card it was entered on belongs to that visit. */
+  function pageAsLeft<T extends DetailRoute>(page: T): T {
+    return "castIndex" in page ? { ...page, castIndex: undefined } : page;
   }
 
   /**
@@ -951,7 +945,7 @@ export default function App() {
    * wherever that title was opened. Picking the starting title again goes back to it.
    */
   function openSimilar(from: TitleRoute, item: SiloItem) {
-    const next = nextInChain<TitleRoute>(from, titleRoute(item));
+    const next = nextInChain<TitleRoute>(pageAsLeft(from), titleRoute(item));
     if (next) setRoute(next);
   }
 
@@ -963,7 +957,7 @@ export default function App() {
     const card = item.CollectionCard;
     if (!card) return;
     // From a title's "Also in" row (#206), Back returns to that title's page.
-    const back = { section, landing: libraryLanding, libraryId: selectedLibraryId, route: route.name === "main" ? undefined : route };
+    const back = { section, landing: libraryLanding, libraryId: selectedLibraryId, route: route.name === "main" ? undefined : pageAsLeft(route) };
     if (card.source === "library") {
       const library = libraries.find(candidate => candidate.id === card.libraryId);
       const target = library ? sectionForLibrary(library) : null;
@@ -998,7 +992,7 @@ export default function App() {
 
   /** A movie box set's page (#171); Back returns to the screen it was opened from. */
   function openBoxSet(boxSetId: string, libraryId: string, title?: string) {
-    setRoute(current => ({ name: "boxset", boxSetId, libraryId, title, back: current }));
+    setRoute(current => ({ name: "boxset", boxSetId, libraryId, title, back: pageAsLeft(current) }));
   }
 
   // Android openHomeSection / openLibrarySection: a library row on a mixed
@@ -1028,7 +1022,7 @@ export default function App() {
 
   function playExtra(trailer: { contentId?: string; title: string }) {
     if (!trailer.contentId) return;
-    setRoute({ name: "player", item: { Id: trailer.contentId, Name: trailer.title, Type: "Extra" }, startPosition: 0 });
+    setRoute({ name: "player", item: { Id: trailer.contentId, Name: trailer.title, Type: "Extra" }, startPosition: 0, back: pageAsLeft(route) });
   }
 
   async function startShuffle(kind: string, id: string | number) {
@@ -1080,9 +1074,10 @@ export default function App() {
   }
 
   function leavePlayer(current: Extract<DetailRoute, { name: "player" }>, shown = current.item, landOn?: SiloItem) {
-    // Played from a box set's page (#171): back to it, read again.
+    // Played from a page (a title, a box set (#171), the lobby): back to it, read again. The
+    // title's own page shows the exit position at once.
     if (current.back && !current.borrowed) {
-      setRoute(current.back);
+      setRoute(current.back.name === "details" && current.back.item.Id === current.item.Id ? { ...current.back, item: shown } : current.back);
       return;
     }
     // A phone profile's title may not be one the TV's profile can open: back to the TV's screen.
@@ -1096,7 +1091,7 @@ export default function App() {
       return;
     }
     setRoute(current.returnTo
-      ? { name: "series", item: current.returnTo.series, selectedEpisode: landOn ?? shown }
+      ? { name: "series", item: current.returnTo.series, selectedEpisode: landOn ?? shown, chainStart: current.returnTo.chainStart, back: current.returnTo.back }
       : { name: "details", item: shown });
   }
 
@@ -1115,6 +1110,7 @@ export default function App() {
 
   function activateProfile(profile: SiloProfile, profileToken?: string) {
     if (!session) return;
+    forgetPlaces();
     const nextSession: Session = {
       ...session,
       profileId: profile.id,
@@ -1281,7 +1277,7 @@ export default function App() {
           if (route.shuffleId && session) void deleteShuffle(session, route.shuffleId).catch(() => undefined);
           publishOwn(applyWatchedState(route.item, true));
           const parentSeries = route.returnTo?.series ?? { Id: route.item.SeriesId ?? "", Name: route.item.SeriesName ?? "Series", Type: "Series" };
-          setRoute({ name: "player", item: next, startPosition: 0, autoAdvanceCount, returnTo: { series: parentSeries, selectedEpisode: next }, borrowed });
+          setRoute({ name: "player", item: next, startPosition: 0, autoAdvanceCount, returnTo: { ...route.returnTo, series: parentSeries, selectedEpisode: next }, borrowed });
         }}
         onBack={(position, exit) => {
           const shown = applyResumeState(route.item, position);
@@ -1319,7 +1315,8 @@ export default function App() {
         session={session}
         personId={route.personId}
         name={route.personName}
-        onOpen={openItem}
+        returnTo={route.place}
+        onOpen={(item, place) => openItem(item, { ...route, place })}
       />
       {overlays}
       </>
@@ -1337,11 +1334,11 @@ export default function App() {
         restoreCastIndex={route.castIndex}
         onOpenPerson={(person, index) => setRoute({ name: "person", personId: person.personId, personName: person.name, back: { ...route, castIndex: index } })}
         onPlayExtra={playExtra}
-        onPlayEpisode={(episode, startPosition, choices) => setRoute({ name: "player", item: episode, startPosition, choices, returnTo: { series: route.item, selectedEpisode: episode } })}
+        onPlayEpisode={(episode, startPosition, choices) => setRoute({ name: "player", item: episode, startPosition, choices, returnTo: { series: route.item, selectedEpisode: episode, chainStart: route.chainStart, back: route.back } })}
         onShuffle={startShuffle}
         onOpenSimilar={item => openSimilar(route, item)}
         onOpenCollection={openItem}
-        onWatchParty={() => setRoute({ name: "watch-party", back: route })}
+        onWatchParty={() => setRoute({ name: "watch-party", back: pageAsLeft(route) })}
       />
       {overlays}
       </>
@@ -1376,11 +1373,11 @@ export default function App() {
         restoreCastIndex={route.castIndex}
         onOpenPerson={(person, index) => setRoute({ name: "person", personId: person.personId, personName: person.name, back: { ...route, castIndex: index } })}
         onPlayExtra={playExtra}
-        onPlay={(startPosition, choices) => setRoute({ name: "player", item: route.item, startPosition, choices, back: route.back ? route : undefined })}
+        onPlay={(startPosition, choices) => setRoute({ name: "player", item: route.item, startPosition, choices, back: pageAsLeft(route) })}
         onOpenSimilar={item => openSimilar(route, item)}
         onOpen={openItem}
         onOpenBoxSet={(boxSetId, libraryId, title) => openBoxSet(boxSetId, libraryId, title)}
-        onWatchParty={() => setRoute({ name: "watch-party", back: route })}
+        onWatchParty={() => setRoute({ name: "watch-party", back: pageAsLeft(route) })}
       />
       {overlays}
       </>
@@ -1514,6 +1511,7 @@ export default function App() {
         username={session.username}
         session={session}
         onSelect={(next, libraryId, landing = "recommended") => {
+          forgetPlaces();
           const nextLibraries = librariesForSection(next, inMenu);
           if (nextLibraries.length) {
             // The tab itself (no library chosen) keeps the open library, else opens the first.
@@ -1530,7 +1528,7 @@ export default function App() {
         }}
         onProfile={() => setSection("settings")}
         onRequests={() => { setSection("requests"); setRoute({ name: "main" }); }}
-        onHistory={() => { setSection("history"); setRoute({ name: "main" }); }}
+        onHistory={() => { forgetPlaces(); setSection("history"); setRoute({ name: "main" }); }}
         onWatchParty={() => setRoute({ name: "watch-party", back: { name: "main" } })}
         onProfiles={() => { setAddingProfile(false); setSection("profiles"); setRoute({ name: "main" }); }}
         onAddProfile={() => { setAddingProfile(true); setSection("profiles"); setRoute({ name: "main" }); }}
