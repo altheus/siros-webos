@@ -161,10 +161,53 @@ describe("a visit", () => {
     const visit = new PickVisit("me", server([movie("a", 90)]));
     await visit.fill(1);
     visit.take();
-    visit.updateCurrent({ ...movie("b"), BackdropUrl: "/other" });
+    visit.updateShown({ ...movie("b"), BackdropUrl: "/other" });
     expect(visit.current?.item.BackdropUrl).toBeUndefined();
-    visit.updateCurrent({ ...movie("a"), BackdropUrl: "/new" });
+    visit.updateShown({ ...movie("a"), BackdropUrl: "/new" });
     expect(visit.current?.item).toMatchObject({ BackdropUrl: "/new", RuntimeMinutes: 90 });
+  });
+
+  it("goes back through its titles and forward again before a new one", async () => {
+    const visit = new PickVisit("me", server(many(4, index => movie(`m${index}`, 90))));
+    await visit.fill(3);
+    expect(visit.previous()).toBe(false);
+    expect([visit.take(), visit.take(), visit.take()].map(entry => entry?.item.Id)).toEqual(["m0", "m1", "m2"]);
+    expect(visit.previous()).toBe(true);
+    expect(visit.previous()).toBe(true);
+    expect(visit.current?.item.Id).toBe("m0");
+    expect(visit.previous()).toBe(false);
+    expect(visit.after?.item.Id).toBe("m1");
+    expect([visit.take(), visit.take(), visit.take(), visit.take()].map(entry => entry?.item.Id)).toEqual(["m1", "m2", "m3", undefined]);
+    visit.putAway();
+    expect(visit.current).toBeUndefined();
+    visit.previous();
+    expect(visit.current?.item.Id).toBe("m3");
+  });
+
+  it("starts new answers with a new title, and goes back to the earlier ones with the answers they were for", async () => {
+    const visit = new PickVisit("me", server([movie("d1"), movie("d2"), movie("c", 90, ["Comedy"])]));
+    await visit.fill(3);
+    visit.take();
+    visit.take();
+    visit.previous();
+    visit.putAway();
+    visit.answers = { length: "any", mood: "Comedy" };
+    expect(visit.take()?.item.Id).toBe("c");
+    visit.previous();
+    expect(visit.current?.item.Id).toBe("d2");
+    expect(visit.current?.answers).toEqual({ length: "any" });
+  });
+
+  it("knows when a title it returns to needs new artwork", async () => {
+    let now = 0;
+    const visit = new PickVisit("me", server([movie("a", 90)]), () => now);
+    await visit.fill(1);
+    visit.take();
+    expect(visit.currentIsStale).toBe(false);
+    now = STALE_MS;
+    expect(visit.currentIsStale).toBe(true);
+    visit.updateShown(movie("a"));
+    expect(visit.currentIsStale).toBe(false);
   });
 
   it("is kept for the profile that started it, until it ends", () => {

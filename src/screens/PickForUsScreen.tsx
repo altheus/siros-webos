@@ -45,12 +45,14 @@ export function PickForUsScreen({ session, onPlay, onOpen, onLeave }: Props) {
   const [retry, setRetry] = useState<(() => void) | null>(null);
   const [notice, setNotice] = useState("");
   const [starting, setStarting] = useState(false);
-  /** The title Play would resume, as its own page would say. */
-  const [resumes, setResumes] = useState("");
+  /** The titles Play would resume, as its own page would say. */
+  const [resumes, setResumes] = useState<ReadonlySet<string>>(() => new Set());
+  /** Previous reached the first title with focus on it: it stays, dimmed, until focus moves on. */
+  const [previousHeld, setPreviousHeld] = useState(false);
   const [failedLogo, setFailedLogo] = useState("");
   const backdrop = useRef<TvBackdropHandle>(null);
   const shell = useRef<HTMLElement>(null);
-  /** This title's artwork and the next one's, loading ahead; held so the browser keeps it. */
+  /** The artwork of this title and the ones either side, loading ahead; held so the browser keeps it. */
   const ahead = useRef<{ url: string; image: HTMLImageElement }[]>([]);
   const fetchedAhead = useRef(new Set<string>());
   const prepared = useRef<{ id: string; start: Promise<TitlePlay | null> } | null>(null);
@@ -91,7 +93,7 @@ export function PickForUsScreen({ session, onPlay, onOpen, onLeave }: Props) {
 
   async function firstTitle(mood: string | undefined) {
     visit.answers = { ...visit.answers, mood };
-    visit.current = undefined;
+    visit.putAway();
     visit.button = "play";
     visit.step = "title";
     await nextTitle();
@@ -100,16 +102,25 @@ export function PickForUsScreen({ session, onPlay, onOpen, onLeave }: Props) {
   async function nextTitle() {
     const token = run.current;
     visit.refreshIfStale();
-    if (!visit.peek()) await visit.fill(1);
+    if (!visit.after) await visit.fill(1);
     if (token !== run.current) return;
-    if (!visit.take()) visit.current = undefined;
+    if (visit.take()) freshen();
+    else visit.putAway();
     // Quietly: a read ahead that fails is tried again when its title is wanted.
     void visit.fill(AHEAD).then(loadAhead).catch(() => undefined);
     loadAhead();
   }
 
+  /** A title read long ago is read again, because its artwork address has run out. */
+  function freshen() {
+    if (!visit.currentIsStale || !visit.current) return;
+    getCatalogItem(session, visit.current.item.Id)
+      .then(fresh => { visit.updateShown(fresh); redraw(); })
+      .catch(() => undefined);
+  }
+
   function loadAhead() {
-    const titles = [visit.current?.item, visit.peek()?.item].filter((title): title is SiloItem => title != null);
+    const titles = [visit.before?.item, visit.current?.item, visit.after?.item].filter((title): title is SiloItem => title != null);
     ahead.current = titles.flatMap(title => [backdropUrl(session, title), mediaLogoUrl(session, title)]).filter(Boolean).map(url => {
       const kept = ahead.current.find(entry => entry.url === url);
       if (kept) return kept;
@@ -127,6 +138,19 @@ export function PickForUsScreen({ session, onPlay, onOpen, onLeave }: Props) {
     void attempt(nextTitle);
   }
 
+  /** The title before, at once, even while another one is being found. */
+  function previousOne() {
+    if (starting || !visit.previous()) return;
+    run.current += 1;
+    visit.button = "previous";
+    setLoading(false);
+    setNotice("");
+    setPreviousHeld(!visit.before);
+    freshen();
+    loadAhead();
+    redraw();
+  }
+
   function goBack() {
     // Something was under way: Back calls it off first, and stays on the question or title it started from.
     const calledOff = starting || visit.step === "length" && (loading || retry != null);
@@ -142,7 +166,7 @@ export function PickForUsScreen({ session, onPlay, onOpen, onLeave }: Props) {
       return;
     }
     visit.step = visit.step === "title" && visit.moods.length ? "mood" : "length";
-    visit.current = undefined;
+    visit.putAway();
     redraw();
   }
 
@@ -161,19 +185,15 @@ export function PickForUsScreen({ session, onPlay, onOpen, onLeave }: Props) {
   }, []);
 
   // Entry: titles start loading behind the first question, and the ones for the moods after them.
-  // Coming back to a title after a long time reads it again, because its artwork address has run out.
   useEffect(() => {
     prewarmPlayback(session);
     checkSpeedBeforePlay(session);
-    const stale = visit.refreshIfStale();
+    visit.refreshIfStale();
     if (visit.step === "title" && !visit.current) {
       void attempt(nextTitle);
     } else if (visit.step === "title" && visit.current) {
-      if (stale) {
-        getCatalogItem(session, visit.current.item.Id)
-          .then(fresh => { visit.updateCurrent(fresh); redraw(); })
-          .catch(() => undefined);
-      }
+      freshen();
+      loadAhead();
       void visit.fill(AHEAD).then(loadAhead).catch(() => undefined);
     } else {
       void visit.start().then(() => visit.fill(21, { length: "any" })).catch(() => undefined);
@@ -184,11 +204,13 @@ export function PickForUsScreen({ session, onPlay, onOpen, onLeave }: Props) {
 
   // The picture. The next title's is usually loaded already and crossfades; while one isn't, the
   // old picture leaves at once rather than staying behind another title's name.
+  const pictured = useRef("");
   const picture = item && view === "title" ? backdropUrl(session, item) : "";
   useEffect(() => {
     const layer = backdrop.current;
     if (!layer) return;
-    if (picture && !fetchedAhead.current.has(picture)) layer.hide();
+    if (picture && pictured.current !== item?.Id && !fetchedAhead.current.has(picture)) layer.hide();
+    pictured.current = item?.Id ?? "";
     layer.show(picture);
   }, [picture]);
 
@@ -203,7 +225,11 @@ export function PickForUsScreen({ session, onPlay, onOpen, onLeave }: Props) {
 
   useEffect(() => {
     if (!item) return;
-    const lookUp = () => { prepare(item).then(start => setResumes(start && start.position > 0 ? item.Id : "")).catch(() => undefined); };
+    const lookUp = () => { prepare(item).then(start => setResumes(known => {
+      const next = new Set(known);
+      if (start && start.position > 0) next.add(item.Id); else next.delete(item.Id);
+      return next;
+    })).catch(() => undefined); };
     const timer = window.setTimeout(lookUp, PREPARE_MS);
     // Back from the player: its stop has landed, so the resume point is read again.
     const unsubscribe = subscribePlaybackSettled(ids => {
@@ -247,7 +273,9 @@ export function PickForUsScreen({ session, onPlay, onOpen, onLeave }: Props) {
     return () => cancelAnimationFrame(frame);
   }, [view]);
 
-  const lengthLabel = visit.answers.length === "any" ? "" : PICK_LENGTHS.find(length => length.id === visit.answers.length)?.label ?? "";
+  // A title gone back to keeps the answers it was suggested for.
+  const answers = current?.answers ?? visit.answers;
+  const lengthLabel = answers.length === "any" ? "" : PICK_LENGTHS.find(length => length.id === answers.length)?.label ?? "";
   const reason = current?.personal ? `Close to what ${session.username || "this profile"} likes` : "";
   const entry = (button: PickButton) => visit.button === button ? "" : undefined;
   const logo = item ? mediaLogoUrl(session, item) : "";
@@ -285,13 +313,13 @@ export function PickForUsScreen({ session, onPlay, onOpen, onLeave }: Props) {
         </div>
       ) : null}
       {view === "none" ? (
-        <NothingLeft shownSome={visit.shownAny()} narrowed={!!(visit.answers.mood || lengthLabel)} onChange={() => { visit.step = "length"; redraw(); }} onLeave={() => { endPickVisit(); onLeave(); }} />
+        <NothingLeft shownSome={visit.shownAny()} narrowed={!!(visit.answers.mood || lengthLabel)} onChange={() => { visit.step = "length"; redraw(); }} onPrevious={visit.before ? previousOne : undefined} onLeave={() => { endPickVisit(); onLeave(); }} />
       ) : null}
       {view === "title" && item ? (
         <>
           <div className="pick-title">
             <div className="pick-copy" key={item.Id}>
-              <p className="pick-why">{[visit.answers.mood ?? "", lengthLabel, reason].filter(Boolean).join(" · ")}</p>
+              <p className="pick-why">{[answers.mood ?? "", lengthLabel, reason].filter(Boolean).join(" · ")}</p>
               {logo && failedLogo !== logo
                 ? <h1 className="pick-heading"><img className="details-logo pick-logo" src={logo} alt={item.Name} onError={() => setFailedLogo(logo)} /></h1>
                 : <h1 className="pick-heading">{item.Name}</h1>}
@@ -299,9 +327,12 @@ export function PickForUsScreen({ session, onPlay, onOpen, onLeave }: Props) {
               {item.Overview ? <p className="pick-overview">{item.Overview}</p> : null}
             </div>
             <div className="pick-actions" data-nav-row="true">
-              <TvButton data-pick-entry={entry("play")} aria-label={`${resumes === item.Id ? "Resume" : "Play"} ${item.Name}`} aria-disabled={starting} onClick={() => void play(item)}><PlayIcon /><span>{starting ? "Starting…" : resumes === item.Id ? "Resume" : "Play"}</span></TvButton>
+              <TvButton data-pick-entry={entry("play")} aria-label={`${resumes.has(item.Id) ? "Resume" : "Play"} ${item.Name}`} aria-disabled={starting} onClick={() => void play(item)}><PlayIcon /><span>{starting ? "Starting…" : resumes.has(item.Id) ? "Resume" : "Play"}</span></TvButton>
               <TvButton className="secondary" data-pick-entry={entry("next")} aria-disabled={loading} onClick={anotherOne}>{loading ? "Finding another…" : "Another one"}</TvButton>
               <TvButton className="secondary" data-pick-entry={entry("more")} aria-label={`More about ${item.Name}`} onClick={() => open(item)}>More about it</TvButton>
+              {visit.before || previousHeld ? (
+                <TvButton className="secondary" data-pick-entry={entry("previous")} aria-disabled={!visit.before} onClick={previousOne} onBlur={() => setPreviousHeld(false)}>Previous</TvButton>
+              ) : null}
             </div>
             <p className="pick-notice" role="status">{notice}</p>
           </div>
@@ -336,7 +367,7 @@ function Question({ title, hint, options, selected, onChoose }: {
   );
 }
 
-function NothingLeft({ shownSome, narrowed, onChange, onLeave }: { shownSome: boolean; narrowed: boolean; onChange: () => void; onLeave: () => void }) {
+function NothingLeft({ shownSome, narrowed, onChange, onPrevious, onLeave }: { shownSome: boolean; narrowed: boolean; onChange: () => void; onPrevious?: () => void; onLeave: () => void }) {
   return (
     <div className="pick-message">
       <h1>{shownSome ? "That's everything for now" : narrowed ? "Nothing fits those answers" : "Nothing to suggest yet"}</h1>
@@ -346,6 +377,7 @@ function NothingLeft({ shownSome, narrowed, onChange, onLeave }: { shownSome: bo
       <div className="pick-actions">
         {narrowed ? <TvButton onClick={onChange}>Change Answers</TvButton> : null}
         <TvButton className={narrowed ? "secondary" : ""} onClick={onLeave}>Done</TvButton>
+        {onPrevious ? <TvButton className="secondary" onClick={onPrevious}>Previous</TvButton> : null}
       </div>
     </div>
   );

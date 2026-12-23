@@ -38,11 +38,15 @@ export type PickedTitle = {
   item: SiloItem;
   /** Chosen for this profile, rather than from a general list. */
   personal: boolean;
+  /** When the server sent it. */
+  readAt: number;
 };
+/** A title that has been on screen, with the answers it was suggested for. */
+export type ShownTitle = PickedTitle & { answers: PickAnswers };
 export type PickPage = { items: SiloItem[]; more: boolean; personal: boolean };
 export type PickReader = (query: { genre?: string; exclude: string[] }) => Promise<PickPage>;
 export type PickStep = "length" | "mood" | "title";
-export type PickButton = "play" | "next" | "more";
+export type PickButton = "play" | "next" | "more" | "previous";
 
 type Card = PickedTitle & {
   /** The genre filters the server returned it for. */
@@ -60,10 +64,12 @@ export class PickVisit {
   answers: PickAnswers = { length: "any" };
   /** The moods offered, as they were when the question was asked. */
   moods: string[] = [];
-  current: PickedTitle | undefined;
   /** The button used last on a title, which Back from its page or the player returns to. */
   button: PickButton = "play";
 
+  /** This visit's titles in the order they were shown, and which is on screen; past the end when none is. */
+  private shown: ShownTitle[] = [];
+  private at = 0;
   private cards = new Map<string, Card>();
   private seen = new Set<string>();
   /** The genre filters ("" for none) the server has no more titles for. */
@@ -109,17 +115,53 @@ export class PickVisit {
   /** The title `take` would show, so its artwork can load ahead. */
   peek(): PickedTitle | undefined {
     const card = this.waiting(this.answers)[0];
-    return card && { item: card.item, personal: card.personal };
+    return card && { item: card.item, personal: card.personal, readAt: card.readAt };
   }
 
-  /** Shows the next title that fits, if one is in hand. */
-  take(): PickedTitle | undefined {
-    const next = this.peek();
-    if (next) {
-      this.seen.add(next.item.Id);
-      this.current = next;
+  /** The title on screen. */
+  get current(): ShownTitle | undefined {
+    return this.shown[this.at];
+  }
+
+  /** The one shown before it, which Previous returns to. */
+  get before(): ShownTitle | undefined {
+    return this.shown[this.at - 1];
+  }
+
+  /** What `take` would show: after going back, the titles already shown again, then a new one. */
+  get after(): PickedTitle | undefined {
+    return this.shown[this.at + 1] ?? this.peek();
+  }
+
+  /** Shows `after`, if there is one in hand. */
+  take(): ShownTitle | undefined {
+    if (this.shown[this.at + 1]) {
+      this.at += 1;
+      return this.current;
     }
-    return next;
+    const next = this.peek();
+    if (!next) return undefined;
+    this.seen.add(next.item.Id);
+    this.shown.push({ ...next, answers: this.answers });
+    this.at = this.shown.length - 1;
+    return this.current;
+  }
+
+  /** Back to the title shown before. False at the first. */
+  previous(): boolean {
+    if (!this.before) return false;
+    this.at -= 1;
+    return true;
+  }
+
+  /** Takes the title off the screen: the next one is new, and Previous leads to the last one shown. */
+  putAway() {
+    this.at = this.shown.length;
+  }
+
+  /** Whether the title on screen was read long enough ago for its artwork address to have run out. */
+  get currentIsStale() {
+    return this.current != null && this.now() - this.current.readAt >= STALE_MS;
   }
 
   /** Reads until `count` titles that fit are waiting, or the server has no more. */
@@ -145,7 +187,7 @@ export class PickVisit {
     for (const item of page.items) {
       const known = this.cards.get(item.Id);
       if (known) { if (key) known.asked.add(key); continue; }
-      this.cards.set(item.Id, { item, personal: page.personal, asked: new Set(key ? [key] : []) });
+      this.cards.set(item.Id, { item, personal: page.personal, readAt: this.now(), asked: new Set(key ? [key] : []) });
     }
     // A page with nothing new would come back the same for ever.
     if (!page.more || !page.items.some(item => !sent.has(item.Id))) this.finished.add(key);
@@ -160,12 +202,13 @@ export class PickVisit {
     return true;
   }
 
-  /** The title on screen, read again: its artwork address may have run out. */
-  updateCurrent(fresh: SiloItem) {
-    if (this.current?.item.Id !== fresh.Id) return;
+  /** A shown title, read again: its artwork address may have run out. */
+  updateShown(fresh: SiloItem) {
+    const at = this.shown.findIndex(entry => entry.item.Id === fresh.Id);
+    if (at < 0) return;
     const { BackdropUrl, PosterUrl, LogoUrl } = fresh;
-    const shown = this.current.item;
-    this.current = { ...this.current, item: { ...shown, BackdropUrl: BackdropUrl ?? shown.BackdropUrl, PosterUrl: PosterUrl ?? shown.PosterUrl, LogoUrl: LogoUrl ?? shown.LogoUrl } };
+    const shown = this.shown[at].item;
+    this.shown[at] = { ...this.shown[at], readAt: this.now(), item: { ...shown, BackdropUrl: BackdropUrl ?? shown.BackdropUrl, PosterUrl: PosterUrl ?? shown.PosterUrl, LogoUrl: LogoUrl ?? shown.LogoUrl } };
   }
 }
 

@@ -6279,7 +6279,9 @@ html[data-poster-size="large"] .rail-track.wide-rail { grid-auto-columns: clamp(
    picture is Home's TvBackdrop, two images that stay mounted and trade places, so moving to the
    next title changes only opacity. The words sit on the buttons, which never move. */
 .pick-screen { position: relative; height: 100vh; overflow: hidden; background: var(--background); color: var(--foreground); }
-.pick-screen .home-hero-backdrop { background: var(--background); background-image: var(--server-accent-glow, none); background-repeat: no-repeat; }
+/* The shell's accent glow (#202), behind the questions too, in the brand blue where no accent is set
+   (glowImage in core/accent.ts). Painted once with the screen: no picture to load, no layer, no motion. */
+.pick-screen .home-hero-backdrop { background-color: var(--background); background-image: var(--server-accent-glow, radial-gradient(1500px 900px at 0 0, rgba(47,84,255,.16), rgba(47,84,255,0) 70%), radial-gradient(1200px 800px at 100% 100vh, rgba(47,84,255,.07), rgba(47,84,255,0) 70%)); background-repeat: no-repeat; }
 .pick-screen .tv-backdrop-image { left: 0; width: 100%; height: 100%; object-position: center 25%; }
 .pick-screen .tv-backdrop-image.shown { transition-duration: 600ms; }
 .pick-screen .tv-backdrop-shade {
