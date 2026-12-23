@@ -135,7 +135,7 @@ export function CalendarScreen({ session, onOpen }: {
               >
                 <span>{date.toLocaleDateString(undefined, { weekday: "short" })}</span>
                 <strong>{date.getDate()}</strong>
-                <small>{count ? `${count} titles` : "—"}</small>
+                <small>{count ? `${count} ${count === 1 ? "title" : "titles"}` : "—"}</small>
               </button>
             );
           })}
