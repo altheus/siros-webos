@@ -48,7 +48,7 @@ import { PauseScreen, usePauseScreen } from "../components/player/PauseScreen";
 import { CastRow, moveInCast } from "../components/player/CastRow";
 import { StartArtwork } from "../components/player/StartArtwork";
 import { startArtFor } from "../core/startArt";
-import { pauseScreenAllowed } from "../core/pauseScreen";
+import { pauseScreenAllowed, pauseScreenKeyActs } from "../core/pauseScreen";
 import { isUnwatchedEpisode } from "../core/episodeSpoilers";
 import { withSwitchedAudio } from "../core/deliveredFormat";
 import { SubtitleSearchDialog } from "../components/SubtitleSearchDialog";
@@ -2645,9 +2645,8 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
         }
         return;
       }
-      // The pause screen (#445): any key brings the controls back and does nothing else, except OK and
-      // Play, which go on below and play.
-      if (pauseShownRef.current && !["Enter", "OK", " "].includes(event.key) && !["play", "playpause"].includes(lgMediaKey(event) ?? "")) {
+      // The pause screen (#445): OK and the media keys go on below; any other key only brings the controls back.
+      if (pauseShownRef.current && !pauseScreenKeyActs(event.key, lgMediaKey(event))) {
         event.preventDefault(); event.stopPropagation();
         revealHud("transport");
         return;

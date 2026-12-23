@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Session, SiloItem } from "../types";
-import { mainCast, PAUSE_DRIFT_EVERY_MS, PAUSE_REST_AFTER_MS, pauseFacts, pauseRest, pauseScreenAllowed, pauseTimeLeft, type PauseScreenState } from "./pauseScreen";
+import { mainCast, pauseScreenKeyActs, PAUSE_DRIFT_EVERY_MS, PAUSE_REST_AFTER_MS, pauseFacts, pauseRest, pauseScreenAllowed, pauseTimeLeft, type PauseScreenState } from "./pauseScreen";
 
 const paused: PauseScreenState = { started: true, paused: true, pausedHere: true, audioOnly: false, controls: false, menu: false, upNext: false, trouble: false, pill: false, seeking: false };
 
@@ -22,6 +22,18 @@ describe("when the pause screen may show (#445)", () => {
     ["during a seek", { seeking: true }]
   ])("never %s", (_name, change) => {
     expect(pauseScreenAllowed({ ...paused, ...change })).toBe(false);
+  });
+});
+
+describe("keys on the pause screen (#445)", () => {
+  it("lets OK and the media keys do what they say", () => {
+    for (const media of ["play", "playpause", "stop", "rewind", "forward"]) expect(pauseScreenKeyActs("", media)).toBe(true);
+    expect(pauseScreenKeyActs("Enter", undefined)).toBe(true);
+  });
+
+  it("only brings the controls back for the rest", () => {
+    for (const key of ["Escape", "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "1"]) expect(pauseScreenKeyActs(key, undefined)).toBe(false);
+    expect(pauseScreenKeyActs("", "pause")).toBe(false);
   });
 });
 
