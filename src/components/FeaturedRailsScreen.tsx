@@ -125,8 +125,9 @@ function FeaturedRails({
     return railIndex >= 0 ? { ...remembered, railIndex } : undefined;
   });
   const restorePending = useRef(Boolean(restore));
+  const [underSplash] = useState(bootSplashUp);
   /** Rows that render their cards, by index. */
-  const [live, setLive] = useState<ReadonlySet<number>>(() => bootSplashUp() ? rowRange(restore?.railIndex ?? 0, 0, LAUNCH_BELOW) : rowRange(restore?.railIndex ?? 0, IDLE_ABOVE, IDLE_BELOW));
+  const [live, setLive] = useState<ReadonlySet<number>>(() => underSplash ? rowRange(restore?.railIndex ?? 0, 0, LAUNCH_BELOW) : rowRange(restore?.railIndex ?? 0, IDLE_ABOVE, IDLE_BELOW));
   const liveTimer = useRef<number | undefined>(undefined);
   useEffect(() => () => window.clearTimeout(liveTimer.current), []);
 
@@ -157,11 +158,14 @@ function FeaturedRails({
   // The splash has gone: build the rows a launch left out, a moment later so a first key press
   // doesn't wait behind them. A press before that builds the rows it needs, as always.
   useEffect(() => {
-    if (!bootSplashUp()) return;
-    return onBootSplashGone(() => {
+    if (!underSplash) return;
+    const catchUp = () => {
       window.clearTimeout(liveTimer.current);
       liveTimer.current = window.setTimeout(() => rowFocused(lastRow.current), LIVE_IDLE_MS);
-    });
+    };
+    // It can go between the first render and this effect.
+    if (!bootSplashUp()) { catchUp(); return; }
+    return onBootSplashGone(catchUp);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
