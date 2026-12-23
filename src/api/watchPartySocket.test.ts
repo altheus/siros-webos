@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Session } from "../types";
+import { apiError } from "./errors";
 
 let ticketResult: () => Promise<unknown>;
 const getRoomMock = vi.fn();
@@ -187,11 +188,11 @@ describe("the room socket", () => {
   });
 
   it("stops when the ticket is refused for good, and retries other failures", async () => {
-    ticketResult = async () => { throw new Error("/watch-together/rooms/r1/ws-ticket: 503 Service Unavailable"); };
+    ticketResult = async () => { throw apiError("/watch-together/rooms/r1/ws-ticket", 503); };
     const events: unknown[] = [];
     const conn = connectRoomSocket(session, proof, (e) => events.push(e));
     await flush();
-    ticketResult = async () => { throw new Error("/watch-together/rooms/r1/ws-ticket: 409 Conflict"); };
+    ticketResult = async () => { throw apiError("/watch-together/rooms/r1/ws-ticket", 409); };
     vi.advanceTimersByTime(1_000);
     await flush();
     expect(events).toEqual([{ type: "refused", status: 409 }]);

@@ -5,6 +5,7 @@ import { focusFromPointer } from "../navigation/pointer";
 import { subscribeWatchState } from "../core/watchState";
 import { noteLaunchStep } from "../core/bootSplash";
 import { HomeHero, warmBackdrop, type HomeHeroHandle } from "./HomeHero";
+import { LoadError } from "./LoadError";
 import { MediaRail } from "./MediaRail";
 import type { HomeRail, Session, SiloItem } from "../types";
 
@@ -14,7 +15,12 @@ type Props = {
   onOpen: (item: SiloItem) => void;
   /** Opens a row's full page; enables the trailing "Explore all" card. */
   onExplore?: (rail: HomeRail) => void;
-  error?: string;
+  /** Why there are no rows, when the load failed: shown with Try Again in place of the page. */
+  error?: unknown;
+  /** What couldn't be loaded, for that message. */
+  errorTitle: string;
+  onRetry: () => void;
+  retrying: boolean;
   emptyTitle: string;
   emptyDescription: string;
   emptyMark?: string;
@@ -76,17 +82,27 @@ function withRows(current: ReadonlySet<number>, rows: Set<number>): ReadonlySet<
   return next ?? current;
 }
 
-export function FeaturedRailsScreen({
+/**
+ * The rows, or why there are none. The two are separate components, so the page starts fresh, with
+ * its remembered card, when a retry brings the rows in; the hero would cover the message (#435).
+ */
+export function FeaturedRailsScreen({ error, errorTitle, onRetry, retrying, ...page }: Props) {
+  if (error && !page.rails.length) {
+    return <main className="content-screen"><LoadError title={errorTitle} cause={error} busy={retrying} onRetry={onRetry} /></main>;
+  }
+  return <FeaturedRails {...page} />;
+}
+
+function FeaturedRails({
   rails,
   session,
   onOpen,
   onExplore,
-  error,
   emptyTitle,
   emptyDescription,
   emptyMark = "S",
   restoreKey
-}: Props) {
+}: Omit<Props, "error" | "errorTitle" | "onRetry" | "retrying">) {
   const heroRef = useRef<HomeHeroHandle>(null);
   const focusedCardRef = useRef<{ element: HTMLElement; railId: string; index: number } | undefined>(undefined);
   const restoredFocusRef = useRef(false);
@@ -392,7 +408,6 @@ export function FeaturedRailsScreen({
           return true;
         }}
       />
-      {error ? <div className="error">{error}</div> : null}
       <div
         ref={railsRef}
         className="home-rails"
@@ -423,7 +438,7 @@ export function FeaturedRailsScreen({
           />
         ))}
         </div>
-        {!displayRails.length && !error ? (
+        {!displayRails.length ? (
           <div className="empty-state">
             <span className="empty-state-mark" aria-hidden="true">{emptyMark}</span>
             <h2>{emptyTitle}</h2>

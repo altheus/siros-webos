@@ -370,7 +370,7 @@ function focusables(selector: string) {
 let waitingNavItem: HTMLElement | null = null;
 
 /** Whether a screen that has loaded may take focus: not from its own controls, nor from a menu item the viewer moved to. */
-function contentMayTakeFocus() {
+export function contentMayTakeFocus() {
   const active = document.activeElement;
   if (!(active instanceof HTMLElement) || active === document.body || !active.isConnected) return true;
   if (!active.closest(".tv-nav")) return false;
@@ -425,6 +425,20 @@ export function attemptFirstContentFocus(remaining: number) {
 export function focusTopNavigation(target?: HTMLElement | null) {
   const navItem = target ?? document.querySelector<HTMLElement>(".tv-nav [data-nav-primary][aria-current='page']");
   if (navItem) focusElement(navItem);
+}
+
+/**
+ * Load more was pressed and its page is in: focus moves on to the first card it added, rather than
+ * being lost with the button. Call it before the cards are drawn; focus on a card stays there.
+ */
+export function focusAddedCards(button: HTMLElement | null) {
+  if (!button?.contains(document.activeElement)) return;
+  const cards = () => document.querySelectorAll<HTMLElement>(".content-screen .library-grid .media-card");
+  const shown = cards().length;
+  requestAnimationFrame(() => {
+    const added = cards()[shown];
+    if (added) focusElement(added);
+  });
 }
 
 export function focusNavigationTarget(element: HTMLElement) {
@@ -1048,7 +1062,8 @@ export function installSpatialNavigation() {
       const screen = current.closest<HTMLElement>(".series-screen");
       const rail = screen?.querySelector<HTMLElement>(".episode-rail");
       const tab = screen?.querySelector<HTMLElement>(".season-tab.active") ?? screen?.querySelector<HTMLElement>(".season-tab");
-      const next = tab ?? rail?.querySelector<HTMLElement>("[data-tv-focusable='true']");
+      // Try Again stands in for the episodes when they couldn't be loaded (#435).
+      const next = tab ?? rail?.querySelector<HTMLElement>("[data-tv-focusable='true']") ?? screen?.querySelector<HTMLElement>(".series-body .load-error button");
       if (next) {
         focusElement(next);
         event.preventDefault();
@@ -1064,7 +1079,7 @@ export function installSpatialNavigation() {
       return;
     }
 
-    if (current.matches(".season-tab") && direction === "up") {
+    if ((current.matches(".season-tab") || current.closest(".series-body .load-error")) && direction === "up") {
       const play = heroEntry(current.closest(".series-screen"));
       if (play) {
         focusElement(play);
