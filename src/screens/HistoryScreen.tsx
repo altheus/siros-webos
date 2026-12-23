@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { getHistoryPage, imageUrl } from "../api/silo";
 import { MediaCard } from "../components/MediaCard";
-import { focusFirstContentCard } from "../navigation/spatial";
+import { forgetPlace, loadToPlace, rememberedPlace, rememberPlace, type CardPlace } from "../core/returnPlace";
+import { useGridEntryFocus } from "../navigation/entryFocus";
 import type { Session, SiloItem } from "../types";
 import { LoadingState } from "../components/LoadingState";
 
@@ -9,6 +10,7 @@ export function HistoryScreen({ session, onOpen }: {
   session: Session;
   onOpen: (item: SiloItem) => void;
 }) {
+  const [returned] = useState(() => rememberedPlace<CardPlace>(session, "history"));
   const [items, setItems] = useState<SiloItem[]>([]);
   const [cursor, setCursor] = useState<string | undefined>();
   const [loading, setLoading] = useState(true);
@@ -19,7 +21,8 @@ export function HistoryScreen({ session, onOpen }: {
 
   useEffect(() => {
     let alive = true;
-    getHistoryPage(session)
+    // Back loads as far as the card that was opened.
+    loadToPlace(next => getHistoryPage(session, next), rememberedPlace<CardPlace>(session, "history"), () => alive)
       .then(page => {
         if (!alive) return;
         setItems(page.items);
@@ -61,11 +64,8 @@ export function HistoryScreen({ session, onOpen }: {
     }
   }, [cursor, loadingMore, session]);
 
-  useEffect(() => {
-    if (loading) return;
-    const frame = requestAnimationFrame(focusFirstContentCard);
-    return () => cancelAnimationFrame(frame);
-  }, [loading, items]);
+  const cardIds = useMemo(() => items.map(item => item.Id), [items]);
+  useGridEntryFocus(loading, cardIds, returned, () => forgetPlace("history"));
 
   useEffect(() => {
     if (!cursor || loading || error) return;
@@ -83,7 +83,7 @@ export function HistoryScreen({ session, onOpen }: {
       {error ? <div className="error">{error}</div> : null}
       {loading ? <LoadingState label="Loading watch history" /> : items.length ? (
         <div className="library-grid">
-          {items.map(item => <MediaCard key={item.Id} session={session} item={item} image={imageUrl(session, item)} onOpen={() => onOpen(item)} />)}
+          {items.map((item, index) => <MediaCard key={item.Id} session={session} item={item} image={imageUrl(session, item)} onOpen={() => { rememberPlace<CardPlace>(session, "history", { id: item.Id, index }); onOpen(item); }} />)}
         </div>
       ) : !error ? <div className="empty-state"><h2>No watch history yet</h2><p>Titles you watch will appear here.</p></div> : null}
       {cursor ? <div className="history-load-more" ref={sentinel} aria-live="polite">
