@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { errorText } from "../api/errors";
 import { TvButton } from "../components/TvButton";
 import { createPhoneSetup, phoneSetupCopy, type PhoneSetup, type PhoneSetupView } from "../core/phoneSetup";
 import { getDeviceId } from "../platform/device";
@@ -57,7 +58,7 @@ export function PhoneSetupScreen({
       if (alive) timer = window.setTimeout(tick, 1000);
     };
     startPairing("LG webOS TV", getDeviceId()).then(tick, (cause) => {
-      if (alive) setError(cause instanceof Error ? cause.message : "Couldn't start phone pairing.");
+      if (alive) setError(errorText(cause, "Couldn't start phone pairing."));
     });
     return () => {
       alive = false;

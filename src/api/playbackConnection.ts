@@ -1,5 +1,6 @@
 import { getDeviceId } from "../platform/device";
 import type { Session } from "../types";
+import { responseError } from "./errors";
 import { ensureAccessToken, refreshSession, v2Url } from "./silo";
 import { summariesSettled } from "./playback";
 
@@ -49,7 +50,7 @@ export async function getPlaybackConnection(session: Session): Promise<PlaybackC
   // The ending plan's summary can change what the server holds for this connection (#317).
   await summariesSettled();
   const response = await exchange(session, "/playback/connection", {});
-  if (!response.ok) throw new Error(`playback/connection: ${response.status}`);
+  if (!response.ok) throw await responseError("/playback/connection", response);
   const connection = await response.json() as PlaybackConnection;
   for (const listener of connectionListeners) {
     try { listener(session, connection); } catch { /* a listener never fails the read */ }
@@ -59,7 +60,7 @@ export async function getPlaybackConnection(session: Session): Promise<PlaybackC
 
 export async function resetLearnedLimit(session: Session): Promise<void> {
   const response = await exchange(session, "/playback/connection/learned-limit", { method: "DELETE" });
-  if (!response.ok && response.status !== 204) throw new Error(`learned-limit: ${response.status}`);
+  if (!response.ok && response.status !== 204) throw await responseError("/playback/connection/learned-limit", response);
 }
 
 const PROBE_BYTES = 16_000_000;
@@ -81,7 +82,7 @@ export async function runSpeedTest(session: Session, manual = true, control?: Sp
   const started = performance.now();
   if (control) control.started = started;
   const response = await exchange(session, `/playback/bandwidth-probe?size=${PROBE_BYTES}`, {});
-  if (!response.ok || !response.body) throw new Error(`bandwidth-probe: ${response.status}`);
+  if (!response.ok || !response.body) throw await responseError("/playback/bandwidth-probe", response);
   const reader = response.body.getReader();
   let bytes = 0;
   const timer = setTimeout(() => { void reader.cancel().catch(() => {}); }, PROBE_MAX_MS);

@@ -12,15 +12,9 @@
  * TokenManager.sessionExpired (a refused refresh token signs the viewer out).
  */
 
-export const NETWORK_ERROR_MESSAGE = "Can't reach the server. Check this TV's network connection.";
+import { NetworkError } from "./errors";
 
-/** A request got no answer at all. Its message is fit to show to a viewer. */
-export class NetworkError extends Error {
-  constructor() {
-    super(NETWORK_ERROR_MESSAGE);
-    this.name = "NetworkError";
-  }
-}
+export { NETWORK_ERROR_MESSAGE, NetworkError } from "./errors";
 
 export type ConnectionStatus = "reachable" | "unreachable";
 
@@ -40,6 +34,8 @@ let lastBlipReload = 0;
 let probing: Promise<boolean> | null = null;
 let timer: number | undefined;
 let holds = 0;
+/** Failed loads that try again by themselves (components/LoadError). */
+let selfRetrying = 0;
 let installed = false;
 const statusListeners = new Set<Listener>();
 const reloadListeners = new Set<Listener>();
@@ -113,7 +109,7 @@ export function checkConnection(): Promise<boolean> {
     }
     setStatus("reachable");
     const now = Date.now();
-    const reload = readFailed && (wasUnreachable || now - lastBlipReload > BLIP_RELOAD_INTERVAL_MS);
+    const reload = readFailed && (wasUnreachable || !selfRetrying && now - lastBlipReload > BLIP_RELOAD_INTERVAL_MS);
     readFailed = false;
     if (reload) {
       if (!wasUnreachable) lastBlipReload = now;
@@ -144,11 +140,26 @@ export async function serverFetch(serverUrl: string, url: string, init?: Request
   } catch (cause) {
     if (cause instanceof DOMException && cause.name === "AbortError") throw cause;
     noteRequestFailed(serverUrl, read);
+    console.warn("[Hopper] no answer from the server", { path: url.replace(/^https?:\/\/[^/]+/i, "").replace(/\?.*$/, "") });
     throw new NetworkError();
   }
   // A proxy in front of a server that is down answers for it with one of these.
   if (response.status === 502 || response.status === 503 || response.status === 504) noteRequestFailed(serverUrl, read);
   return response;
+}
+
+/**
+ * While something retries its own failed load, that load failing again must not reload the whole
+ * screen, which would move focus every time (#435). A server that was away still reloads it.
+ */
+export function holdBlipReload(): () => void {
+  selfRetrying++;
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    selfRetrying--;
+  };
 }
 
 /** For code that loads from the server by other means (the video player) and saw the network fail. */
