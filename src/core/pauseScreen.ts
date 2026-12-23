@@ -60,6 +60,15 @@ export function pauseTimeLeft(position: number, duration: number, now: Date): st
   return `${left} · Ends ${new Date(now.getTime() + seconds * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`;
 }
 
+/**
+ * Whether a key goes on to do its own work while the pause screen shows: OK, and the media keys, which
+ * do what they say (LG's checklist). Every other key only brings the controls back, and so does Pause,
+ * as the title is paused already.
+ */
+export function pauseScreenKeyActs(key: string, mediaKey: string | undefined): boolean {
+  return key === "Enter" || key === "OK" || key === " " || (mediaKey != null && mediaKey !== "pause");
+}
+
 const MAIN_CAST = 4;
 /** The first few people in the cast, which the server lists in billing order. */
 export function mainCast(cast: Array<{ name: string }>): string[] {

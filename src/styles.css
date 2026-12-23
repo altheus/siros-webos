@@ -1525,8 +1525,9 @@ textarea:hover:not(:focus) {
 .player-scrim {
   position: absolute;
   left: 0; right: 0; bottom: 0;
-  height: 540px;
-  background: linear-gradient(to bottom, rgba(0,0,0,0) 0%, rgba(0,0,0,.55) 56%, rgba(0,0,0,.86) 100%);
+  /* Dark enough from the series' name down for 4.5:1 over a white picture, and gone soon above it. */
+  height: 620px;
+  background: linear-gradient(to bottom, rgba(0,0,0,0) 0%, rgba(0,0,0,.2) 14%, rgba(0,0,0,.52) 29%, rgba(0,0,0,.79) 43%, rgba(0,0,0,.83) 62%, rgba(0,0,0,.88) 100%);
   pointer-events: none;
 }
 .player-overlay-block {
@@ -1541,7 +1542,7 @@ textarea:hover:not(:focus) {
   font-weight: 600;
   letter-spacing: .14em;
   text-transform: uppercase;
-  color: rgba(237,237,237,.60);
+  color: rgba(237,237,237,.72);
 }
 .player-title-text {
   overflow: hidden;
@@ -1564,7 +1565,7 @@ textarea:hover:not(:focus) {
   font-size: 25.8px;
   font-weight: 500;
   letter-spacing: 0;
-  color: rgba(237,237,237,.60);
+  color: rgba(237,237,237,.72);
   font-variant-numeric: tabular-nums;
 }
 /* What Silo delivers (#447), at the end of the title's line: "4K · Dolby Vision · Dolby 5.1". */
@@ -1663,7 +1664,7 @@ textarea:hover:not(:focus) {
   font-variant-numeric: tabular-nums;
   color: #EDEDED;
 }
-.scrub-clocks span:last-child { color: rgba(237,237,237,.60); }
+.scrub-clocks span:last-child { color: rgba(237,237,237,.72); }
 
 /* Preview card + auto-seek chip float above the puck. */
 .player-scrubber { position: relative; }
@@ -2074,6 +2075,19 @@ textarea:hover:not(:focus) {
 .player-hud-readonly { display: flex; min-height: 68px; align-items: center; justify-content: space-between; gap: 20px; padding: 0 20px; border-radius: 20px; }
 .player-hud-readonly span { color: rgba(237,237,237,.60); font-size: 24.08px; }
 .player-hud-readonly strong { max-width: 64%; overflow: hidden; font-size: 24.08px; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
+/* Info: the title's cast (#453). The title page's row at the player's sizes, which no setting scales. */
+.player-cast { margin-top: 36px; }
+.player-cast .player-hud-eyebrow { margin-bottom: 4px; }
+.player-cast-track.detail-cast-track { gap: 20px; margin: 0; padding: 14px 20px 6px; }
+.player-cast .detail-cast-card { width: 184px; color: inherit; outline: none; }
+.player-cast .detail-cast-photo { width: 124px; height: 124px; margin-bottom: 14px; background: rgba(255,255,255,.08); font-size: 44px; }
+.player-cast .detail-cast-card strong { font-size: 22.36px; line-height: 28px; font-weight: 600; }
+.player-cast .detail-cast-card small { margin-top: 2px; color: rgba(237,237,237,.60); font-size: 20.64px; line-height: 26px; }
+.player-cast .detail-cast-card:focus .detail-cast-photo { box-shadow: 0 0 0 4px #EDEDED; }
+.player-cast .detail-cast-card:focus small { color: rgba(237,237,237,.86); }
+
+/* Info: what the file had where Silo changed it, under the rows for what it sends (#447). */
+.player-hud-columns .player-delivered-from { margin: -8px 20px 14px; text-align: right; font-size: 22.36px; line-height: 28px; }
 /* Stats: why the title plays this way (#447). */
 .player-delivery-why { margin: 20px 20px 0; padding-top: 20px; border-top: 2px solid rgba(255,255,255,.08); }
 .player-hud-columns .player-delivery-why p { margin: 0 0 10px; color: rgba(237,237,237,.75); line-height: 32px; }
@@ -6496,13 +6510,12 @@ html[data-poster-size="large"] .wide-rail .media-card:focus { transform: scale(1
 /* The player over an HDR picture (#445), `.player-hdr` while HDR10, HLG or Dolby Vision is on screen.
    The TV shows the page's white at HDR brightness, which glares in a dark room, so the pure whites of
    the text, the focus fill and the progress line come down to #BDBDBD and the dimmer text to #A8A8A8.
-   Not lower: grey controls have been called unreadable in other apps. The gradient under the controls
-   is darker too, so every line keeps 4.5:1 even over a white picture. Focus is still a light fill with
+   Not lower: grey controls have been called unreadable in other apps, and every line keeps 4.5:1 over
+   the gradient even on a white picture. Focus is still a light fill with
    dark text against dark buttons. Colours only: a filter or opacity over the video would cost a layer. */
 .player-hdr { color: #BDBDBD; }
 /* The Watch Party lobby is a page of its own over the player. */
 .player-hdr .party-over-player { color: var(--foreground); }
-.player-hdr .player-scrim { height: 720px; background: linear-gradient(to bottom, rgba(0,0,0,0) 0%, rgba(0,0,0,.34) 24%, rgba(0,0,0,.66) 42%, rgba(0,0,0,.79) 52%, rgba(0,0,0,.9) 100%); }
 .player-hdr .player-title-text,
 .player-hdr .scrub-clocks,
 .player-hdr .scrub-preview-time,
@@ -6552,4 +6565,5 @@ html[data-poster-size="large"] .wide-rail .media-card:focus { transform: scale(1
 .player-hdr .skip-pill-capsule:focus .skip-pill-fill { background: rgba(255,255,255,.24); }
 .player-hdr .buffering-pill-button.primary { color: #BDBDBD; }
 .player-hdr .buffering-pill-button:focus { border-color: #BDBDBD; background: #BDBDBD; color: #000; }
+.player-hdr .player-cast .detail-cast-card:focus .detail-cast-photo { box-shadow: 0 0 0 4px #BDBDBD; }
 .player-hdr .player-on-deck-card:focus .player-on-deck-art { box-shadow: 0 0 0 3px #BDBDBD, 0 10px 24px rgba(0,0,0,.46); }

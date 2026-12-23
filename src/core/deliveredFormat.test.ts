@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { PlaybackPlan } from "../api/playback";
-import { audioHandling, deliveredLine, deliveryReasons, withSwitchedAudio } from "./deliveredFormat";
+import { audioHandling, convertedFrom, deliveredLine, deliveryReasons, withSwitchedAudio } from "./deliveredFormat";
 
 const plan = (fields: Partial<PlaybackPlan>) => ({ delivery: "original_http", ...fields }) as PlaybackPlan;
 const uhd = { width: 3840, height: 2160 };
@@ -31,6 +31,20 @@ describe("the now-playing line (#447)", () => {
     const recipe = { ...uhd, audio_codec: "eac3", audio_channels: 6, audio_layout: "5.1 joc" };
     expect(deliveredLine(plan({ effective_recipe: recipe }))).toBe("4K · Dolby 5.1");
     expect(deliveredLine(plan({ effective_recipe: recipe, claims: { audio: { codec: "eac3", atmos_preserved: true } } }))).toBe("4K · Dolby Atmos");
+  });
+
+  it("says what the file had only where that differs", () => {
+    const source = { ...uhd, dynamic_range: "hdr10", audio_codec: "dts", audio_channels: 6 };
+    const sent = { ...uhd, dynamic_range: "hdr10", audio_codec: "aac", audio_channels: 6 };
+    expect(convertedFrom(plan({ source, effective_recipe: sent }))).toBe("DTS 5.1");
+    expect(convertedFrom(plan({ source, effective_recipe: { ...sent, width: 1280, height: 720, dynamic_range: "sdr" } }))).toBe("4K · HDR10 · DTS 5.1");
+    expect(convertedFrom(plan({ source, effective_recipe: source, claims: { video: { hdr10: true } } }))).toBe("");
+    expect(convertedFrom(plan({ effective_recipe: sent }))).toBe("");
+    // A file played as it is: Atmos or a missing size is no conversion.
+    const atmos = { ...uhd, dynamic_range: "dolby_vision", audio_codec: "eac3", audio_channels: 6 };
+    expect(convertedFrom(plan({ source: atmos, effective_recipe: atmos, claims: { video: { dolby_vision: true }, audio: { atmos_preserved: true } } }))).toBe("");
+    expect(convertedFrom(plan({ source: { dynamic_range: "dolby_vision" }, effective_recipe: atmos }))).toBe("");
+    expect(convertedFrom(withSwitchedAudio(plan({ source, effective_recipe: source }), { codec: "ac3", channels: 2 }))).toBe("");
   });
 
   it("says nothing it wasn't told", () => {

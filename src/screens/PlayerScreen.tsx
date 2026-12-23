@@ -19,7 +19,7 @@ import { WatchPartyOverPlayer } from "./WatchPartyScreen";
 import { IDLE_OBSERVATION, roomTransportAuthorized, type RoomPlayerObservation } from "../core/roomPlaybackBinding";
 import { currentParty, requestSourceFallback } from "../core/watchParty";
 import type { RoomSnapshot } from "../api/watchParty";
-import { audioChoiceLabel } from "../components/PlaybackOptions";
+import { audioChoiceLabel, audioTrackName } from "../components/PlaybackOptions";
 import { classifyPlaybackFailure, recoveryStep } from "./playbackFailure";
 import { playerErrorCode, playerErrorText } from "./playerError";
 import { currentAudioTrack, isAudioOnly, nowPlayingByline } from "./playerAudio";
@@ -45,11 +45,12 @@ import { allowNativeHls, tvPlaysHls } from "../platform/nativeHls";
 import { refreshSoundOutput, soundOutput } from "../platform/soundOutput";
 import { BUFFERING_COPY, usePlayerBufferingQuality } from "./playerBufferingQuality";
 import { bufferingQualityModeFrom, DEFAULT_BUFFERING_QUALITY_MODE, PROMPT_SECONDS, type BufferingQualityReplan } from "../core/bufferingQuality";
-import { AudioHandlingRow, DeliveredLine, DeliveryReasons } from "../components/player/DeliveredLine";
+import { AudioHandlingRow, DeliveredLine, DeliveredRows, DeliveryReasons } from "../components/player/DeliveredLine";
 import { PauseScreen, usePauseScreen } from "../components/player/PauseScreen";
+import { CastRow, moveInCast } from "../components/player/CastRow";
 import { StartArtwork } from "../components/player/StartArtwork";
 import { startArtFor } from "../core/startArt";
-import { pauseScreenAllowed } from "../core/pauseScreen";
+import { pauseScreenAllowed, pauseScreenKeyActs } from "../core/pauseScreen";
 import { isUnwatchedEpisode } from "../core/episodeSpoilers";
 import { withSwitchedAudio } from "../core/deliveredFormat";
 import { NoNextEpisode } from "../components/NoNextEpisode";
@@ -2237,7 +2238,8 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
   function focusHudEntry(tab = hudTab, selector?: string) {
     requestAnimationFrame(() => {
       const pane = document.querySelector<HTMLElement>(`[data-hud-pane="${tab}"]`);
-      // A view with no rows (Info) takes focus itself, so Back and the arrows still reach the menu.
+      // Info takes focus itself, so it opens on its text whether or not its cast is there yet (#453).
+      if (tab === "Info") { pane?.focus(); return; }
       ((selector ? pane?.querySelector<HTMLElement>(selector) : null) ?? pane?.querySelector<HTMLElement>("[data-tv-focusable='true']:not([disabled])") ?? pane)?.focus();
     });
   }
@@ -2669,9 +2671,8 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
         }
         return;
       }
-      // The pause screen (#445): any key brings the controls back and does nothing else, except OK and
-      // Play, which go on below and play.
-      if (pauseShownRef.current && !["Enter", "OK", " "].includes(event.key) && !["play", "playpause"].includes(lgMediaKey(event) ?? "")) {
+      // The pause screen (#445): OK and the media keys go on below; any other key only brings the controls back.
+      if (pauseShownRef.current && !pauseScreenKeyActs(event.key, lgMediaKey(event))) {
         event.preventDefault(); event.stopPropagation();
         revealHud("transport");
         return;
@@ -2788,6 +2789,10 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
           const rows = Array.from(document.querySelectorAll<HTMLElement>(".player-hud-picker [data-tv-focusable='true']"));
           const index = rows.indexOf(document.activeElement as HTMLElement);
           rows[event.key === "ArrowDown" ? index + 1 : index - 1]?.focus();
+          return;
+        }
+        if (snapshot.hudTab === "Info" && event.key.startsWith("Arrow") && moveInCast(event.key, event.repeat)) {
+          event.preventDefault(); event.stopPropagation();
           return;
         }
         if (event.key === "ArrowUp" || event.key === "ArrowDown") {
@@ -3281,7 +3286,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
   const pauseShown = usePauseScreen(pauseAllowed);
   pauseShownRef.current = pauseShown;
   // Hidden until the profile's settings are in: an overview that shows and then goes has been read.
-  const pauseOverviewHidden = item.Type === "Episode" && (!playerSettingsLoaded || (hideUnwatchedOverview && isUnwatchedEpisode(item)));
+  const overviewHidden = item.Type === "Episode" && (!playerSettingsLoaded || (hideUnwatchedOverview && isUnwatchedEpisode(item)));
 
   return <main className={subtitleRange === "sdr" ? "player-shell" : "player-shell player-hdr"} data-pause-screen={pauseShown || undefined} onMouseMove={event => notePointerMove(event.clientX, event.clientY)}>
     {subtitleCss ? <style>{subtitleCss}</style> : null}
@@ -3343,7 +3348,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     {audioOnly ? null : <StartArtwork art={startArt} name={seriesLine || (detail?.title ?? item.Name)} line={titleLine} started={started} quiet={connectionLost || failure != null} />}
     <PauseScreen allowed={pauseAllowed} shown={pauseShown} session={session} item={item} seriesId={item.SeriesId ?? detail?.series_id}
       name={seriesLine || (detail?.title ?? item.Name)} episodeLine={titleLine}
-      overview={pauseOverviewHidden ? undefined : detail?.overview || item.Overview} position={position} duration={duration} />
+      overview={overviewHidden ? undefined : detail?.overview || item.Overview} position={position} duration={duration} />
 
     <div className={`player-chrome ${hud && (started || startTouched || audioOnly) ? "visible" : ""}`}>
       <div className="player-scrim" />
@@ -3510,22 +3515,21 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
       audioSources={audioTracks.map((track, i): AiSource => ({ label: audioTrackDescription(track, i), index: track.index ?? i, language: track.language ?? "" }))} /> : null}
     {panel ? <section className="player-options" data-modal="true" aria-label={panel === "audio" ? "Audio" : panel === "subtitles" ? "Subtitles" : panel === "info" ? "Info" : "Playback"}>
       <div className="player-hud-card" data-hud-pane={hudTab} tabIndex={-1}>
-        {hudTab === "Info" ? <div className="player-hud-columns">
+        {hudTab === "Info" ? <><div className="player-hud-columns">
           <div><div className="player-hud-eyebrow">Title</div>
             {seriesLine ? <small className="player-hud-episode">{seriesLine}</small> : null}
             <h2>{detail?.title ?? item.Name}</h2>
             {episodeCode ? <p className="player-hud-code">{episodeCode}</p> : null}
             {item.ProductionYear || duration > 0 ? <p>{[item.ProductionYear ? String(item.ProductionYear) : "", duration > 0 ? runtimeLabel(duration) : ""].filter(Boolean).join("  ·  ")}</p> : null}
-            {detail?.overview || item.Overview ? <p className="player-hud-overview">{detail?.overview || item.Overview}</p> : null}
+            {!overviewHidden && (detail?.overview || item.Overview) ? <p className="player-hud-overview">{detail?.overview || item.Overview}</p> : null}
           </div>
           <div><div className="player-hud-eyebrow">Now Playing</div>
-            {playingFile?.codec_video ? <div className="player-hud-readonly"><span>Video</span><strong>{[playingFile.resolution, playingFile.codec_video.toUpperCase()].filter(Boolean).join(" ")}</strong></div> : null}
-            {selectedAudioTrack ? <div className="player-hud-readonly"><span>Audio</span><strong>{audioTrackDescription(selectedAudioTrack, audioTracks.indexOf(selectedAudioTrack))}</strong></div> : null}
+            <DeliveredRows plan={plan} audioName={selectedAudioTrack ? audioTrackName(selectedAudioTrack, audioTracks.indexOf(selectedAudioTrack)) : ""} />
             <div className="player-hud-readonly"><span>Subtitles</span><strong>{subtitleValue}</strong></div>
             {plan ? <div className="player-hud-readonly"><span>Playback</span><strong>{isDirectPlay(plan) ? "Direct play" : plan.delivery ? plan.delivery.replace(/_/g, " ") : "—"}</strong></div> : null}
             {currentChapterTitle ? <div className="player-hud-readonly"><span>Chapter</span><strong>{currentChapterTitle}</strong></div> : null}
           </div>
-        </div> : null}
+        </div><CastRow session={session} item={item} seriesId={item.SeriesId ?? detail?.series_id} /></> : null}
         {hudTab === "Stats" ? <div className="player-hud-columns">
           <div><div className="player-hud-eyebrow">Delivery</div>
             <div className="player-hud-readonly"><span>Route</span><strong>{plan?.delivery || "—"}</strong></div>
