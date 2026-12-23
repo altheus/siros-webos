@@ -87,11 +87,14 @@ function readProblem(body: string): { code?: string; detail?: string } {
   if (!problem || typeof problem !== "object") return {};
   const nested = problem.error && typeof problem.error === "object" ? problem.error as { code?: unknown; message?: unknown } : undefined;
   const type = text(problem.type);
+  const detail = text(problem.detail);
+  const field = text(Array.isArray(problem.errors) ? problem.errors[0]?.detail : undefined);
   return {
     // The last segment of the problem's type; "about:blank" names none.
     code: (type && type !== "about:blank" ? type.split(/[/#]/).pop() : undefined) || text(problem.code) || text(nested?.code),
-    detail: text(problem.message) ?? text(nested?.message) ?? text(problem.error) ?? text(problem.detail)
-      ?? text(Array.isArray(problem.errors) ? problem.errors[0]?.detail : undefined)
+    detail: text(problem.message) ?? text(nested?.message) ?? text(problem.error)
+      // "The request did not pass validation; see errors." says nothing: the first of them does.
+      ?? (detail && !(field && /\bsee errors\b/i.test(detail)) ? detail : field)
   };
 }
 
