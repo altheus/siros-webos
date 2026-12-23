@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { IN_PLACE_RULES, NEW_STREAM_RULE, skipLanded, SkipWatch, type SkipOutcome, type SkipSample } from "./skipWatch";
+import { IN_PLACE_RULES, NEW_STREAM_RULE, skipLanded, SkipWatch, type SkipOutcome, type SkipSample, bufferedEndAt } from "./skipWatch";
 
 /** Samples every 250 ms until there is an outcome or `seconds` have passed. */
 function run(seconds: number, at: (second: number) => Partial<SkipSample>, watch = new SkipWatch(NEW_STREAM_RULE, 0)): SkipOutcome | null {
@@ -63,5 +63,22 @@ describe("a skip in place", () => {
   });
   it("doesn't judge a small correction", () => {
     expect(skipLanded(20, 20.8, 19)).toBe(true);
+  });
+});
+
+describe("bufferedEndAt", () => {
+  const ranges = (...list: [number, number][]) => ({ length: list.length, start: (i: number) => list[i][0], end: (i: number) => list[i][1] });
+
+  it("takes the range at the position, not one left further on by a seek back", () => {
+    expect(bufferedEndAt(ranges([10, 12], [80, 100]), 10)).toBe(12);
+  });
+
+  it("has nothing when the position is in no range", () => {
+    expect(bufferedEndAt(ranges([80, 100]), 10)).toBeNull();
+    expect(bufferedEndAt(ranges(), 0)).toBeNull();
+  });
+
+  it("allows for a range that starts a hair after the position", () => {
+    expect(bufferedEndAt(ranges([10.04, 20]), 10)).toBe(20);
   });
 });

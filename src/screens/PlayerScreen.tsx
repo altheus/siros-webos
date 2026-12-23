@@ -10,7 +10,7 @@ import { frameRateLabel, nextCadence, NO_CADENCE, type Cadence } from "../core/f
 import { playerBack } from "../core/playerBack";
 import { nextSeekStep, type SeekStep } from "../core/seekLanding";
 import { decideSeek, mountedFileRange, mountedStreamRange } from "../core/seekPolicy";
-import { IN_PLACE_RULES, NEW_STREAM_RULE, skipLanded, SkipWatch } from "../core/skipWatch";
+import { bufferedEndAt, IN_PLACE_RULES, NEW_STREAM_RULE, skipLanded, SkipWatch } from "../core/skipWatch";
 import { allowDirectPlay, invalidateWatchDetail, pinMediaFile, PlaybackRefused, serverPlaybackFeatures, isAudioOnlyFile, pickedQualityCap, pickedQualityOf, startCapKbps, type PickedQuality, recoveryFeatureOn, planSummaryDiagnostics, reportPlanSummary, type ReportedPlan, degradationCodes, elementAudioTrack, playingFileId, playingVersion, syncProgress, isDirectPlay, allowDolbyAudio, playbackServerEnd, playbackServerEndNotice, setBufferingQualityMode, selectPlaybackVersion, getMarkers, isDolbyAudio, getTrickplay, getWatchDetail, prefetchWatchDetail, playbackUrl, replanPlaybackV3, reportProgress, saveAudioPreference, startPlaybackV3, startQuality, stopPlayback, stopPlaybackKeepalive, type AudioTrack, type FileMarkers, subtitleUnplayable, type PlaybackChoices, type PlaybackFailure, type PlaybackPlan, type Quality, type SubtitleInventory, type Trickplay, type WatchDetail } from "../api/playback";
 import { autoSubtitleIndex, saveSubtitlePreference, subtitlePreferencesReady } from "../api/subtitlePreference";
 import { refusedForSubtitle } from "../core/autoSubtitle";
@@ -1496,7 +1496,11 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
           onFailed?.();
           if (serverEnded.current(reason)) return;
           // After a skip in place the old stream stands still: start it again, rather than leave it.
-          if (afterInPlace && generation === seekGeneration.current) { restartSkipRef.current(target, "no new stream"); return; }
+          // Not once the viewer has left, or another plan (a track or quality pick) has replaced it.
+          if (afterInPlace && generation === seekGeneration.current) {
+            if (!unmounted.current && stateRef.current === active) restartSkipRef.current(target, "no new stream");
+            return;
+          }
           if (generation === seekGeneration.current) {
             clientDiagnostic("seek failed", { code: playerErrorCode(reason), reason: String(reason) });
             setPassingError(playerErrorText("seek", reason));
@@ -2500,7 +2504,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     if (skip.metadataAt == null && !awaitingStart.current) skip.metadataAt = now;
     const room = partyRef.current ? currentParty()?.room : null;
     const partyHolds = partyRef.current != null && !(room?.playbackState === "playing" && !room.isPaused);
-    const bufferedEnd = video.buffered.length ? video.buffered.end(video.buffered.length - 1) : null;
+    const bufferedEnd = bufferedEndAt(video.buffered, video.currentTime);
     const outcome = skip.watch.sample({
       nowMs: now,
       currentTime: video.currentTime,
