@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
 import { connectionStatus, holdBlipReload, subscribeConnection } from "../api/connection";
 import { ApiError, errorReason, mayPass } from "../api/errors";
-import { focusFirstContentCard } from "../navigation/spatial";
+import { contentMayTakeFocus, focusFirstContentCard } from "../navigation/spatial";
 import { TvButton } from "./TvButton";
 
 const FIRST_RETRY_MS = 2_000;
@@ -45,10 +45,8 @@ export function LoadError({ title, cause, onRetry, busy = false, placesFocus = f
   // Focus goes to Try Again unless the viewer is somewhere else on the screen or in the top menu.
   useEffect(() => {
     const frame = requestAnimationFrame(() => {
-      const active = document.activeElement;
-      const free = !active || active === document.body || active.matches(".tv-nav [data-nav-primary][aria-current='page']");
       // The connection-lost dialog takes focus back at once, and hands it here when it closes.
-      if (free || active.closest(".connection-lost-scrim")) button.current?.querySelector("button")?.focus({ preventScroll: true });
+      if (contentMayTakeFocus() || document.activeElement?.closest(".connection-lost-scrim")) button.current?.querySelector("button")?.focus({ preventScroll: true });
     });
     return () => cancelAnimationFrame(frame);
   }, []);

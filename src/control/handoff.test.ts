@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { DeviceLoginPoll } from "../api/deviceLogin";
 import type { Session } from "../types";
-import { END_AFTER_PLAYER_MS, HandoffManager, LAUNCH_TIMEOUT_MS, type HandoffApi } from "./handoff";
+import { END_AFTER_PLAYER_MS, HandoffManager, LAUNCH_TIMEOUT_MS, type HandoffApi, type HandoffDeps } from "./handoff";
 import type { Envelope, HandoffOffer } from "./protocol";
 
 const SERVER = "https://silo.example.com";
@@ -17,7 +17,7 @@ const tick = () => new Promise<void>(resolve => setImmediate(resolve));
 /** Lets the handoff run a few polls (each test sleep is one tick). */
 const flush = async () => { for (let i = 0; i < 12; i += 1) await tick(); };
 
-function setup(polls: DeviceLoginPoll[] = [{ status: "pending" }, approved()], overrides: Partial<HandoffApi> = {}) {
+function setup(polls: DeviceLoginPoll[] = [{ status: "pending" }, approved()], overrides: Partial<HandoffApi> = {}, deps: Partial<HandoffDeps> = {}) {
   const sent: Array<{ id: string; message: Envelope }> = [];
   const ready: string[] = [];
   const unready: string[] = [];
@@ -49,7 +49,8 @@ function setup(polls: DeviceLoginPoll[] = [{ status: "pending" }, approved()], o
     closePlayer: () => { closes += 1; },
     randomToken: () => `resume-${++tokens}`,
     now: () => Date.now(),
-    sleep: () => tick()
+    sleep: () => tick(),
+    ...deps
   });
   const of = (type: string) => sent.filter(entry => entry.message.type === type).map(entry => entry.message);
   return { manager, api, sent, ready, unready, logouts, cancels, of, closes: () => closes };
@@ -143,6 +144,41 @@ describe("HandoffManager (#156)", () => {
     expect(t.cancels).toEqual(["dev-code"]);
     expect(t.of("handoff_challenge")).toEqual([]);
     expect(t.of("handoff_cancel")).toHaveLength(1);
+  });
+
+  it("asks on the TV first where a child's profile is locked, and nothing of the server until then (#450)", async () => {
+    let answer: (passed: boolean) => void = () => undefined;
+    const withdraw = vi.fn();
+    const permit = vi.fn(() => ({ answer: new Promise<boolean>(resolve => { answer = resolve; }), withdraw }));
+    const t = setup([{ status: "pending" }], {}, { permit });
+    t.manager.offer("c1", offer(), phone);
+    await flush();
+    expect(permit).toHaveBeenCalledWith("Sam's phone");
+    answer(false);
+    await flush();
+    expect(t.api.start).not.toHaveBeenCalled();
+    expect(t.of("handoff_cancel")).toHaveLength(1);
+
+    t.manager.offer("c1", offer(), phone);
+    await flush();
+    answer(true);
+    await flush();
+    expect(t.api.start).toHaveBeenCalledTimes(1);
+
+    // The phone gives up while the TV asks: the question goes.
+    t.manager.offer("c1", offer("p-sam", { requestId: "r9" }), phone);
+    await flush();
+    t.manager.cancel("c1", "r9");
+    expect(withdraw).toHaveBeenCalledTimes(1);
+  });
+
+  it("ends a sign-in borrowed before a locked child's profile opened (#450)", async () => {
+    const t = setup();
+    t.manager.offer("c1", offer(), phone);
+    await flush();
+    expect(t.manager.sessionFor("c1")).not.toBeNull();
+    t.manager.endUnused();
+    expect(t.manager.sessionFor("c1")).toBeNull();
   });
 
   it("ends with handoff_failed when the phone declines", async () => {

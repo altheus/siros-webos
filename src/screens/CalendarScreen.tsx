@@ -1,12 +1,16 @@
 import { useEffect, useMemo, useState } from "react";
 import { getCalendar, imageUrl } from "../api/silo";
 import { MediaCard } from "../components/MediaCard";
-import { focusFirstContentCard } from "../navigation/spatial";
-import type { Session, SiloCalendarItem, SiloItem } from "../types";
+import { forgetPlace, rememberedPlace, rememberPlace, type CardPlace } from "../core/returnPlace";
+import { useGridEntryFocus } from "../navigation/entryFocus";
+import type { OpenItem, Session, SiloCalendarItem, SiloItem } from "../types";
 import { LoadingState } from "../components/LoadingState";
 import { LoadError } from "../components/LoadError";
 
 type CalendarFilter = "all" | "following" | "trending";
+
+/** Where Back returns to: the release, on the day and filter it was found under. */
+type CalendarPlace = CardPlace & { date: string; filter: CalendarFilter };
 
 function dateKey(date: Date) {
   const year = date.getFullYear();
@@ -38,6 +42,11 @@ function calendarItemToSiloItem(item: SiloCalendarItem): SiloItem {
   };
 }
 
+/** Play is offered once a movie or episode is out; a season premiere isn't a title of its own. */
+function released(item: SiloCalendarItem) {
+  return ["movie", "episode"].includes(item.type.toLowerCase()) && item.localAirDate.slice(0, 10) <= dateKey(new Date());
+}
+
 const filters: { value: CalendarFilter; label: string }[] = [
   { value: "following", label: "Following" },
   { value: "trending", label: "Trending" },
@@ -46,11 +55,12 @@ const filters: { value: CalendarFilter; label: string }[] = [
 
 export function CalendarScreen({ session, onOpen }: {
   session: Session;
-  onOpen: (item: SiloItem) => void;
+  onOpen: OpenItem;
 }) {
-  const [week, setWeek] = useState(() => mondayOf(new Date()));
-  const [selectedDate, setSelectedDate] = useState(() => dateKey(new Date()));
-  const [filter, setFilter] = useState<CalendarFilter>("all");
+  const [returned] = useState(() => rememberedPlace<CalendarPlace>(session, "calendar"));
+  const [week, setWeek] = useState(() => mondayOf(returned ? new Date(`${returned.date}T12:00:00`) : new Date()));
+  const [selectedDate, setSelectedDate] = useState(() => returned?.date ?? dateKey(new Date()));
+  const [filter, setFilter] = useState<CalendarFilter>(returned?.filter ?? "all");
   const [days, setDays] = useState<Awaited<ReturnType<typeof getCalendar>>>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<unknown>(null);
@@ -80,11 +90,8 @@ export function CalendarScreen({ session, onOpen }: {
     return () => { alive = false; };
   }, [session, week, filter, attempt]);
 
-  useEffect(() => {
-    if (loading || error) return;
-    const frame = requestAnimationFrame(focusFirstContentCard);
-    return () => cancelAnimationFrame(frame);
-  }, [loading, selectedItems]);
+  const cardIds = useMemo(() => selectedItems.map(item => item.contentId), [selectedItems]);
+  useGridEntryFocus(loading || Boolean(error), cardIds, returned, () => forgetPlace("calendar"));
 
   function moveWeek(amount: number) {
     const next = new Date(week);
@@ -136,7 +143,7 @@ export function CalendarScreen({ session, onOpen }: {
               >
                 <span>{date.toLocaleDateString(undefined, { weekday: "short" })}</span>
                 <strong>{date.getDate()}</strong>
-                <small>{count ? `${count} titles` : "—"}</small>
+                <small>{count ? `${count} ${count === 1 ? "title" : "titles"}` : "—"}</small>
               </button>
             );
           })}
@@ -153,11 +160,11 @@ export function CalendarScreen({ session, onOpen }: {
         <section className="calendar-releases" aria-label={`Releases for ${selectedDate}`}>
           <h2>{new Date(`${selectedDate}T12:00:00`).toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" })}</h2>
           <div className="library-grid">
-            {selectedItems.map(calendarItem => {
+            {selectedItems.map((calendarItem, index) => {
               const item = calendarItemToSiloItem(calendarItem);
               return (
                 <div className="calendar-release" key={calendarItem.contentId}>
-                  <MediaCard session={session} item={item} image={imageUrl(session, item)} onOpen={() => onOpen(item)} />
+                  <MediaCard session={session} item={item} image={imageUrl(session, item)} offersPlay={released(calendarItem)} onOpen={options => { rememberPlace<CalendarPlace>(session, "calendar", { id: calendarItem.contentId, index, date: selectedDate, filter }); onOpen(item, options); }} />
                   <div className="calendar-release-meta">
                     {calendarItem.airTime ? <span>{calendarItem.airTime}</span> : null}
                     {calendarItem.badges.map(badge => <span key={badge}>{badge.replace(/_/g, " ")}</span>)}

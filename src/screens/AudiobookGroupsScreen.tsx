@@ -118,6 +118,7 @@ export function AudiobookGroupsScreen({ session, library, kind, onOpen }: {
                     caption={groupSubtitle(group)}
                     variant="browse"
                     square
+                    menu={false}
                     onOpen={() => { lastFocused.set(scopeKey, group.name); onOpen(group); }}
                   />
                 </div>

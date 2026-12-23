@@ -100,6 +100,8 @@ export function useFilmEnding({ session, item, enabled, playing, position, durat
     hasEnded: () => finish.current != null,
     /** Takes the offer: the page, with the credits playing on in its corner. */
     open() { setPage("playing"); },
+    /** Kept, so the page shows it when it comes back after Keep Watching. */
+    rated(rating: number) { setContent(current => current && { ...current, rating }); },
     close() { setPage(current => current === "playing" ? null : current); setOfferSpent(true); },
     dismissOffer() { setOfferSpent(true); },
     /** Another title opens from the page, so this film's own way out no longer applies. The film's stop, if it has ended. */
