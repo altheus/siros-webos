@@ -672,6 +672,7 @@ type NativeProfile = {
   avatar_url?: string;
   has_pin?: boolean;
   is_primary?: boolean;
+  is_child?: boolean;
 };
 
 /**
@@ -692,7 +693,8 @@ export async function getProfiles(session: Session): Promise<SiloProfile[]> {
     avatarEmoji: profile.avatar ?? profile.avatar_emoji,
     avatarUrl: profile.avatar_url,
     hasPin: Boolean(profile.has_pin),
-    isPrimary: Boolean(profile.is_primary)
+    isPrimary: Boolean(profile.is_primary),
+    isChild: Boolean(profile.is_child)
   }));
 }
 
@@ -704,7 +706,8 @@ export async function getHouseholdProfiles(session: Session): Promise<SiloProfil
     avatarEmoji: profile.avatar ?? profile.avatar_emoji,
     avatarUrl: profile.avatar_url,
     hasPin: Boolean(profile.has_pin),
-    isPrimary: Boolean(profile.is_primary)
+    isPrimary: Boolean(profile.is_primary),
+    isChild: Boolean(profile.is_child)
   }));
 }
 
@@ -722,7 +725,6 @@ export async function verifyProfilePin(session: Session, profileId: string, pin:
 
 /** A household profile as the create/edit form reads it (v2 `ProfileV2`). */
 export type EditableProfile = SiloProfile & {
-  isChild: boolean;
   maxContentRating: string | null;
   qualityPreference: string | null;
   subtitleMode: string | null;
@@ -755,7 +757,6 @@ export async function getEditableProfiles(session: Session): Promise<EditablePro
 export async function getEditableProfileList(session: Session): Promise<{ profiles: EditableProfile[]; requestsAllowedSupported: boolean; farmAvatarsSupported: boolean }> {
   const data = await requestApi<{ requests_allowed_supported?: boolean; farm_avatars_supported?: boolean; items?: Array<NativeProfile & {
     requests_allowed?: boolean;
-    is_child?: boolean;
     max_content_rating?: string;
     quality_preference?: string;
     subtitle_mode?: string;
@@ -835,6 +836,7 @@ export async function restoreDefaultProfile(session: Session): Promise<Session> 
     profileId: profile.id,
     profileAvatar: profile.avatarUrl ?? profile.avatarEmoji,
     profileMetadataLoaded: true,
+    profileIsChild: profile.isChild,
     username: profile.name
   };
 }

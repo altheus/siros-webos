@@ -51,6 +51,7 @@ Hopper is an independent, community-built client. It is not affiliated with or e
 
 **Profiles**
 - "Who's watching?" profile picker with PIN-protected profiles.
+- Children's PIN: one 4-digit PIN for the household, asked for before anyone leaves a child's profile, opens Settings on one or signs out. Set it on an adult's profile, in Settings → Account & Server. If you forget it, "Forgot PIN?" removes it once you sign in to the account again.
 - Create, edit and delete household profiles: avatars from your server's own set, PIN, child profiles, rating limits and library access.
 
 **Browsing**
@@ -99,6 +100,7 @@ Hopper is an independent, community-built client. It is not affiliated with or e
 
 - **Music and audiobooks** play in the video player, with a now-playing view (cover art, title and progress) in place of a picture. There is no queue, artist or album view, because Silo doesn't offer that information to apps yet. A book made of several files plays its parts in order and resumes in the right part, but the progress bar and chapters cover only the part that is playing, and bookmarks are missing.
 - **TV models:** Hopper needs webOS 6 (2021 TVs) or later. It has been tested on two LG TVs: a 50UQ9000 (webOS 22) and an OLED C1 (webOS 6). Other webOS versions and codecs haven't been fully tested.
+- **Children's PIN:** it is set on each TV separately, and it can't stop anyone leaving Hopper with the Home button. It guards a child's profile once that is open; to keep children out of an adult's profile when the TV asks who's watching, give that profile a PIN of its own. What a child can watch is limited by the rating and libraries set for the profile, on the server.
 - **Phone remote:** the phone can't open Hopper on the TV, and can't start a title while the TV shows the profile picker or uses a different Silo server. The connection between phone and TV isn't encrypted, as with Silo's other TV apps.
 - **Connection errors:** the connection-lost and signed-out screens have been tested in a desktop browser only, not yet on a TV.
 - **Audio delay** isn't available. The TV doesn't pass a video's sound to the app, so there is nothing to delay; use the TV's or the sound system's own audio sync setting.

@@ -7,10 +7,12 @@ import { TvButton } from "./TvButton";
  * nothing, so a second OK is harmless, and takes Back before the screen does. The caller closes it
  * and returns focus to the control that opened it in `onCancel`.
  */
-export function ConfirmDialog({ title, body, confirm, onConfirm, onCancel }: {
+export function ConfirmDialog({ title, body, confirm, cancel: cancelLabel, onConfirm, onCancel }: {
   title: string;
   body: string;
   confirm: string;
+  /** Names the safe answer where the question isn't about something that can't be taken back. */
+  cancel?: string;
   onConfirm: () => void;
   onCancel: () => void;
 }) {
@@ -32,8 +34,8 @@ export function ConfirmDialog({ title, body, confirm, onConfirm, onCancel }: {
         <h2>{title}</h2>
         <p>{body}</p>
         <div className="settings-confirm-actions">
-          <TvButton className="secondary" autoFocus onClick={onCancel}>Cancel</TvButton>
-          <TvButton className="destructive" onClick={onConfirm}>{confirm}</TvButton>
+          <TvButton className="secondary" autoFocus onClick={onCancel}>{cancelLabel ?? "Cancel"}</TvButton>
+          <TvButton className={cancelLabel ? "secondary" : "destructive"} onClick={onConfirm}>{confirm}</TvButton>
         </div>
       </div>
     </div>

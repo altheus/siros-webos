@@ -58,6 +58,8 @@ import { ChangeAccountScreen } from "./screens/ChangeAccountScreen";
 import { audiobooksShown, menuLibraries } from "./core/audiobooksShown";
 import { lazyScreen } from "./core/lazyScreen";
 import { leavePartyUnlessOwnedBy } from "./core/watchParty";
+import { childHeld, clearHouseholdPin, clearPinWithoutAccounts, leavingNeedsPin, needsAdult, noteProfile, releaseChild } from "./core/childLock";
+import { askHouseholdPin, onPinForgotten, withdrawPinRequest } from "./core/pinPrompt";
 
 // Screens Home doesn't need load the first time they open (#208); see preloadScreens. The screens
 // a launch can open on stay in the main bundle: Home, the profile picker, phone setup, device
@@ -183,7 +185,8 @@ function initialState() {
   const activeUrl = effectiveServerUrl(active?.url ?? "");
   // Android #880: when a profile choice is due and several accounts are saved, launch asks
   // which account first. Automatic still reopens the last account and profile.
-  if (requiresSelectionAtLaunch() && savedAccountCount() >= 2) {
+  // Not where a child's profile was left open and a PIN keeps it there (#450): the picker asks for it.
+  if (requiresSelectionAtLaunch() && savedAccountCount() >= 2 && !leavingNeedsPin(active?.session ?? null)) {
     return { session: null, serverUrl: activeUrl, auth: "change-account" as AuthRoute };
   }
   if (active?.session) {
@@ -241,6 +244,16 @@ export default function App() {
   /** Re-renders Change Account when what it shows changed under it. */
   const [accountsRefresh, setAccountsRefresh] = useState(0);
   sessionRef.current = session;
+  /**
+   * The children's PIN was entered (#450): an adult has the TV, until the screens it opened are left
+   * (Settings, the profile picker, Change Account and sign-in), the app is, or the screensaver starts.
+   */
+  const adultHere = useRef(false);
+  /** Signing in again to remove a forgotten PIN: the account it has to be, and the profile Back returns to. */
+  const [forgotPin, setForgotPin] = useState<{ serverUrl: string; userId: string; returning: Session | null } | null>(null);
+  const forgotPinRef = useRef(forgotPin);
+  forgotPinRef.current = forgotPin;
+  const [, setRelocked] = useState(0);
 
   useEffect(() => installSpatialNavigation(), [route.name, authRoute, session]);
   useEffect(() => installPointerNavigation(), []);
@@ -273,6 +286,59 @@ export default function App() {
 
   // The automatic speed test (core/bandwidthProbe), so playback starts at the right quality.
   useEffect(() => { if (session?.profileId) scheduleBandwidthProbe(session); }, [session?.serverUrl, session?.profileId]);
+  // The children's PIN (#450). Every way out of a child's profile goes through this.
+  const locked = () => !adultHere.current && leavingNeedsPin(sessionRef.current);
+  function leaveChild(text: string, action: () => void) {
+    if (!locked()) { action(); return; }
+    const asked = sessionRef.current;
+    void askHouseholdPin(text).answer.then(passed => {
+      // The sign-in or profile changed while the pad was up: the action was for the old one.
+      if (!passed || sessionRef.current?.userId !== asked?.userId || sessionRef.current?.profileId !== asked?.profileId) return;
+      adultHere.current = true;
+      action();
+    });
+  }
+  // The question goes with the sign-in or profile it was about.
+  useEffect(() => withdrawPinRequest, [session?.userId, session?.profileId]);
+  // Which kind of profile is open is kept for the next launch, or for sign-in if the server ends this one.
+  useEffect(() => { if (session) noteProfile(session); }, [session]);
+  // On every render, before it is painted: however Settings or the picker came to be open (a saved
+  // route, Back from a title a phone started), a child's profile without the PIN goes to Home.
+  useLayoutEffect(() => {
+    if (!session) return;
+    const adultScreen = !profileHydrated || Boolean(profileError) || (route.name === "main" && needsAdult(section));
+    if (!adultScreen) adultHere.current = false;
+    if (needsAdult(section) && locked()) setSection("home");
+  });
+  /** The TV was left while an adult had it: the child's profile is locked again. */
+  const relock = useRef<() => void>(() => undefined);
+  relock.current = () => {
+    withdrawPinRequest();
+    if (!adultHere.current) return;
+    adultHere.current = false;
+    if (!sessionRef.current && leavingNeedsPin(null) && !leaveChangeAccount()) setAuthRoute(signedOutEntry());
+    setRelocked(count => count + 1);
+  };
+  useEffect(() => onPinForgotten(() => {
+    const held = childHeld();
+    const open = sessionRef.current;
+    const account = open ?? held;
+    if (!account) return;
+    setForgotPin({ serverUrl: account.serverUrl, userId: account.userId, returning: open });
+    setSession(null);
+    setRoute({ name: "main" });
+    setNavigationRestored(false);
+    setAuthRoute("device-login");
+  }), []);
+  /** Back from that sign-in, or another account signed in there: the child's profile again. */
+  function leaveForgotPin() {
+    const returning = forgotPinRef.current?.returning;
+    forgotPinRef.current = null;
+    setForgotPin(null);
+    if (returning) setSession(returning);
+    else setAuthRoute(signedOutEntry());
+  }
+
   // A party belongs to one sign-in and profile: signing out or switching leaves it (#329).
   useEffect(() => { leavePartyUnlessOwnedBy(session?.profileId ? session : null); }, [session?.serverUrl, session?.userId, session?.profileId]);
 
@@ -311,6 +377,8 @@ export default function App() {
   useEffect(() => {
     if (!session) return;
     return startRemoteControl({
+      // Another profile's title on a child's profile (#450). Asked each time: it lets that phone in, not the TV out.
+      permitHandoff: deviceName => locked() ? askHouseholdPin(`${deviceName || "A phone"} wants to play as another profile. Enter the children's PIN to allow it.`, { canForget: false }) : null,
       getSession: () => sessionRef.current,
       profile: remoteProfileRef.current,
       onLaunch: (intent, borrowed) => remoteLaunchRef.current(intent, borrowed),
@@ -318,7 +386,7 @@ export default function App() {
       onNotice: showRemoteNotice
     });
   }, [session?.serverUrl, session?.userId]);
-  useEffect(() => configureRemoteControl(remoteProfile), [remoteProfile?.id, remoteProfile?.name]);
+  useEffect(() => configureRemoteControl(remoteProfile, leavingNeedsPin(sessionRef.current)), [remoteProfile?.id, remoteProfile?.name]);
 
   useEffect(() => {
     if (!session || profileHydrated) return;
@@ -331,6 +399,8 @@ export default function App() {
     restoreDefaultProfile(session)
       .then((profileSession) => {
         if (!alive) return;
+        // The child's profile has gone from the server: whoever is next is chosen, with the PIN (#450).
+        if (locked() && profileSession.profileId !== session.profileId) { setProfileError("Choose who is watching."); return; }
         serverRegistry.saveSession(profileSession);
         setSession(profileSession);
         setProfileHydrated(true);
@@ -464,13 +534,16 @@ export default function App() {
       const minutes = screensaverMinutes();
       if (!minutes) return;
       timer = window.setTimeout(() => {
-        if (document.visibilityState === "visible" && !document.querySelector(".player-shell")) setScreensaverOn(true);
-        else arm();
+        if (document.visibilityState === "visible" && !document.querySelector(".player-shell")) {
+          withdrawPinRequest();
+          setScreensaverOn(true);
+        } else arm();
       }, minutes * 60_000);
     };
     const wake = () => {
       if (!screensaverOnRef.current) return false;
       setScreensaverOn(false);
+      relock.current();
       return true;
     };
     const onKeyDown = (event: KeyboardEvent) => {
@@ -590,6 +663,14 @@ export default function App() {
         if (!event.repeat && !editingText && platformBack()) event.preventDefault();
       };
       if (!session) {
+        // Signing in again for a forgotten PIN (#450): back to the child's profile.
+        if (forgotPin && authRoute === "device-login") {
+          if (!event.repeat && !editingText) {
+            leaveForgotPin();
+            event.preventDefault();
+          }
+          return;
+        }
         // Change Account (#181): opened from an account, Back returns to it; as the first
         // screen (at launch, or after signing out of one of several), Back leaves the app.
         if (authRoute === "change-account") {
@@ -734,12 +815,13 @@ export default function App() {
     };
     window.addEventListener("keydown", onBack);
     return () => window.removeEventListener("keydown", onBack);
-  }, [session, route, section, browseDetail, sectionBrowse, authRoute, profileError]);
+  }, [session, route, section, browseDetail, sectionBrowse, authRoute, profileError, forgotPin]);
 
   useEffect(() => {
     const onVisibility = () => {
       if (document.hidden) {
         markBackgrounded();
+        relock.current();
         return;
       }
       if (requiresSelectionAfterBackground()) {
@@ -754,6 +836,23 @@ export default function App() {
   }, []);
 
   const login = useCallback((next: Session) => {
+    const forgot = forgotPinRef.current;
+    if (forgot) {
+      if (!next.userId || next.userId !== forgot.userId || normalizeServerUrl(next.serverUrl) !== normalizeServerUrl(forgot.serverUrl)) {
+        // Not the account the child's profile is on: it proves nothing, and isn't kept.
+        logoutSession(next).catch(() => undefined);
+        showAppNotice("That was a different account, so the PIN is still set.");
+        leaveForgotPin();
+        return;
+      }
+      forgotPinRef.current = null;
+      setForgotPin(null);
+      clearHouseholdPin();
+      showAppNotice("The children's PIN was removed from this TV.");
+    }
+    // Whoever signed in has the account: choosing its profile needs no PIN.
+    releaseChild();
+    adultHere.current = true;
     launchSelectionRequired = false;
     // Signing in as another user from Change Account: nothing the last account had open carries over.
     const previous = accountsReturn.current;
@@ -789,6 +888,8 @@ export default function App() {
       login(first);
       return;
     }
+    releaseChild();
+    adultHere.current = true;
     accounts.forEach(account => resumeHomeRails(account.serverUrl, account.userId));
     setSectionBrowse(null);
     setBrowseDetail(null);
@@ -839,6 +940,7 @@ export default function App() {
     // request still running on the old session object can't change what the logout sends.
     const ended: Session = { ...(serverRegistry.sessionFor(signedIn.serverUrl, signedIn.userId) ?? signedIn), serverUrl: signedIn.serverUrl };
     serverRegistry.removeAccount(ended.serverUrl, ended.userId);
+    clearPinWithoutAccounts(serverRegistry.all());
     const open = ended.profileId ? [ended.profileId] : [];
     let cleared = false;
     const clear = (profileIds: string[]) => {
@@ -856,6 +958,7 @@ export default function App() {
 
   function signOut() {
     if (session) signOutAccount(session);
+    releaseChild();
     accountsReturn.current = null;
     viaAccounts.current = false;
     setSession(null);
@@ -875,6 +978,7 @@ export default function App() {
     if (current) { signOutAccount({ ...current, serverUrl: effectiveServerUrl(server.url) }); return; }
     // An account waiting to sign in again has no tokens to list its profiles with; its cached Home rows still go.
     serverRegistry.removeAccount(server.url, account.userId);
+    clearPinWithoutAccounts(serverRegistry.all());
     forgetAccountData(effectiveServerUrl(server.url), account.userId, []);
   }
 
@@ -1170,6 +1274,7 @@ export default function App() {
       profileToken,
       profileAvatar: profile.avatarUrl ?? profile.avatarEmoji,
       profileMetadataLoaded: true,
+      profileIsChild: profile.isChild,
       username: profile.name
     };
     serverRegistry.saveSession(nextSession);
@@ -1185,7 +1290,9 @@ export default function App() {
     setNavigationRestored(true);
   }
 
-  const signedOutNotice = signedOutOf ? `You were signed out of ${signedOutOf}. Sign in again.` : undefined;
+  const changeServerHere = () => leaveChild("Enter the children's PIN to change server.", () => setAuthRoute("server-setup"));
+  const askThen = (text: string, action: () => void) => () => leaveChild(`Enter the children's PIN to ${text}.`, action);
+  const signedOutNotice = forgotPin ? "Sign in to the same account again to remove the children's PIN." : signedOutOf ? `You were signed out of ${signedOutOf}. Sign in again.` : undefined;
   if (!session) {
     if (authRoute === "phone-setup") {
       // With a server saved, the other way in is code sign-in for that server. Without one,
@@ -1196,7 +1303,7 @@ export default function App() {
           notice={signedOutNotice}
           manualLabel={savedServer ? "Sign in with a code" : "Enter server address"}
           onPaired={finishPhoneSetup}
-          onManual={() => setAuthRoute(savedServer ? "device-login" : "server-setup")}
+          onManual={savedServer ? () => setAuthRoute("device-login") : changeServerHere}
         />
       );
     }
@@ -1232,7 +1339,7 @@ export default function App() {
       );
     }
     if (authRoute === "first-run-setup") {
-      return <FirstRunSetupScreen serverUrl={serverUrl} onComplete={login} onChangeServer={() => setAuthRoute("server-setup")} />;
+      return <FirstRunSetupScreen serverUrl={serverUrl} onComplete={login} onChangeServer={changeServerHere} />;
     }
     if (authRoute === "signup") {
       return <SignupScreen serverUrl={serverUrl} onComplete={login} onBackToLogin={() => setAuthRoute("password-login")} />;
@@ -1244,8 +1351,8 @@ export default function App() {
           notice={signedOutNotice}
           onLogin={login}
           onDeviceLogin={() => setAuthRoute("device-login")}
-          onCreateAccount={() => setAuthRoute("signup")}
-          onChangeServer={() => setAuthRoute("server-setup")}
+          onCreateAccount={forgotPin ? undefined : () => setAuthRoute("signup")}
+          onChangeServer={forgotPin ? undefined : changeServerHere}
         />
       );
     }
@@ -1255,7 +1362,7 @@ export default function App() {
         notice={signedOutNotice}
         onLogin={login}
         onPasswordLogin={() => setAuthRoute("password-login")}
-        onChangeServer={() => setAuthRoute("server-setup")}
+        onChangeServer={forgotPin ? undefined : changeServerHere}
       />
     );
   }
@@ -1270,8 +1377,9 @@ export default function App() {
         key={connectionEpoch}
         session={session}
         onSelect={activateProfile}
-        onChangeAccount={changeAccount}
-        onSignOut={signOut}
+        onLeaveChild={leaveChild}
+        onChangeAccount={askThen("change account", changeAccount)}
+        onSignOut={askThen("sign out", signOut)}
         onActiveProfileDeleted={clearDeletedProfile}
         fullScreen
       />
@@ -1461,8 +1569,9 @@ export default function App() {
       <ProfileSelectionScreen
         session={session}
         onSelect={activateProfile}
-        onChangeAccount={changeAccount}
-        onSignOut={signOut}
+        onLeaveChild={leaveChild}
+        onChangeAccount={askThen("change account", changeAccount)}
+        onSignOut={askThen("sign out", signOut)}
         onActiveProfileDeleted={clearDeletedProfile}
         startAdding={addingProfile}
         onAddingStarted={() => setAddingProfile(false)}
@@ -1586,14 +1695,14 @@ export default function App() {
           setSection(next);
           setRoute({ name: "main" });
         }}
-        onProfile={() => setSection("settings")}
+        onProfile={askThen("open Settings", () => setSection("settings"))}
         onRequests={() => { setSection("requests"); setRoute({ name: "main" }); }}
         onHistory={() => { forgetPlaces(); setSection("history"); setRoute({ name: "main" }); }}
         onWatchParty={() => setRoute({ name: "watch-party", back: { name: "main" } })}
-        onProfiles={() => { setAddingProfile(false); setSection("profiles"); setRoute({ name: "main" }); }}
-        onAddProfile={() => { setAddingProfile(true); setSection("profiles"); setRoute({ name: "main" }); }}
-        onSignOut={signOut}
-        onChangeAccount={changeAccount}
+        onProfiles={askThen("change profile", () => { setAddingProfile(false); setSection("profiles"); setRoute({ name: "main" }); })}
+        onAddProfile={askThen("add a profile", () => { setAddingProfile(true); setSection("profiles"); setRoute({ name: "main" }); })}
+        onSignOut={askThen("sign out", signOut)}
+        onChangeAccount={askThen("change account", changeAccount)}
       />}
       <Fragment key={connectionEpoch}>{body}</Fragment>
       {overlays}

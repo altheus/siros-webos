@@ -5,7 +5,7 @@ permalink: /privacy/
 
 # Hopper privacy policy
 
-*Last updated: 22 December 2026*
+*Last updated: 23 December 2026*
 
 Hopper is an app for LG webOS TVs that plays media from a Silo media server. It is developed
 independently and is not affiliated with Silo or LG. This policy covers the Hopper app only.
@@ -24,6 +24,8 @@ Kept in the app's storage on the TV, and nowhere else:
   a key that never leaves the TV;
 - a random identifier for this TV, created on first launch, so your server can tell your
   devices apart;
+- the children's PIN, if you set one, as a salted hash (not the PIN itself), encrypted like the
+  sign-in tokens, with the number of wrong tries and whether a child's profile was the last one open;
 - the names and identifiers of the phones you allow to control the TV (see "Phone remote"
   below);
 - app preferences, such as browsing and sort choices, the last screen you were on, and a
@@ -34,7 +36,7 @@ Kept in the app's storage on the TV, and nowhere else:
 Signing out of an account removes its sign-in, clears the preferences and accent colours kept
 for its profiles, and ends that session on the server. If the server can't be reached then, or
 doesn't accept the sign-out, the sign-in still leaves the TV, but the session may stay open on the
-server. Deleting the app, or its
+server. Signing out of the last account also removes the children's PIN. Deleting the app, or its
 data, removes all of it.
 
 ## What Hopper sends to your Silo server

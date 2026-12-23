@@ -6,6 +6,8 @@ export type Session = {
   profileToken?: string;
   profileAvatar?: string;
   profileMetadataLoaded?: boolean;
+  /** A child's profile (#450); absent until the profile list has been read since the profile was chosen. */
+  profileIsChild?: boolean;
   userId: string;
   username: string;
   /** A phone profile's borrowed sign-in (#156): memory only, refreshed in its own lane. */
@@ -214,6 +216,7 @@ export type SiloProfile = {
   avatarUrl?: string;
   hasPin: boolean;
   isPrimary: boolean;
+  isChild: boolean;
 };
 
 export type SiloCollection = {
