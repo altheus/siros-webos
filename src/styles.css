@@ -1859,7 +1859,8 @@ textarea:hover:not(:focus) {
 .player-loading {
   position: absolute;
   inset: 0;
-  z-index: 7;
+  /* Under an open menu (.player-options, 5): the menu can still be used while the picture waits. */
+  z-index: 4;
   display: grid;
   place-items: center;
   pointer-events: none;
@@ -1882,6 +1883,29 @@ textarea:hover:not(:focus) {
   line-height: 1.35;
   box-shadow: 0 16px 48px rgba(0,0,0,.42);
 }
+/* Playback failed (#438): Try Again and Back over the dimmed picture, above everything else in the player. */
+.player-failed {
+  position: absolute;
+  top: 0; right: 0; bottom: 0; left: 0;
+  z-index: 13;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0,0,0,.78);
+}
+.player-failed-card {
+  box-sizing: border-box;
+  width: 960px;
+  padding: 56px 64px;
+  border: 2px solid rgba(255,255,255,.12);
+  border-radius: 44px;
+  background: rgba(19,20,23,.96);
+  color: #EDEDED;
+  text-align: center;
+}
+.player-failed-card p { margin: 0; font-size: 34.4px; line-height: 1.35; }
+.player-failed-actions { display: flex; justify-content: center; margin-top: 40px; }
+.player-failed-actions .tv-button { margin: 0 14px; padding: 20px 44px; font-size: 28px; }
 .player-outage {
   position: absolute;
   z-index: 9;

@@ -3,7 +3,7 @@ import { interruptThemeMusic } from "../core/themeMusic";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { connectionStatus, holdConnectionDialog, NetworkError, onceReachable, reportNetworkFailure, subscribeConnection } from "../api/connection";
 import type Hls from "hls.js";
-import { answeredWith } from "../api/errors";
+import { answeredWith, PlainError } from "../api/errors";
 import { pinFocusedRailItem } from "../navigation/spatial";
 import { noteCadence, notePlan, notePlaybackEvent } from "../core/playbackSummary";
 import { frameRateLabel, nextCadence, NO_CADENCE, type Cadence } from "../core/frameRate";
@@ -20,7 +20,8 @@ import { IDLE_OBSERVATION, roomTransportAuthorized, type RoomPlayerObservation }
 import { currentParty, requestSourceFallback } from "../core/watchParty";
 import type { RoomSnapshot } from "../api/watchParty";
 import { audioChoiceLabel } from "../components/PlaybackOptions";
-import { classifyPlaybackFailure } from "./playbackFailure";
+import { classifyPlaybackFailure, recoveryStep } from "./playbackFailure";
+import { playerErrorCode, playerErrorText } from "./playerError";
 import { currentAudioTrack, isAudioOnly, nowPlayingByline } from "./playerAudio";
 import { bookLength, bookParts, partAt, type BookPart } from "../core/audiobookParts";
 import { checkConnectionAfterPlayback, notePlaybackHeadroom } from "../core/bandwidthProbe";
@@ -368,14 +369,22 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
   // True from load until the video is actually rendering frames. `busy` ends when the plan is
   // installed, but the manifest fetch and first buffer still leave a black screen after that.
   const [buffering, setBuffering] = useState(true);
-  const [error, setError] = useState("");
+  const [passingError, setPassing] = useState("");
+  /** Nothing plays any more: the dialog with Try Again and Back (#438). */
+  const [failure, setFailure] = useState<string | null>(null);
+  const error = failure ?? passingError;
+  /** Where playback failed, until a new stream is installed: the dead video's own clock says nothing. */
+  const failedAt = useRef<number | null>(null);
+  /** What Try Again runs instead of starting the stream again (a part of a book that didn't start). */
+  const retryInstead = useRef<(() => void) | null>(null);
+  const clearError = useCallback(() => { setPassing(""); setFailure(null); }, []);
   /**
    * Something the viewer asked for failed, but the stream plays on: a quality or track change, a
    * seek, a setting. The message goes by itself (#410), unless another has taken its place.
    */
   const setPassingError = useCallback((message: string) => {
-    setError(message);
-    window.setTimeout(() => setError(current => current === message ? "" : current), PASSING_ERROR_MS);
+    setPassing(message);
+    window.setTimeout(() => setPassing(current => current === message ? "" : current), PASSING_ERROR_MS);
   }, []);
   // Network loss (Android TvPlayerViewModel.waitOutOutage): the stream failed with no answer
   // from the server. The player waits for the server, then starts again from the same position.
@@ -384,6 +393,8 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
   // Restarts since the picture last played; stops a stream that never loads from restarting for ever.
   const outageRestarts = useRef(0);
   const beginOutage = useRef<() => boolean>(() => false);
+  /** A direct-played file failed in this player, so Silo was told not to send the file as it is again. */
+  const directGivenUp = useRef(false);
   // A stream that fails for any other reason (hls.js gives up, or the TV reports a decode
   // error) used to stay stopped on an error. It is started again at the same position: once
   // as it was, then once with Dolby audio converted to AAC by the server.
@@ -539,7 +550,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
   useEffect(() => {
     if (bufferingPillKind === "hidden") return;
     const frame = requestAnimationFrame(() => {
-      if (ui.current.panel || ui.current.scrubPreview != null || ui.current.cleanSeek || partyLobbyRef.current) return;
+      if (ui.current.panel || ui.current.scrubPreview != null || ui.current.cleanSeek || partyLobbyRef.current || failedRef.current) return;
       bufferingPillRef.current?.querySelector<HTMLButtonElement>("button.primary")?.focus();
     });
     return () => cancelAnimationFrame(frame);
@@ -608,6 +619,13 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
   const ui = useRef<UiSnapshot>({ upNextOpen: false, upNextEnded: false, hud: true, panel: null, hudTab: "Video", audioAvailable: false, subtitlesAvailable: false, scrubPreview: null, autoSeekRate: 0, cleanSeek: null, pill: null, position: 0, duration: 0, playing: false });
   ui.current = { upNextOpen: upNextCard != null, upNextEnded: upNextCard?.videoEnded === true, hud, panel, hudTab, audioAvailable: Boolean(playingFile?.audio_tracks?.length), subtitlesAvailable: Boolean(plan?.subtitle.inventory.length), scrubPreview, autoSeekRate, cleanSeek, pill, position, duration, playing };
 
+  /** The failure dialog is on screen. It waits behind Up Next, whose card still has somewhere to go. */
+  const failedShown = failure != null && upNextCard == null;
+  const failedRef = useRef(failedShown);
+  failedRef.current = failedShown;
+  const failedDialog = useRef<HTMLDivElement>(null);
+  const tryAgainRef = useRef<() => void>(() => undefined);
+
   const pendingSeekTarget = useRef<number | null>(null);
   const pendingSeekTimer = useRef<number | undefined>(undefined);
   const seekGeneration = useRef(0);
@@ -658,6 +676,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
   }, [clearPendingSeek]);
 
   const sourcePosition = useCallback(() => {
+    if (failedAt.current != null) return failedAt.current;
     if (pendingSeekTarget.current != null) return pendingSeekTarget.current;
     // Until the stream first plays its clock reads 0: the requested start is the position.
     if (startingAt.current != null) return startingAt.current;
@@ -686,9 +705,28 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     return true;
   }, []);
 
+  /**
+   * Playback stopped and nothing is left to try by itself: `message` is for the viewer, `code` and
+   * `detail` for the log and Report a Problem. The first report of a failure is the one kept.
+   */
+  const failPlayback = useCallback((message: string, code: string, detail: Record<string, unknown> = {}, at?: number) => {
+    clientDiagnostic("playback failed", { code, shown: message, ...detail });
+    if (!session.temporary) notePlaybackEvent(`playback failed: ${code}`);
+    if (failedAt.current == null) failedAt.current = at ?? sourcePosition();
+    retryInstead.current = null;
+    // A skip still being watched must not start the stream again behind the dialog.
+    skipWatch.current = null;
+    // Whatever is still buffered would play on behind the dialog. In a party the room holds the player.
+    if (!partyRef.current) videoRef.current?.pause();
+    setPassing("");
+    setFailure(message);
+  }, [session, sourcePosition]);
+
   const installPlan = useCallback((next: PlaybackState, playThroughSeconds = PLAY_THROUGH_SEEK_SECONDS) => {
     const replacesPlaying = stateRef.current?.playbackAttemptId === next.playbackAttemptId;
     stateRef.current = next;
+    failedAt.current = null;
+    setFailure(null);
     partyMount.current += 1;
     // In a party every new stream starts paused unless the room is playing; the room's next command moves it.
     if (partyRef.current) {
@@ -811,7 +849,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
       void import("hls.js").then(({ default: HlsPlayer }) => {
         if (stateRef.current?.plan.plan_id !== next.plan.plan_id) return;
         if (!HlsPlayer.isSupported()) {
-          if (!nativeHls) { setError("This browser cannot play the negotiated HLS stream."); return; }
+          if (!nativeHls) { failPlayback(playerErrorText("decode"), "no HLS player"); return; }
           video.src = streamUrl;
           video.load();
           awaitStart();
@@ -874,7 +912,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
           if (!data.fatal) return;
           if (noAnswer && beginOutage.current()) return;
           if (!noAnswer && recoverStream.current(classifyPlaybackFailure({ hlsDetails: data.details, httpStatus: code }))) return;
-          setError(`HLS playback error: ${data.details}`);
+          failPlayback(playerErrorText("play"), `hls ${data.details}${code ? ` (HTTP ${code})` : ""}`);
         });
         hls.on(HlsPlayer.Events.MANIFEST_PARSED, () => {
           const rendition = next.plan.subtitle.hls_rendition;
@@ -886,7 +924,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
         });
         hls.loadSource(streamUrl);
         hls.attachMedia(video);
-      }).catch((reason) => setError(reason instanceof Error ? reason.message : "Could not load HLS playback support."));
+      }).catch(reason => failPlayback(playerErrorText("play"), "hls.js did not load", { reason: String(reason) }));
     } else {
       // Direct play, and the progressive MP4 Silo makes of an audio-only file (#280): the TV's player
       // fetches the file itself and cannot send headers, so the access token goes in the server's
@@ -895,7 +933,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
       video.load();
       awaitStart();
     }
-  }, [session, bufferQuality.adopt, bufferQuality.trackMediaRequest, bufferQuality.noteStarting]);
+  }, [session, failPlayback, bufferQuality.adopt, bufferQuality.trackMediaRequest, bufferQuality.noteStarting]);
 
   // The buffering controller's replan: a lowering or a restore, at the same position and tracks.
   bufferingSend.current = async (replan: BufferingQualityReplan) => {
@@ -1239,6 +1277,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     void getSubtitleBrightness(session).then(result => { if (alive) setBrightness(result); });
     allowDolbyAudio(true);
     allowDirectPlay(true);
+    directGivenUp.current = false;
     allowNativeHls(true);
     // A party plays the room's file and nothing else: every start and recovery keeps it. A player
     // opened during a next-episode transition prepares it, until its first frame after release.
@@ -1250,7 +1289,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
       // The same rule Details used to show this file (#197).
       const selectedVersion = party ? watch.versions.find(candidate => Number(candidate.file_id) === party.fileId) : selectPlaybackVersion(watch, choices);
       if (party && !selectedVersion) clientDiagnostic("watch party file not among the title's versions", { fileId: party.fileId, versions: watch.versions.map(candidate => candidate.file_id), contentId: watch.content_id, libraryId: item.LibraryId ?? null });
-      if (!selectedVersion) throw new Error(party ? "The Watch Party's version of this title isn't available to this profile." : "Silo did not return a playable media file.");
+      if (!selectedVersion) throw new PlainError(party ? "The Watch Party's version of this title isn't available to this profile." : "There's no file to play for this title.");
       setDetail(watch);
       const saved = watch.user_data?.position_seconds;
       const resumePosition = startPosition ?? (resumeSaved ? savedStart(item, saved, watch.versions.find(candidate => candidate.duration)?.duration) : saved);
@@ -1291,17 +1330,17 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     }).catch((reason) => {
       if (!alive) return;
       if (reason instanceof NetworkError && beginOutage.current()) return;
-      const message = reason instanceof Error ? reason.message : "Playback failed.";
+      const fail = () => failPlayback(playerErrorText("play", reason), `start: ${playerErrorCode(reason)}`, { reason: String(reason) });
       // A party's file this TV can't play goes to the room first (#329): it may move everyone to
       // another version, and this player then gives way to one for it. Otherwise it's this TV's error.
       if (party && reason instanceof PlaybackRefused) {
         void serverPlaybackFeatures(session)
           .then(features => features.includes("watch_party_source_fallback_v1") && requestSourceFallback(party.revision, party.fileId, reason.reason))
           .catch(() => false)
-          .then(tookOver => { if (alive && !tookOver) setError(message); });
+          .then(tookOver => { if (alive && !tookOver) fail(); });
         return;
       }
-      setError(message);
+      fail();
     })
       .finally(() => alive && setBusy(false));
     return () => {
@@ -1352,7 +1391,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
   // HUD reveal: any key or pointer activity re-arms the 5s auto-hide, so the
   // controls can't vanish mid-navigation (Android re-arms on every keydown too).
   const revealHud = useCallback((focus?: "transport" | "scrubber") => {
-    if (ui.current.panel) return; // hold the chrome steady while a panel is open
+    if (ui.current.panel || failedRef.current) return; // hold the chrome steady while a panel is open
     setHud(true);
     if (hideTimer.current) window.clearTimeout(hideTimer.current);
     hideTimer.current = window.setTimeout(() => { hideTimer.current = undefined; setHud(false); }, CONTROLS_AUTO_HIDE_MS);
@@ -1399,6 +1438,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
   }, [revealHud]);
 
   const focusTransport = useCallback(() => {
+    if (failedRef.current) return;
     const current = document.activeElement;
     if (current instanceof HTMLElement && transportRef.current?.contains(current)) return;
     transportRef.current?.querySelector<HTMLElement>("button.primary")?.focus();
@@ -1459,7 +1499,10 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
           if (serverEnded.current(reason)) return;
           // After a skip in place the old stream stands still: start it again, rather than leave it.
           if (afterInPlace && generation === seekGeneration.current) { restartSkipRef.current(target, "no new stream"); return; }
-          if (generation === seekGeneration.current) setPassingError(reason instanceof Error ? reason.message : "Silo could not seek to that position.");
+          if (generation === seekGeneration.current) {
+            clientDiagnostic("seek failed", { code: playerErrorCode(reason), reason: String(reason) });
+            setPassingError(playerErrorText("seek", reason));
+          }
         })
         .finally(() => {
           if (reanchoring.current === generation) reanchoring.current = 0;
@@ -1844,7 +1887,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     const active = stateRef.current;
     if (!active) return false;
     replanning.current = true;
-    setBusy(true); setError("");
+    setBusy(true); clearError();
     const pick = operation === "quality_change";
     if (pick) bufferQuality.controller.onQualityPickSent();
     try {
@@ -1872,7 +1915,8 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     } catch (reason) {
       if (pick) bufferQuality.controller.onQualityPickRefused();
       if (serverEnded.current(reason)) return false;
-      setPassingError(reason instanceof Error ? reason.message : "Silo could not change playback.");
+      clientDiagnostic("playback change failed", { operation, code: playerErrorCode(reason), reason: String(reason) });
+      setPassingError(playerErrorText("change", reason));
       return false;
     }
     finally { setBusy(false); replanning.current = false; }
@@ -2043,7 +2087,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     closePlayback(false);
     current.index = index;
     setBusy(true);
-    setError("");
+    clearError();
     startPlaybackV3(session, detail, part.version, qualityRef.current, undefined, undefined, 0, undefined, "client")
       .then(started => {
         if (unmounted.current || book.current !== current || current.index !== index) { void stopPlayback(session, started.plan.session_id).catch(() => undefined); return; }
@@ -2052,7 +2096,9 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
       })
       .catch(reason => {
         if (serverEnded.current(reason)) return;
-        setError(reason instanceof Error ? reason.message : "Playback failed.");
+        // The stream that ended is the previous part's, so Try Again opens this part, not that one.
+        failPlayback(playerErrorText("play", reason), `book part: ${playerErrorCode(reason)}`, { reason: String(reason) }, 0);
+        retryInstead.current = () => playBookPart.current(index);
       })
       .finally(() => setBusy(false));
   };
@@ -2328,7 +2374,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
         return;
       }
       setOutage(false);
-      setError(reason instanceof Error ? reason.message : "Playback could not start again.");
+      failPlayback(playerErrorText("play", reason), `restart: ${playerErrorCode(reason)}`, { reason: String(reason) }, at);
     } finally {
       // A newer restart owns the busy state once it has taken over.
       if (restartId.current === id) {
@@ -2337,6 +2383,23 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
       }
     }
   }
+
+  /**
+   * Try Again (#438): the same restart a recovery makes, at the position where playback failed, with
+   * the counts that stopped the automatic ones cleared. A start that never got a stream runs again whole.
+   */
+  function tryAgain() {
+    if (failure == null) return;
+    clientDiagnostic("trying again", { at: failedAt.current });
+    streamFailures.current = { count: 0, at: 0 };
+    outageRestarts.current = 0;
+    clearError();
+    const instead = retryInstead.current;
+    retryInstead.current = null;
+    if (instead) instead();
+    else void resumeAfterOutage(failedAt.current ?? sourcePosition());
+  }
+  tryAgainRef.current = tryAgain;
 
   leaveWhenHidden.current = exitPlayer;
 
@@ -2347,7 +2410,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     if (outageRestarts.current >= MAX_OUTAGE_RESTARTS) return false;
     const at = sourcePosition();
     setOutage(true);
-    setError("");
+    clearError();
     reportNetworkFailure(session.serverUrl);
     outageWait.current = onceReachable(() => { outageWait.current = null; void resumeAfterOutage(at); });
     return true;
@@ -2388,16 +2451,18 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
       clientDiagnostic("the TV's HLS player failed; starting again with hls.js", { reason });
       if (!session.temporary) notePlaybackEvent(`TV HLS player failed, hls.js instead: ${String(reason)}`);
       allowNativeHls(false);
-      setError("");
+      clearError();
       void resumeAfterOutage(sourcePosition());
       return true;
     }
-    // A file the TV would not play as it is: play it again over HLS, before any other recovery.
-    if (isDirectPlay(active.plan)) {
+    // A file the TV would not play as it is: play it again over HLS, before any other recovery. Once:
+    // if Silo sends the file again all the same, that failure counts like any other below.
+    if (recoveryStep({ direct: isDirectPlay(active.plan), directGivenUp: directGivenUp.current, attempt: 1, dolby: false }) === "without_direct") {
       clientDiagnostic("direct play failed; starting again over HLS", { reason });
       if (!session.temporary) notePlaybackEvent(`direct play failed, HLS instead: ${String(reason)}`);
       allowDirectPlay(false);
-      setError("");
+      directGivenUp.current = true;
+      clearError();
       void resumeAfterOutage(sourcePosition());
       return true;
     }
@@ -2406,12 +2471,12 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     if (now - failures.at > STREAM_FAILURE_WINDOW_MS) failures.count = 0;
     failures.at = now;
     failures.count += 1;
-    const dolby = isDolbyAudio(active.plan.claims?.audio?.codec);
-    if (failures.count > (dolby ? 2 : 1)) return false;
-    const withoutDolby = dolby && failures.count === 2;
+    const step = recoveryStep({ direct: isDirectPlay(active.plan), directGivenUp: directGivenUp.current, attempt: failures.count, dolby: isDolbyAudio(active.plan.claims?.audio?.codec) });
+    if (step === "give_up") return false;
+    const withoutDolby = step === "without_dolby";
     clientDiagnostic("recovering the stream after a playback failure", { reason, classification: failure.classification, attempt: failures.count, withoutDolby });
     if (!session.temporary) notePlaybackEvent(`stream failed (${failure.classification}), restart ${failures.count}${withoutDolby ? " without Dolby audio" : ""}: ${String(reason)}`);
-    setError("");
+    clearError();
     if (withoutDolby) {
       allowDolbyAudio(false);
       void resumeAfterOutage(sourcePosition());
@@ -2480,7 +2545,10 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     if (pendingSeekTimer.current) window.clearTimeout(pendingSeekTimer.current);
     pendingSeekTimer.current = window.setTimeout(clearPendingSeek, 6000);
     pendingSeekTarget.current = target;
-    recoverStream.current({ classification: "player_failure", message: `a skip never played again (${reason})` });
+    if (recoverStream.current({ classification: "player_failure", message: `a skip never played again (${reason})` })) return;
+    // Nothing left to try by itself: say so, and Try Again goes on from the target. Not while the
+    // server is away: that wait starts the stream again when it answers.
+    if (!outageWait.current) failPlayback(playerErrorText("play"), `skip: ${reason}`, { target }, target);
   }
   restartSkipRef.current = restartSkip;
 
@@ -2508,8 +2576,8 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
       mimeType: stateRef.current?.plan.stream.mime_type,
       streamUrl: (video?.currentSrc || video?.src || "").replace(/([?&]token=)[^&]*/, "$1…")
     };
-    clientDiagnostic("LG media playback failed", diagnostics);
-    setError(`LG playback error: ${reason} · ${diagnostics.delivery ?? "unknown route"} · ${diagnostics.container ?? diagnostics.mimeType ?? "unknown format"}`);
+    const undecodable = mediaError?.code === 3 || mediaError?.code === 4;
+    failPlayback(playerErrorText(undecodable ? "decode" : "play"), `TV player ${reason}, ${diagnostics.delivery ?? "unknown route"}, ${diagnostics.container ?? diagnostics.mimeType ?? "unknown format"}`, diagnostics);
   }
 
   // The remote-key map, mirroring TvPlayerRemoteKeyAction: Play/Pause acts on
@@ -2531,6 +2599,25 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     const onKeyDown = (event: KeyboardEvent) => {
       // The Watch Party lobby over the player takes every key while it shows.
       if (partyLobbyRef.current) return;
+      // Playback failed (#438): the dialog has the remote. Back and Stop leave; Play is Try Again.
+      if (failedRef.current) {
+        event.preventDefault(); event.stopPropagation();
+        if (event.repeat) return;
+        const media = lgMediaKey(event);
+        const buttons = Array.from(failedDialog.current?.querySelectorAll<HTMLButtonElement>("button") ?? []);
+        const index = buttons.indexOf(document.activeElement as HTMLButtonElement);
+        if (isBackKey(event) || media === "stop") leaveWhenHidden.current();
+        else if (media === "play" || media === "playpause") tryAgainRef.current();
+        else if (index < 0 && event.key.startsWith("Arrow")) buttons[0]?.focus();
+        else if (event.key === "ArrowLeft") buttons[index - 1]?.focus();
+        else if (event.key === "ArrowRight") buttons[index + 1]?.focus();
+        else if (event.key === "Enter" || event.key === "OK" || event.key === " ") {
+          // Its release belongs to this press, not to the player underneath.
+          pressBegan.current = null;
+          buttons[Math.max(0, index)]?.click();
+        }
+        return;
+      }
       // The buffering pill (Android TvBufferingPillCard): Left and Right move between its actions
       // and never leave it, OK acts on key-up, Back is Keep quality on the prompt and hides the
       // undo. Back reaches it from anywhere while it shows.
@@ -2849,6 +2936,8 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
         return;
       }
       if (partyLobbyRef.current) return;
+      // A key pressed before the failure dialog came up does nothing when it is let go.
+      if (failedRef.current) { event.preventDefault(); event.stopPropagation(); return; }
       const bufferingCard = bufferingPillRef.current;
       if (bufferingCard && document.activeElement instanceof HTMLElement && bufferingCard.contains(document.activeElement) && (event.key === "Enter" || event.key === "OK" || event.key === " ")) {
         event.preventDefault(); event.stopPropagation();
@@ -2946,6 +3035,22 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     };
   }, [cancelScrub, commitCleanSeek, commitScrub, focusTransport, keepWatching, openPartyLobby, performRelativeSeek, revealHud, stopAutoSeek, stopCleanSeek]);
 
+  // The failure dialog takes over the player: menus and seeks end, the controls hide, and focus is on
+  // Try Again. Again when the Watch Party lobby over the player closes.
+  useEffect(() => {
+    if (!failedShown || partyLobby) return;
+    cancelScrub();
+    stopCleanSeek();
+    setPanel(null);
+    setHudPicker(null);
+    setSubtitleSearch(null);
+    setAiDialog(null);
+    if (hideTimer.current) window.clearTimeout(hideTimer.current);
+    hideTimer.current = undefined;
+    setHud(false);
+    failedDialog.current?.querySelector<HTMLElement>("button")?.focus();
+  }, [failedShown, partyLobby, cancelScrub, stopCleanSeek]);
+
   // First focus lands on the transport's Play/Pause once the shell is
   // interactive, matching the overlay's default focus target.
   useEffect(() => {
@@ -3039,6 +3144,11 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
       const refused = (message: string) => ({ ok: false as const, code: "command_failed", message });
       const switching = command.name === "select_audio_track" || command.name === "select_subtitle_track" || command.name === "set_quality";
       if (switching && replanning.current) return refused("The TV is still switching. Try again in a moment.");
+      if (failure != null && command.name !== "stop" && command.name !== "play_next") {
+        if (command.name !== "play" && command.name !== "play_pause") return refused(failure);
+        tryAgain();
+        return { ok: true as const };
+      }
       switch (command.name) {
         case "play": noteViewerActivity(); if (partyRef.current) partyPlayback.binding.current?.requestPlayPause(false); else if (viewerPaused()) playVideo(); break;
         case "pause": noteViewerActivity(); if (partyRef.current) partyPlayback.binding.current?.requestPlayPause(true); else pauseVideo(); break;
@@ -3250,7 +3360,14 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     {/* Also outside .player-chrome: loading, network loss and errors must always show. */}
     {connectionLost && !error ? <div className="player-outage" role="alert">Connection lost<small>Playback continues when the server answers. Press Back to leave.</small></div> : null}
     {busy || outage || (buffering && !error) ? <div className="player-loading" role="status" aria-label="Loading"><svg viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="28" /></svg></div> : null}
-    {error ? <div className="player-error" role="alert">{error}</div> : null}
+    {passingError && failure == null ? <div className="player-error" role="alert">{passingError}</div> : null}
+    {failedShown ? <div className="player-failed" data-modal="true"><div className="player-failed-card" ref={failedDialog} role="alertdialog" aria-label="Playback problem" aria-describedby="player-failed-message">
+      <p id="player-failed-message">{failure}</p>
+      <div className="player-failed-actions">
+        <button data-tv-focusable="true" className="tv-button" onClick={tryAgain}>Try Again</button>
+        <button data-tv-focusable="true" className="tv-button secondary" onClick={() => exitPlayer()}>Back</button>
+      </div>
+    </div></div> : null}
 
     {upNextCard ? <section className="player-next-up" data-modal="true" aria-label="Up next">
       {nextUpBackdrop ? <img className="player-next-up-backdrop" src={nextUpBackdrop} alt="" /> : null}
