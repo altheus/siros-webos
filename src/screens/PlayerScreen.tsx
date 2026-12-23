@@ -45,6 +45,8 @@ import { BUFFERING_COPY, usePlayerBufferingQuality } from "./playerBufferingQual
 import { bufferingQualityModeFrom, DEFAULT_BUFFERING_QUALITY_MODE, PROMPT_SECONDS, type BufferingQualityReplan } from "../core/bufferingQuality";
 import { AudioHandlingRow, DeliveredLine, DeliveryReasons } from "../components/player/DeliveredLine";
 import { PauseScreen, usePauseScreen } from "../components/player/PauseScreen";
+import { StartArtwork } from "../components/player/StartArtwork";
+import { startArtFor } from "../core/startArt";
 import { pauseScreenAllowed } from "../core/pauseScreen";
 import { isUnwatchedEpisode } from "../core/episodeSpoilers";
 import { withSwitchedAudio } from "../core/deliveredFormat";
@@ -356,6 +358,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.repeat) return;
       pressBegan.current = event.key;
+      if (!startedRef.current) setStartTouched(true);
       if (partyLobbyRef.current) lobbyPress.current = event.key;
     };
     window.addEventListener("keydown", onKeyDown, true);
@@ -445,6 +448,13 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
   /** When this TV's viewer last asked a Watch Party to pause, and whether the pause on screen is that one. */
   const partyPauseAsked = useRef(-Infinity);
   const [pausedHere, setPausedHere] = useState(true);
+  // The title's artwork covers the start until the first frame (#445). The controls wait behind it, as
+  // they have nothing to control yet, unless a key or the pointer asks for them.
+  const [startArt] = useState(() => startArtFor(item));
+  const [started, setStarted] = useState(false);
+  const startedRef = useRef(started);
+  startedRef.current = started;
+  const [startTouched, setStartTouched] = useState(false);
   useEffect(() => {
     if (sleepDeadline == null) { setSleepRemaining(null); return; }
     const tick = () => {
@@ -1423,6 +1433,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     pointerAt.current = { x, y };
     if (last?.x === x && last.y === y) return;
     if (performance.now() < pointerQuietUntil.current) return;
+    if (last && !startedRef.current) setStartTouched(true);
     revealHud();
   }
 
@@ -3090,6 +3101,10 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
   // As tvOS (#301): an episode's series on a small line above its title, with its code beside the
   // title; a movie shows only its title. Audio keeps a type label until it has its own player (#253).
   const seriesLine = detail?.series_title || item.SeriesName || "";
+  // Before /watch answers the code comes from the item, so the line doesn't change under the viewer.
+  const startCode = item.ParentIndexNumber != null && item.IndexNumber != null ? episodeLabel(item.EpisodeLabels, item.AirDate, `S${item.ParentIndexNumber}:E${item.IndexNumber}`) : "";
+  /** "S2:E5 · A Light Where None Should Be", under the series' name; "" for a film. */
+  const titleLine = seriesLine ? [episodeCode || startCode, detail?.title ?? item.Name].filter(Boolean).join(" · ") : "";
   const eyebrowText = seriesLine
     || (item.Type?.toLowerCase() === "audiobook" ? "Audiobook" : isAudioOnly(item.Type, playingFile) ? "Music" : "");
   const audioTracks = playingFile?.audio_tracks ?? [];
@@ -3258,8 +3273,12 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
       onPause={() => { setPlaying(false); setPausedHere(!partyRef.current || performance.now() - partyPauseAsked.current < PARTY_PAUSE_ANSWER_MS); revealHudForMedia(); }}
       onLoadStart={() => setBuffering(true)}
       onWaiting={() => setBuffering(true)}
-      onPlaying={() => { hasPlayed.current = true; setBuffering(false); outageRestarts.current = 0; }}
-      onCanPlay={() => setBuffering(false)}
+      onPlaying={() => { hasPlayed.current = true; setStarted(true); setBuffering(false); outageRestarts.current = 0; }}
+      onCanPlay={event => {
+        setBuffering(false);
+        // A start that stops on its first frame: paused while it loaded, or waiting for a Watch Party.
+        if (event.currentTarget.paused) setStarted(true);
+      }}
       onEnded={handleMediaEnded}
       onSeeked={event => {
         const video = event.currentTarget;
@@ -3295,11 +3314,12 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
       </div>
     </div> : null}
 
+    {audioOnly ? null : <StartArtwork art={startArt} name={seriesLine || (detail?.title ?? item.Name)} line={titleLine} started={started} quiet={connectionLost || failure != null} />}
     <PauseScreen allowed={pauseAllowed} shown={pauseShown} session={session} item={item} seriesId={item.SeriesId ?? detail?.series_id}
-      name={seriesLine || (detail?.title ?? item.Name)} episodeLine={seriesLine ? [episodeCode, detail?.title ?? item.Name].filter(Boolean).join(" · ") : ""}
+      name={seriesLine || (detail?.title ?? item.Name)} episodeLine={titleLine}
       overview={pauseOverviewHidden ? undefined : detail?.overview || item.Overview} position={position} duration={duration} />
 
-    <div className={`player-chrome ${hud ? "visible" : ""}`}>
+    <div className={`player-chrome ${hud && (started || startTouched || audioOnly) ? "visible" : ""}`}>
       <div className="player-scrim" />
       {sleepRemaining != null ? <div className="player-sleep-chip" aria-label={`Sleep timer ${formatClock(sleepRemaining)}`}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.2A8 8 0 1 1 9.8 4a6.3 6.3 0 0 0 10.2 10.2z" fill="currentColor" /></svg><span>{formatClock(sleepRemaining)}</span></div> : null}
       <div className="player-overlay-block">
@@ -3410,7 +3430,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
 
     {/* Also outside .player-chrome: loading, network loss and errors must always show. */}
     {connectionLost && !error ? <div className="player-outage" role="alert">Connection lost<small>Playback continues when the server answers. Press Back to leave.</small></div> : null}
-    {busy || outage || (buffering && !error) ? <div className="player-loading" role="status" aria-label="Loading"><svg viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="28" /></svg></div> : null}
+    {(started || audioOnly) && (busy || outage || (buffering && !error)) ? <div className="player-loading" role="status" aria-label="Loading"><svg viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="28" /></svg></div> : null}
     {passingError && failure == null ? <div className="player-error" role="alert">{passingError}</div> : null}
     {failedShown ? <div className="player-failed" data-modal="true"><div className="player-failed-card" ref={failedDialog} role="alertdialog" aria-label="Playback problem" aria-describedby="player-failed-message">
       <p id="player-failed-message">{failure}</p>
