@@ -1,7 +1,8 @@
 import { pinFocusedRailItem } from "./spatial";
 
 /*
- * Rows of pictures in the player's menus (`data-picture-row`): chapters, episodes. The player owns
+ * Rows of pictures in the player's menus (`data-picture-row`): chapters, episodes, and the parts of
+ * the page a film ends on (`data-picture-rows` around them). The player owns
  * its keys, so spatial navigation doesn't reach them. Left and Right step along the row, Up and Down
  * go to the row above or below, onto its marked control (`data-row-entry`), else its first.
  */
@@ -17,7 +18,7 @@ export function movePictureRows(key: string): boolean {
     const cards = controls(row);
     next = cards[cards.indexOf(active as HTMLElement) + (key === "ArrowRight" ? 1 : -1)];
   } else {
-    const rows = Array.from(row.closest("[data-hud-pane]")?.querySelectorAll("[data-picture-row]") ?? []).filter(other => controls(other).length);
+    const rows = Array.from(row.closest("[data-hud-pane], [data-picture-rows]")?.querySelectorAll("[data-picture-row]") ?? []).filter(other => controls(other).length);
     const other = rows[rows.indexOf(row) + (key === "ArrowDown" ? 1 : -1)];
     next = other && (other.querySelector<HTMLElement>("[data-row-entry]") ?? controls(other)[0]);
   }
