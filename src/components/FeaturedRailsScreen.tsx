@@ -3,7 +3,7 @@ import { backdropUrl } from "../api/silo";
 import { endKeyRepeat, focusFirstContentCard, focusNavigationTarget, keyRepeating } from "../navigation/spatial";
 import { focusFromPointer } from "../navigation/pointer";
 import { subscribeWatchState } from "../core/watchState";
-import { noteLaunchStep } from "../core/bootSplash";
+import { bootSplashUp, noteLaunchStep, onBootSplashGone } from "../core/bootSplash";
 import { HomeHero, warmBackdrop, type HomeHeroHandle } from "./HomeHero";
 import { LoadError } from "./LoadError";
 import { MediaRail } from "./MediaRail";
@@ -62,6 +62,13 @@ const NEEDED_BELOW = 2;
 const IDLE_ABOVE = 2;
 const IDLE_BELOW = 4;
 const LIVE_IDLE_MS = 450;
+/**
+ * While the startup splash is up, only the two rows that fit on the screen are built (#424). All
+ * the rows of the idle range are one long render and commit, which on a TV kept the main thread
+ * from ending the animation on time and gave the first draw more to do. Nobody can press a key yet;
+ * the rest follow once the splash has gone.
+ */
+const LAUNCH_BELOW = 1;
 const MAX_LIVE_ROWS = 9;
 
 /** Row indexes from `above` rows above `centre` to `below` rows below it. */
@@ -119,8 +126,9 @@ function FeaturedRails({
     return railIndex >= 0 ? { ...remembered, railIndex } : undefined;
   });
   const restorePending = useRef(Boolean(restore));
+  const [underSplash] = useState(bootSplashUp);
   /** Rows that render their cards, by index. */
-  const [live, setLive] = useState<ReadonlySet<number>>(() => rowRange(restore?.railIndex ?? 0, IDLE_ABOVE, IDLE_BELOW));
+  const [live, setLive] = useState<ReadonlySet<number>>(() => underSplash ? rowRange(restore?.railIndex ?? 0, 0, LAUNCH_BELOW) : rowRange(restore?.railIndex ?? 0, IDLE_ABOVE, IDLE_BELOW));
   const liveTimer = useRef<number | undefined>(undefined);
   useEffect(() => () => window.clearTimeout(liveTimer.current), []);
 
@@ -148,7 +156,25 @@ function FeaturedRails({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // The splash has gone: build the rows a launch left out, a moment later so a first key press
+  // doesn't wait behind them. A press before that builds the rows it needs, as always.
+  useEffect(() => {
+    if (!underSplash) return;
+    const catchUp = () => {
+      window.clearTimeout(liveTimer.current);
+      liveTimer.current = window.setTimeout(() => rowFocused(lastRow.current), LIVE_IDLE_MS);
+    };
+    // It can go between the first render and this effect.
+    if (!bootSplashUp()) { catchUp(); return; }
+    return onBootSplashGone(catchUp);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   function rowFocused(index: number, moved = false) {
+    if (bootSplashUp()) {
+      setLive(current => withRows(current, rowRange(index, 0, LAUNCH_BELOW)));
+      return;
+    }
     // A held key mounts nothing: each row it passes would cost a frame or more on a TV, so focus
     // moves over the rows' stand-ins (MediaRail) and the row it stops on fills in on release.
     if (keyRepeating()) {
