@@ -4,6 +4,7 @@ import { focusFirstContentCard } from "../navigation/spatial";
 import type { Session, SiloProfile } from "../types";
 import { AvatarPicture } from "../components/AvatarPicture";
 import { profileAvatarText, profileAvatarUrl } from "../core/profileAvatars";
+import { SignOutDialog } from "../components/ConfirmDialog";
 import { LoadingState } from "../components/LoadingState";
 import { ProfileEditorScreen } from "./ProfileEditorScreen";
 
@@ -44,6 +45,7 @@ export function ProfileSelectionScreen({ session, onSelect, onChangeAccount, onS
   const [editor, setEditor] = useState<{ profileId?: string } | null>(null);
   const [deleteCandidate, setDeleteCandidate] = useState<SiloProfile | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [signingOut, setSigningOut] = useState(false);
   const primary = householdPrimary(profiles);
   const canManage = primary !== undefined;
 
@@ -72,7 +74,8 @@ export function ProfileSelectionScreen({ session, onSelect, onChangeAccount, onS
 
   // Back closes the delete prompt, the editor, then the PIN pad, then leaves manage mode, before the app's Back.
   useEffect(() => {
-    if (!editor && !selected && !manager) return;
+    // Sign Out's question takes Back itself.
+    if (signingOut || (!editor && !selected && !manager)) return;
     const onKey = (event: KeyboardEvent) => {
       if (!isBackKey(event)) return;
       // Backspace inside a text field edits the text; only the remote's Back leaves.
@@ -89,7 +92,7 @@ export function ProfileSelectionScreen({ session, onSelect, onChangeAccount, onS
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [editor, selected, manager, deleteCandidate, deleting]);
+  }, [editor, selected, manager, deleteCandidate, deleting, signingOut]);
 
   // The PIN pad opens with focus on its first key, both for a profile's PIN and for managing
   // profiles; otherwise focus stayed on the page and the first press went to "‹ Profiles" (#135).
@@ -135,6 +138,11 @@ export function ProfileSelectionScreen({ session, onSelect, onChangeAccount, onS
     const id = deleteCandidate?.id;
     setDeleteCandidate(null);
     if (id) requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-profile-delete="${CSS.escape(id)}"]`)?.focus());
+  }
+
+  function keepSignedIn() {
+    setSigningOut(false);
+    requestAnimationFrame(() => document.querySelector<HTMLElement>("[data-profile-sign-out]")?.focus());
   }
 
   /** Android confirmDelete: delete, drop a deleted active selection, reload. */
@@ -301,18 +309,17 @@ export function ProfileSelectionScreen({ session, onSelect, onChangeAccount, onS
             </button>
           ) : null}
           <button type="button" data-tv-focusable="true" className="tv-button secondary compact" onClick={onChangeAccount}>Change account</button>
-          <button type="button" data-tv-focusable="true" className="tv-button secondary compact" onClick={onSignOut}>Sign out</button>
+          <button type="button" data-tv-focusable="true" data-profile-sign-out className="tv-button secondary compact" onClick={() => setSigningOut(true)}>Sign out</button>
         </footer>
       </section>
       {deleteCandidate ? (
-        // Android TvOptionDialog: Delete profile / Cancel; Back dismisses.
+        // Android TvOptionDialog: Delete profile / Cancel; Back dismisses. Focus starts on Cancel (#441).
         <div className="details-more-scrim" data-modal="true" onClick={() => dismissDelete()}>
           <div className="details-more" role="dialog" aria-label={`Delete ${deleteCandidate.name}`} onClick={event => event.stopPropagation()}>
             <h2>Delete {deleteCandidate.name}?</h2>
             <button
               type="button"
               data-tv-focusable="true"
-              autoFocus
               className="browse-panel-row"
               disabled={deleting}
               onClick={() => void confirmDelete()}
@@ -322,12 +329,13 @@ export function ProfileSelectionScreen({ session, onSelect, onChangeAccount, onS
                 <small>This cannot be undone.</small>
               </span>
             </button>
-            <button type="button" data-tv-focusable="true" className="browse-panel-row" disabled={deleting} onClick={() => dismissDelete()}>
+            <button type="button" data-tv-focusable="true" autoFocus className="browse-panel-row" disabled={deleting} onClick={() => dismissDelete()}>
               <span>Cancel</span>
             </button>
           </div>
         </div>
       ) : null}
+      {signingOut ? <SignOutDialog onConfirm={() => { setSigningOut(false); onSignOut(); }} onCancel={keepSignedIn} /> : null}
     </main>
   );
 }
