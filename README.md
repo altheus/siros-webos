@@ -81,6 +81,7 @@ Hopper is an independent, community-built client. It is not affiliated with or e
 - The player shows what it is really playing beside the title, such as 4K · Dolby Vision · Dolby 5.1. Playback → Stats says in plain words why Silo converts a title.
 - A film or episode opens on its own logo and artwork, dimmed, until the picture starts.
 - The player's controls dim over HDR and Dolby Vision, so they don't glare in a dark room.
+- Info in the player shows the cast, with photos and characters.
 - Pause a title and its name, cast, overview and time left appear beside the picture a few seconds after the controls hide.
 - Sleep timer in the player. HDR and Dolby Vision are switched on or off in Settings → Playback → Advanced.
 - Dolby Digital and Dolby Digital Plus audio is sent to the TV untouched, so the TV can pass it to a soundbar or receiver. If the stream fails, playback starts again where it stopped, and the server converts the audio if it fails a second time. When nothing helps, the player says so in plain words and offers Try Again, which carries on from the same position.
