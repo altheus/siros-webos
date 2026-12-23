@@ -22,6 +22,7 @@ const MAX_EVENTS = 4;
 let tvHdr: string | null = null;
 let display: string | null = null;
 let audioProbe: string | null = null;
+let sound: string | null = null;
 let cadence: string | null = null;
 let plans: string[] = [];
 let events: string[] = [];
@@ -70,10 +71,15 @@ export function noteAudioProbe(detail: string) {
   audioProbe = detail;
 }
 
+/** Where the TV sends its sound, and the Dolby codecs that output takes (#464). */
+export function noteSoundOutput(detail: string) {
+  sound = summaryText(detail, 200);
+}
+
 /** The display half of the last playback request, and the player settings that shape it. */
-export function noteDisplayOutput(output: { hdrEvidence: string; hdr10: boolean; hlg: boolean; dolbyVisionProfiles: number[]; hdrPassthrough: boolean; dolbyVision: boolean; forceHdr?: boolean; dts?: boolean }) {
+export function noteDisplayOutput(output: { hdrEvidence: string; hdr10: boolean; hlg: boolean; dolbyVisionProfiles: number[]; hdrPassthrough: boolean; dolbyVision: boolean; forceHdr?: boolean; dts?: boolean; soundbar?: string }) {
   const profiles = output.dolbyVisionProfiles.length ? output.dolbyVisionProfiles.join("/") : "none";
-  display = `${output.hdrEvidence}, hdr10 ${output.hdr10}, hlg ${output.hlg}, dv ${profiles}; passthrough ${output.hdrPassthrough ? "on" : "off"}, dv setting ${output.dolbyVision ? "on" : "off"}${output.forceHdr ? ", force hdr on" : ""}${output.dts == null ? "" : `; dts ${output.dts ? "sent" : "left out"}`}`;
+  display = `${output.hdrEvidence}, hdr10 ${output.hdr10}, hlg ${output.hlg}, dv ${profiles}; passthrough ${output.hdrPassthrough ? "on" : "off"}, dv setting ${output.dolbyVision ? "on" : "off"}${output.forceHdr ? ", force hdr on" : ""}${output.dts == null ? "" : `; dts ${output.dts ? "sent" : "left out"}`}${output.soundbar ? `; soundbar ${output.soundbar}` : ""}`;
 }
 
 /** "23.976fps", short for the summary (#252). */
@@ -148,6 +154,7 @@ export function playbackSummaryLines(): string[] {
   if (tvHdr) lines.push(`TV HDR: ${tvHdr}`);
   if (display) lines.push(`Sent: ${display}`);
   if (audioProbe) lines.push(`DTS: ${audioProbe}`);
+  if (sound) lines.push(`Sound: ${sound}`);
   for (const plan of plans) lines.push(`Plan ${plan}`);
   if (cadence) lines.push(`Frames: ${cadence}`);
   for (const event of events) lines.push(`Event ${event}`);
@@ -159,6 +166,7 @@ export function resetPlaybackSummary() {
   tvHdr = null;
   display = null;
   audioProbe = null;
+  sound = null;
   cadence = null;
   plans = [];
   events = [];
