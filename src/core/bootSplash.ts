@@ -211,7 +211,12 @@ const RENDER_WAIT_MS = 1500;
  */
 export function afterBootSplashStarts(callback: () => void) {
   const splash = document.getElementById("boot-splash");
-  if (!splash || (window as SplashWindow).__bootSplashStart != null) {
+  if (!splash) {
+    callback();
+    return;
+  }
+  if ((window as SplashWindow).__bootSplashStart != null) {
+    noteLaunchStep("render");
     callback();
     return;
   }
