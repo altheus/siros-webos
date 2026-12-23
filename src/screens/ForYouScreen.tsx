@@ -4,7 +4,7 @@ import { FeaturedRailsScreen } from "../components/FeaturedRailsScreen";
 import { RecommendationsContext } from "../components/RecommendationsContext";
 import { focusFirstContentCard } from "../navigation/spatial";
 import { useWatchStateRefresh } from "../core/watchState";
-import type { HomeRail, Session, SiloItem } from "../types";
+import type { HomeRail, OpenItem, Session } from "../types";
 import { LoadingState } from "../components/LoadingState";
 
 export function ForYouScreen({
@@ -12,7 +12,7 @@ export function ForYouScreen({
   onOpen
 }: {
   session: Session;
-  onOpen: (item: SiloItem) => void;
+  onOpen: OpenItem;
 }) {
   const [rails, setRails] = useState<HomeRail[]>([]);
   const [loading, setLoading] = useState(true);

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { imageUrl, searchBoxSets, searchItems } from "../api/silo";
 import { MediaCard } from "../components/MediaCard";
 import { forgetPlace, rememberedPlace, rememberPlace } from "../core/returnPlace";
-import type { Session, SiloItem } from "../types";
+import type { OpenItem, Session, SiloItem } from "../types";
 
 /**
  * The search a result was opened from (core/returnPlace). Back shows the same query and results
@@ -15,7 +15,7 @@ export function SearchScreen({
   onOpen
 }: {
   session: Session;
-  onOpen: (item: SiloItem) => void;
+  onOpen: OpenItem;
 }) {
   const [returned] = useState(() => rememberedPlace<SearchPlace>(session, "search") ?? null);
   const [query, setQuery] = useState(returned?.query ?? "");
@@ -121,7 +121,7 @@ export function SearchScreen({
             session={session}
             item={item}
             image={imageUrl(session, item)}
-            onOpen={() => { rememberPlace<SearchPlace>(session, "search", { query: resultsQuery.current, items, index }); onOpen(item); }}
+            onOpen={options => { rememberPlace<SearchPlace>(session, "search", { query: resultsQuery.current, items, index }); onOpen(item, options); }}
           />
         ))}
       </div> : null}

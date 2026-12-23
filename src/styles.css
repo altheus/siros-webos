@@ -4794,6 +4794,25 @@ body {
   width: min(420px, 76vw);
 }
 
+/* Play from a card's menu, until the player opens (#439). A quick start shows nothing. */
+.card-play-starting {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 40;
+  display: grid;
+  place-items: center;
+  background: rgba(0,0,0,.6);
+  opacity: 0;
+  animation: card-play-starting .15s linear .3s forwards;
+}
+
+@keyframes card-play-starting {
+  to { opacity: 1; }
+}
+
 .media-card-wrap {
   min-width: 0;
 }

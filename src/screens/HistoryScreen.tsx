@@ -3,12 +3,12 @@ import { getHistoryPage, imageUrl } from "../api/silo";
 import { MediaCard } from "../components/MediaCard";
 import { forgetPlace, loadToPlace, rememberedPlace, rememberPlace, type CardPlace } from "../core/returnPlace";
 import { useGridEntryFocus } from "../navigation/entryFocus";
-import type { Session, SiloItem } from "../types";
+import type { OpenItem, Session, SiloItem } from "../types";
 import { LoadingState } from "../components/LoadingState";
 
 export function HistoryScreen({ session, onOpen }: {
   session: Session;
-  onOpen: (item: SiloItem) => void;
+  onOpen: OpenItem;
 }) {
   const [returned] = useState(() => rememberedPlace<CardPlace>(session, "history"));
   const [items, setItems] = useState<SiloItem[]>([]);
@@ -83,7 +83,7 @@ export function HistoryScreen({ session, onOpen }: {
       {error ? <div className="error">{error}</div> : null}
       {loading ? <LoadingState label="Loading watch history" /> : items.length ? (
         <div className="library-grid">
-          {items.map((item, index) => <MediaCard key={item.Id} session={session} item={item} image={imageUrl(session, item)} onOpen={() => { rememberPlace<CardPlace>(session, "history", { id: item.Id, index }); onOpen(item); }} />)}
+          {items.map((item, index) => <MediaCard key={item.Id} session={session} item={item} image={imageUrl(session, item)} onOpen={options => { rememberPlace<CardPlace>(session, "history", { id: item.Id, index }); onOpen(item, options); }} />)}
         </div>
       ) : !error ? <div className="empty-state"><h2>No watch history yet</h2><p>Titles you watch will appear here.</p></div> : null}
       {cursor ? <div className="history-load-more" ref={sentinel} aria-live="polite">

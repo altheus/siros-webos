@@ -4,7 +4,7 @@ import type { PersonDetail } from "../api/silo";
 import { MediaCard } from "../components/MediaCard";
 import { loadToPlace, type CardPlace } from "../core/returnPlace";
 import { useGridEntryFocus } from "../navigation/entryFocus";
-import type { Session, SiloItem } from "../types";
+import type { OpenOptions, Session, SiloItem } from "../types";
 import { LoadingState } from "../components/LoadingState";
 
 export function PersonScreen({ session, personId, name, returnTo, onOpen }: {
@@ -13,7 +13,7 @@ export function PersonScreen({ session, personId, name, returnTo, onOpen }: {
   name: string;
   /** The title Back came from, to put focus back on. */
   returnTo?: CardPlace;
-  onOpen: (item: SiloItem, place: CardPlace) => void;
+  onOpen: (item: SiloItem, place: CardPlace, options?: OpenOptions) => void;
 }) {
   const [person, setPerson] = useState<PersonDetail | null>(null);
   const [items, setItems] = useState<SiloItem[]>([]);
@@ -91,7 +91,7 @@ export function PersonScreen({ session, personId, name, returnTo, onOpen }: {
           <h2 className="person-filmography-title">Filmography</h2>
           {items.length ? (
             <div className="library-grid">
-              {items.map((item, index) => <MediaCard key={item.Id} session={session} item={item} image={imageUrl(session, item)} variant="browse" onOpen={() => onOpen(item, { id: item.Id, index })} />)}
+              {items.map((item, index) => <MediaCard key={item.Id} session={session} item={item} image={imageUrl(session, item)} variant="browse" onOpen={options => onOpen(item, { id: item.Id, index }, options)} />)}
             </div>
           ) : <div className="screen-state">No titles found.</div>}
           {cursor ? <div ref={sentinel} className="browse-load-more" aria-hidden="true" /> : null}

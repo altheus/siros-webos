@@ -4,7 +4,7 @@ import { MediaCard } from "../components/MediaCard";
 import { LoadingState } from "../components/LoadingState";
 import { focusFirstContentCard } from "../navigation/spatial";
 import { filterTvVisibleTypes, matchesLibraryMediaScope } from "../core/tvMediaTypes";
-import type { Session, SiloItem } from "../types";
+import type { OpenItem, Session, SiloItem } from "../types";
 
 export type SectionBrowseArgs = {
   sectionId: string;
@@ -62,7 +62,7 @@ function sectionBrowseKey(args: SectionBrowseArgs) {
 export function SectionBrowseScreen({ session, args, onOpen }: {
   session: Session;
   args: SectionBrowseArgs;
-  onOpen: (item: SiloItem) => void;
+  onOpen: OpenItem;
 }) {
   const [items, setItems] = useState<SiloItem[]>([]);
   const [nextCursor, setNextCursor] = useState<string | undefined>();
@@ -194,7 +194,7 @@ export function SectionBrowseScreen({ session, args, onOpen }: {
                 item={item}
                 image={imageUrl(session, item)}
                 variant="browse"
-                onOpen={() => { sectionReturnTargets.set(argsKey, item.Id); onOpen(item); }}
+                onOpen={options => { sectionReturnTargets.set(argsKey, item.Id); onOpen(item, options); }}
               />
             ))}
           </div>

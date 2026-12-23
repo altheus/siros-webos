@@ -1,19 +1,27 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { getCollectionItemsPage, getCollections, imageUrl } from "../api/silo";
 import { MediaCard } from "../components/MediaCard";
 import { ArtworkImage } from "../components/ArtworkImage";
-import { focusFirstContentCard } from "../navigation/spatial";
-import type { Session, SiloCollection, SiloItem } from "../types";
+import { forgetPlace, loadToPlace, rememberedPlace, rememberPlace, type CardPlace } from "../core/returnPlace";
+import { useGridEntryFocus } from "../navigation/entryFocus";
+import type { OpenItem, Session, SiloCollection, SiloItem } from "../types";
 import { LoadingState } from "../components/LoadingState";
+
+/** Where Back returns to: the title, in the collection it was opened from. */
+type CollectionPlace = CardPlace & { collection: SiloCollection; opener?: string };
 
 export function CollectionsScreen({ session, onOpen, initialCollection, onLeave }: {
   session: Session;
-  onOpen: (item: SiloItem) => void;
+  onOpen: OpenItem;
   /** Opened from a Home row of collections (#170): show this collection straight away. */
   initialCollection?: SiloCollection;
   /** Back from `initialCollection` returns to where it was opened, not to the Collections grid. */
   onLeave?: () => void;
 }) {
+  const [returned] = useState(() => {
+    const place = rememberedPlace<CollectionPlace>(session, "collections");
+    return place && place.opener === initialCollection?.id ? place : undefined;
+  });
   const [collections, setCollections] = useState<SiloCollection[]>([]);
   const [selected, setSelected] = useState<SiloCollection | null>(null);
   const [items, setItems] = useState<SiloItem[]>([]);
@@ -33,11 +41,8 @@ export function CollectionsScreen({ session, onOpen, initialCollection, onLeave 
     return () => { alive = false; };
   }, [session]);
 
-  useEffect(() => {
-    if (loading) return;
-    const frame = requestAnimationFrame(focusFirstContentCard);
-    return () => cancelAnimationFrame(frame);
-  }, [loading, selected, items]);
+  const cardIds = useMemo(() => selected ? items.map(item => item.Id) : [], [selected, items]);
+  useGridEntryFocus(loading, cardIds, returned, () => forgetPlace("collections"));
 
   useEffect(() => {
     if (!selected || !cursor || loading || loadingMore || error) return;
@@ -52,13 +57,15 @@ export function CollectionsScreen({ session, onOpen, initialCollection, onLeave 
 
   const openedInitial = useRef(false);
   useEffect(() => {
-    if (!initialCollection || openedInitial.current) return;
+    if (openedInitial.current) return;
+    const opened = returned?.collection ?? initialCollection;
+    if (!opened) return;
     openedInitial.current = true;
-    void openCollection(initialCollection);
+    void openCollection(opened, returned);
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialCollection]);
 
-  async function openCollection(collection: SiloCollection) {
+  async function openCollection(collection: SiloCollection, place?: CardPlace) {
     setSelected(collection);
     setLoading(true);
     setError("");
@@ -66,7 +73,8 @@ export function CollectionsScreen({ session, onOpen, initialCollection, onLeave 
     setCursor(undefined);
     seenCursors.current.clear();
     try {
-      const page = await getCollectionItemsPage(session, collection);
+      // Back loads as far as the card that was opened.
+      const page = await loadToPlace(next => getCollectionItemsPage(session, collection, next), place);
       setItems(page.items);
       setCursor(page.nextCursor);
     } catch (cause) {
@@ -122,7 +130,7 @@ export function CollectionsScreen({ session, onOpen, initialCollection, onLeave 
         {error ? <div className="error">{error}</div> : null}
         {loading ? <LoadingState label="Loading collection" /> : items.length ? (
           <div className="library-grid">
-            {items.map(item => <MediaCard key={item.Id} session={session} item={item} image={imageUrl(session, item)} onOpen={() => onOpen(item)} />)}
+            {items.map((item, index) => <MediaCard key={item.Id} session={session} item={item} image={imageUrl(session, item)} onOpen={options => { rememberPlace<CollectionPlace>(session, "collections", { id: item.Id, index, collection: selected, opener: initialCollection?.id }); onOpen(item, options); }} />)}
           </div>
         ) : !error ? <div className="empty-state compact-empty-state"><h2>This collection is empty</h2></div> : null}
         {cursor ? (

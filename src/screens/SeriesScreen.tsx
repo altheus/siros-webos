@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { placeRailItem, resetSlidingRail } from "../navigation/spatial";
 import { focusFromPointer } from "../navigation/pointer";
+import { useReturnedToRow } from "../navigation/rowReturn";
 import { subscribePlaybackSettled } from "../core/watchState";
 import { checkSpeedBeforePlay } from "../core/bandwidthProbe";
 import { backdropUrl, getCatalogItem, getEpisodes, getRequestsFeatureStatus, getSeasonRequestState, getUnavailableEpisodes, getUnavailableEpisodesCapability, requestSeason, setSeriesRequestFollow, requestDescriptionTranslation, getSeasons, getShuffleCapability, getSimilarItems, imageUrl, isFavorite, isInWatchlist, mediaLogoUrl, setFavorite, setWatched, setWatchlist } from "../api/silo";
@@ -25,7 +26,7 @@ import { localToday, seasonRail, type EpisodeGap, type RailEntry } from "../core
 import { showMissingEpisodes } from "../core/missingEpisodes";
 import { isWatched, resolveNextUp, resumePosition } from "../core/episodeNavigation";
 import { WatchPartyMoreRow } from "../components/WatchPartyMoreRow";
-import type { Session, SiloItem } from "../types";
+import type { OpenItem, Session, SiloItem } from "../types";
 import { applyWatchedState, publishWatchState } from "../core/watchState";
 import { RatingStars } from "../components/RatingStars";
 import { LoadingState } from "../components/LoadingState";
@@ -40,9 +41,9 @@ type Props = {
   onPlayEpisode: (episode: SiloItem, startPosition: number, choices?: PlaybackChoices) => void;
   onShuffle: (kind: string, id: string | number) => Promise<void>;
   /** A pick from the More Like This rail (#177). */
-  onOpenSimilar: (item: SiloItem) => void;
+  onOpenSimilar: OpenItem;
   /** A card from "Also in" (#206): a collection, or a title from its preview row. */
-  onOpenCollection: (item: SiloItem) => void;
+  onOpenCollection: OpenItem;
   restoreCastIndex?: number;
   onOpenPerson: (person: DetailPerson, index: number) => void;
   onPlayExtra: (trailer: DetailTrailer) => void;
@@ -139,6 +140,8 @@ export function SeriesScreen({ session, series, initialEpisode, onPlayEpisode, o
   /** The season was chosen by pointing at its button: the row stays still under the pointer. */
   const seasonFromPointer = useRef(false);
   const entryHandled = useRef(false);
+  /** Shown on the way back to a card in the rows below (#439), which takes focus instead of Play. */
+  const returnedToRow = useReturnedToRow();
 
   useEffect(() => {
     let alive = true;
@@ -206,7 +209,7 @@ export function SeriesScreen({ session, series, initialEpisode, onPlayEpisode, o
 
   useEffect(() => {
     if (loading || entryHandled.current || !seasons.length) return;
-    if (restoreCastIndex != null) { entryHandled.current = true; return; }
+    if (restoreCastIndex != null || returnedToRow.current) { entryHandled.current = true; return; }
     entryHandled.current = true;
     nextUpRef.current = initialEpisode ? undefined : nextUp;
     // An episode folded into another row's video (#261) is found as that row.

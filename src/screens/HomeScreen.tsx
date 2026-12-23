@@ -6,7 +6,7 @@ import { loadHomeLayout } from "../api/homeLayout";
 import { arrangeHomeRails, hasLocalHomeLayout, readHomeSectionLayout } from "../core/homeSections";
 import { cachedHomeRails, homeRailsKey, storeHomeRails } from "../core/homeRailsCache";
 import { useWatchStateRefresh } from "../core/watchState";
-import type { HomeRail, Session, SiloItem } from "../types";
+import type { HomeRail, OpenItem, Session } from "../types";
 import { LoadingState } from "../components/LoadingState";
 
 export function HomeScreen({
@@ -15,7 +15,7 @@ export function HomeScreen({
   onExplore
 }: {
   session: Session;
-  onOpen: (item: SiloItem) => void;
+  onOpen: OpenItem;
   onExplore?: (rail: HomeRail) => void;
 }) {
   const key = homeRailsKey(session);

@@ -115,6 +115,12 @@ export type SiloItem = {
   };
 };
 
+/** How a card's title is opened: its page, or `play` to start it at once, as its page's Play would (#439). */
+export type OpenOptions = { play?: boolean; /** The card, when it is in a row. */ place?: RowPlace };
+/** A card in a row on a title's page, to return to (navigation/rowReturn). */
+export type RowPlace = { railId: string; id: string; index: number };
+export type OpenItem = (item: SiloItem, options?: OpenOptions) => void;
+
 export type ItemsResponse = {
   Items: SiloItem[];
   TotalRecordCount?: number;

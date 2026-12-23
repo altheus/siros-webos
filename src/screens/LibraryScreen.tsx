@@ -7,7 +7,7 @@ import { browsePrefsKey, readBrowsePrefs, readPreserve, writeBrowsePrefs, writeP
 import { LibraryBrowsePanels } from "./LibraryBrowsePanels";
 import type { BrowseSortKey, BrowseSortOption } from "./LibraryBrowsePanels";
 import { attemptFirstContentFocus, focusFirstContentCard, focusNavigationTarget } from "../navigation/spatial";
-import type { Session, SiloItem, SiloLibrary } from "../types";
+import type { OpenItem, Session, SiloItem, SiloLibrary } from "../types";
 import { LoadingState } from "../components/LoadingState";
 import { isTvDevice } from "../core/artwork";
 import { applyGridPaintWindow } from "../navigation/gridWindow";
@@ -203,7 +203,7 @@ export function LibraryScreen({
   libraries: SiloLibrary[];
   selectableLibraries?: boolean;
   itemTypes?: string[];
-  onOpen: (item: SiloItem) => void;
+  onOpen: OpenItem;
   onShuffle: (kind: string, id: string | number) => Promise<void>;
   collection?: { id: string; name: string; source: CatalogScope["source"] };
   presetGroups?: CatalogQueryGroup[];
@@ -790,7 +790,7 @@ export function LibraryScreen({
               {visibleItems.length ? (
                 <div className="library-grid">
                   {visibleItems.map((item) => (
-                    <MediaCard key={item.Id} session={session} item={item} image={imageUrl(session, item)} onOpen={() => { browseReturnTargets.set(surfaceKey, item.Id); if (genreRow && selectedGenre) genreSelections.set(surfaceKey, selectedGenre); onOpen(item); }} variant="browse" />
+                    <MediaCard key={item.Id} session={session} item={item} image={imageUrl(session, item)} onOpen={options => { browseReturnTargets.set(surfaceKey, item.Id); if (genreRow && selectedGenre) genreSelections.set(surfaceKey, selectedGenre); onOpen(item, options); }} variant="browse" />
                   ))}
                 </div>
               ) : <div className="screen-state">{hasMoreBrowseItems ? "Loading library items…" : libraryEmpty === false || (libraryEmpty === null && (catalogGroups.length || namePrefix)) ? "No titles match the current filters." : "This library is empty."}</div>}

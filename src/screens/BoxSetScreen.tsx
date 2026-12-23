@@ -4,8 +4,9 @@ import { ExpandableOverview } from "../components/ExpandableOverview";
 import { PlayIcon } from "../components/icons";
 import { LoadingState } from "../components/LoadingState";
 import { MediaRail } from "../components/MediaRail";
+import { useReturnedToRow } from "../navigation/rowReturn";
 import { boxSetFacts, boxSetPlayTarget } from "../core/boxSetPlay";
-import type { Session, SiloBoxSet, SiloItem } from "../types";
+import type { OpenItem, Session, SiloBoxSet, SiloItem } from "../types";
 
 /**
  * A movie box set (#171; Android TV #646, tvOS #852): the movie page's hero with the collection's
@@ -17,12 +18,14 @@ export function BoxSetScreen({ session, boxSetId, libraryId, title, onOpen, onPl
   boxSetId: string;
   libraryId: string;
   title?: string;
-  onOpen: (item: SiloItem) => void;
+  onOpen: OpenItem;
   onPlay: (item: SiloItem, startPosition: number) => void;
 }) {
   const [boxSet, setBoxSet] = useState<SiloBoxSet | null>(null);
   const [error, setError] = useState("");
   const playRef = useRef<HTMLButtonElement>(null);
+  /** Shown on the way back to a film's card (#439), which takes focus instead of Play. */
+  const returnedToRow = useReturnedToRow();
 
   useEffect(() => {
     let alive = true;
@@ -34,7 +37,7 @@ export function BoxSetScreen({ session, boxSetId, libraryId, title, onOpen, onPl
   }, [session, boxSetId, libraryId]);
 
   useEffect(() => {
-    if (!boxSet) return;
+    if (!boxSet || returnedToRow.current) return;
     const frame = requestAnimationFrame(() => playRef.current?.focus({ preventScroll: true }));
     return () => cancelAnimationFrame(frame);
   }, [boxSet?.id]);

@@ -4,7 +4,7 @@ import { MediaCard } from "../components/MediaCard";
 import { SortDropdown } from "../components/SortDropdown";
 import { forgetPlace, rememberedPlace, rememberPlace, type CardPlace } from "../core/returnPlace";
 import { useGridEntryFocus } from "../navigation/entryFocus";
-import type { Session, SiloItem } from "../types";
+import type { OpenItem, Session, SiloItem } from "../types";
 import { LoadingState } from "../components/LoadingState";
 
 type PersonalSort = "added" | "title" | "movies" | "series";
@@ -32,7 +32,7 @@ export function PersonalScreen({
 }: {
   session: Session;
   kind: "favorites" | "watchlist";
-  onOpen: (item: SiloItem) => void;
+  onOpen: OpenItem;
 }) {
   const [returned] = useState(() => rememberedPlace<PersonalPlace>(session, kind));
   const [items, setItems] = useState<SiloItem[]>([]);
@@ -114,7 +114,7 @@ export function PersonalScreen({
       {loading ? <LoadingState label="Loading" /> : items.length ? (
         <div className="library-grid">
           {filteredItems.map((item, index) => (
-            <MediaCard key={item.Id} session={session} item={item} image={imageUrl(session, item)} onOpen={() => { rememberPlace<PersonalPlace>(session, kind, { id: item.Id, index, sort, filter }); onOpen(item); }} />
+            <MediaCard key={item.Id} session={session} item={item} image={imageUrl(session, item)} onOpen={options => { rememberPlace<PersonalPlace>(session, kind, { id: item.Id, index, sort, filter }); onOpen(item, options); }} />
           ))}
         </div>
       ) : (
