@@ -25,7 +25,7 @@ import type { PlaybackChoices, WatchDetail } from "../api/playback";
 import type { DetailPerson, DetailTrailer, SeasonRequestState } from "../api/silo";
 import { localToday, seasonRail, type EpisodeGap, type RailEntry } from "../core/episodeGaps";
 import { showMissingEpisodes } from "../core/missingEpisodes";
-import { isWatched, resolveNextUp, resumePosition } from "../core/episodeNavigation";
+import { isWatched, resolveNextUp, resumePosition, resumeSeason, seriesStarted } from "../core/episodeNavigation";
 import { WatchPartyMoreRow } from "../components/WatchPartyMoreRow";
 import type { OpenItem, Session, SiloItem } from "../types";
 import { applyWatchedState, publishWatchState } from "../core/watchState";
@@ -215,19 +215,18 @@ export function SeriesScreen({ session, series, initialEpisode, onPlayEpisode, o
     () => seasons.flatMap(season => episodesBySeason[seasonNumber(season)] ?? []),
     [seasons, episodesBySeason]
   );
-  const nextUp = useMemo(() => resolveNextUp(allEpisodes), [allEpisodes]);
-  const nextUpRef = useRef<SiloItem | undefined>(undefined);
 
   useEffect(() => {
     if (loading || entryHandled.current || !seasons.length) return;
-    if (restoreCastIndex != null || returnedToRow.current) { entryHandled.current = true; return; }
     entryHandled.current = true;
-    nextUpRef.current = initialEpisode ? undefined : nextUp;
     // An episode folded into another row's video (#261) is found as that row.
     const target = initialEpisode ? allEpisodes.find(episode => episode.Id === initialEpisode.Id) ?? anchorOf(allEpisodes, initialEpisode.Id) : undefined;
+    // The season is settled here: a later read, with other marks, never moves the viewer to another.
+    if (target?.ParentIndexNumber != null) setMode(String(target.ParentIndexNumber));
+    else if (activeSeason) setMode(String(seasonNumber(activeSeason)));
+    if (target) setFocusedEpisodeId(target.Id);
+    if (restoreCastIndex != null || returnedToRow.current) return;
     if (target && target.ParentIndexNumber != null) {
-      setMode(String(target.ParentIndexNumber));
-      setFocusedEpisodeId(target.Id);
       requestAnimationFrame(() => requestAnimationFrame(() => {
         const card = railRef.current?.querySelector<HTMLElement>(`[data-episode-id="${CSS.escape(target.Id)}"]`);
         if (card) placeRailItem(card);
@@ -237,7 +236,8 @@ export function SeriesScreen({ session, series, initialEpisode, onPlayEpisode, o
     } else {
       playRef.current?.focus({ preventScroll: true });
     }
-  }, [loading, seasons, allEpisodes, initialEpisode, nextUp]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loading, seasons, allEpisodes, initialEpisode]);
 
   useEffect(() => {
     if (!moreOpen) return;
@@ -264,10 +264,8 @@ export function SeriesScreen({ session, series, initialEpisode, onPlayEpisode, o
   }
 
   const activeSeason = seasons.find(season => String(seasonNumber(season)) === mode)
-    ?? (initialEpisode
-      ? seasons.find(season => seasonNumber(season) === (initialEpisode.ParentIndexNumber ?? 0))
-      : seasons.find(season => seasonNumber(season) > 0))
-    ?? seasons[0];
+    ?? (initialEpisode ? seasons.find(season => seasonNumber(season) === (initialEpisode.ParentIndexNumber ?? 0)) : undefined)
+    ?? resumeSeason(seasons);
   const railSeasonNumber = activeSeason ? seasonNumber(activeSeason) : 0;
   const railEpisodes = episodesBySeason[railSeasonNumber] ?? [];
   // Upcoming and missing episodes (#304), read per season where the server lists them.
@@ -363,8 +361,18 @@ export function SeriesScreen({ session, series, initialEpisode, onPlayEpisode, o
     if (tab) placeRailItem(tab);
   }, [railSeasonNumber, seasons.length]);
   const focusedEpisode = allEpisodes.find(episode => episode.Id === focusedEpisodeId && episode.ParentIndexNumber === railSeasonNumber);
-  const highlightedId = focusedEpisodeId ?? nextUpRef.current?.Id;
-  const target = focusedEpisode ?? (initialEpisode && railEpisodes.some(episode => episode.Id === initialEpisode.Id) ? initialEpisode : railEpisodes[0]);
+  /** What Play starts: the episode the viewer is on, else the one they are up to in this season (#474). */
+  const target = focusedEpisode ?? resolveNextUp(railEpisodes);
+  // That episode's card is in view whenever focus is elsewhere: on entry, in another season, or
+  // once a read changes the marks or adds the missing episodes.
+  const targetId = target?.Id;
+  useEffect(() => {
+    const rail = railRef.current;
+    if (loading || !rail || rail.contains(document.activeElement)) return;
+    const card = targetId ? rail.querySelector<HTMLElement>(`[data-episode-id="${CSS.escape(targetId)}"]`) : null;
+    if (card) placeRailItem(card);
+    else resetSlidingRail(rail);
+  }, [loading, railSeasonNumber, targetId, railEntries.length]);
   const resume = resumePosition(target);
   // Android's form ("Resume S2:E3"). The time left is a ring in the facts row, as on Details.
   const playLabel = target ? `${resume > 0 ? "Resume" : "Play"} ${code(target)}` : "Play";
@@ -463,16 +471,19 @@ export function SeriesScreen({ session, series, initialEpisode, onPlayEpisode, o
     : hasMachineTranslatedOverview(show.MachineTranslatedFields) && translation !== "translating");
   const showTranslateButton = !focusedEpisode && Boolean(show.PendingTranslationLanguage) && (onView === "button" || translation !== "idle");
   const advisory = advisoryAgeShown() ? advisoryBadge(show.AdvisoryAge, show.AdvisorySource) : undefined;
-  const heroFacts = focusedEpisode ? seriesEpisodeFacts(focusedEpisode, titleRatings(show)) : titleFacts(show, seasonCount);
+  // The facts are those of the episode Play starts, as on tvOS; a show nobody on this profile has
+  // started keeps its own (year, seasons, genres) until an episode has focus. The description stays the show's until
+  // an episode has focus, as on Android TV: this is the only place that shows it.
+  const started = useMemo(() => seriesStarted(allEpisodes), [allEpisodes]);
+  const factsEpisode = focusedEpisode ?? (started ? target : undefined);
+  const heroFacts = factsEpisode ? seriesEpisodeFacts(factsEpisode, titleRatings(show)) : titleFacts(show, seasonCount);
   const heroBackdrop = backdropUrl(session, show);
 
   function selectMode(next: string) {
     if (next === mode) return;
     setMode(next);
     setFocusedEpisodeId(undefined);
-    requestAnimationFrame(() => {
-      resetSlidingRail(railRef.current);
-    });
+    setRememberedEpisodeId(undefined);
   }
 
   async function toggleWatchlist() {
@@ -526,7 +537,7 @@ export function SeriesScreen({ session, series, initialEpisode, onPlayEpisode, o
   const canShuffleSeason = activeSeason && railEpisodes.length >= 2 && shuffleKinds.includes("season");
 
   return (
-    <main className="series-screen" data-last-episode={rememberedEpisodeId ?? ""}>
+    <main className="series-screen" data-last-episode={rememberedEpisodeId ?? targetId ?? ""}>
       <div className="series-hero" style={{ backgroundImage: heroBackdrop ? `url("${heroBackdrop}")` : undefined }}>
         <div className="series-hero-scrim" />
         <div className="series-copy">
@@ -627,7 +638,7 @@ export function SeriesScreen({ session, series, initialEpisode, onPlayEpisode, o
                 else if (entry.gap.kind === "missing") void actOnMissing();
               }} />
           ) : ((episode: SiloItem) => (
-            <EpisodeCard key={episode.Id} session={session} episode={episode} current={highlightedId === episode.Id}
+            <EpisodeCard key={episode.Id} session={session} episode={episode} current={targetId === episode.Id}
               onFocus={() => { setActiveButton(null); setMode(String(episode.ParentIndexNumber ?? 0)); setFocusedEpisodeId(episode.Id); setRememberedEpisodeId(episode.Id); }}
               onOpen={() => onPlayEpisode(episode, resumePosition(episode))}
               onSetWatched={(changed, next) => void markWatched(changed.Id, next)}

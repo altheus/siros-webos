@@ -1,4 +1,5 @@
 import { gridColumns } from "./gridWindow";
+import { focusFromPointer } from "./pointer";
 export type Direction = "left" | "right" | "up" | "down";
 
 const directionKeys: Record<string, Direction> = {
@@ -1281,7 +1282,11 @@ export function installSpatialNavigation() {
     }
   };
 
-  const onFocusIn = (event: FocusEvent) => rememberHeroButton(event.target);
+  const onFocusIn = (event: FocusEvent) => {
+    // The pointer moving to another control is the viewer choosing, as a key is.
+    if (focusFromPointer()) waitingNavItem = null;
+    rememberHeroButton(event.target);
+  };
   window.addEventListener("keydown", onKeyDown);
   window.addEventListener("keyup", onKeyUp);
   document.addEventListener("focusin", onFocusIn);

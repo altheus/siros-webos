@@ -33,6 +33,7 @@ import { displayHdrEvidence, displaySupportsHdr } from "../platform/displayHdr";
 import { detectedDolbyVisionProfiles } from "../platform/dolbyVision";
 import { artUrl, getHomeRails, getShuffle, skipShuffle } from "../api/silo";
 import { cachedHomeRails, storeHomeRails } from "../core/homeRailsCache";
+import { withoutRemovedSince } from "../core/homeDismissal";
 import { stripPlaylistToken, withPlaylistToken } from "../core/hlsPlaylistToken";
 import type { HlsConfig, Loader, LoaderCallbacks, LoaderConfiguration, PlaylistLoaderContext } from "hls.js";
 import { parseSubtitleAppearance, SUBTITLE_APPEARANCE_CHOICES, SUBTITLE_APPEARANCE_FIELDS, subtitleChoiceLabel, subtitleCueCss } from "../core/subtitleStyle";
@@ -1090,7 +1091,11 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     };
     const cached = cachedHomeRails(session);
     if (cached) fill(cached);
-    else if (playing) void getHomeRails(session).then(rails => fill(storeHomeRails(session, rails))).catch(() => { if (alive) setOnDeckItems([]); });
+    else if (playing) {
+      // Without the cards removed from Home while this was being read (#440).
+      const startedAt = performance.now();
+      void getHomeRails(session).then(rails => fill(storeHomeRails(session, withoutRemovedSince(session, rails, startedAt)))).catch(() => { if (alive) setOnDeckItems([]); });
+    }
     return () => { alive = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [item.Id, session, needsOnDeckFetch && playing]);

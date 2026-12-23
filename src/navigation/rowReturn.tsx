@@ -1,6 +1,7 @@
 import { createContext, useContext, useEffect, useRef } from "react";
 import type { MutableRefObject, ReactNode } from "react";
 import type { RowPlace } from "../types";
+import { focusFromPointer } from "./pointer";
 
 /**
  * Back to a card in a row on a title's or a box set's page (#439). Grids have core/returnPlace and
@@ -11,12 +12,17 @@ const RowReturnContext = createContext<MutableRefObject<RowPlace | undefined>>({
 
 export function RowReturn({ place, children }: { place: RowPlace | undefined; children: ReactNode }) {
   const pending = useRef(place);
-  // Once the viewer has moved, a row that loads late leaves focus alone. The Back that closed the
-  // player may still be held.
+  // Once the viewer has moved, with the remote or the pointer, a row that loads late leaves focus
+  // alone. The Back that closed the player may still be held.
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => { if (!event.repeat) pending.current = undefined; };
+    const onFocus = () => { if (focusFromPointer()) pending.current = undefined; };
     window.addEventListener("keydown", onKey, true);
-    return () => window.removeEventListener("keydown", onKey, true);
+    document.addEventListener("focusin", onFocus);
+    return () => {
+      window.removeEventListener("keydown", onKey, true);
+      document.removeEventListener("focusin", onFocus);
+    };
   }, []);
   return <RowReturnContext.Provider value={pending}>{children}</RowReturnContext.Provider>;
 }
