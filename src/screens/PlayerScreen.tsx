@@ -46,10 +46,12 @@ import { AiTranslateDialog, type AiSource } from "../components/AiTranslateDialo
 import { createAiTranslateStore, type AiTranslateStore } from "../core/aiTranslateJob";
 import { getAiStatus, getSubtitleProviderStatus, SUBTITLE_PROVIDER_STATUS_TIMEOUT_MS, subtitleSearchAvailableAfter, type AiStatus } from "../api/subtitles";
 import { registerRemotePlayer, type RemotePlayer } from "../control/hub";
+import { nextUpBack } from "../core/playerSettings";
 import { markerRanges, rangeKey, upNextStart } from "../core/markerTimeline";
 import { forgetLeftRanges, SKIP_PROMPT_SECONDS, skipOfferAt } from "../core/skipPill";
 import { episodeLabel } from "../core/episodeLabel";
 import { createSubtitleSyncStore, delaySecondsLabel, FORBIDDEN_MESSAGE, timingActionsFor, timingValue, type SubtitleSyncStore, type SyncUiState } from "../core/subtitleSync";
+import { savedStart } from "../core/onDeckPick";
 import { crossesNextUpPoint, DEFAULT_NEXT_UP_PROMPT_SECONDS, delayLabel, localAudioSyncMs, nextUpOpensItself, nextUpPromptSeconds, localPassOutThreshold, localResumeRewindSeconds, localSubtitleSyncMs, markerAction, resumePositionWithRewind, setLocalAudioSyncMs, setLocalSubtitleSyncMs } from "../core/playerSettings";
 
 type PlaybackState = { plan: PlaybackPlan; playbackAttemptId: string; planAttemptId: string; attemptedKeys: string[]; capKbps?: number | null };
@@ -179,7 +181,7 @@ type Pill = { kind: PillKind; key: string; label: string; secondsRemaining: numb
 /** The player's menus, as tvOS has them (#301): Audio, Subtitles and Playback ("quality") open from
  * their buttons; Info opens on Down from the controls. */
 type PanelName = "audio" | "subtitles" | "quality" | "info";
-type UiSnapshot = { upNextOpen: boolean; hud: boolean; panel: PanelName | null; hudTab: HudTab; audioAvailable: boolean; subtitlesAvailable: boolean; scrubPreview: number | null; autoSeekRate: number; cleanSeek: { rate: number; preview: number } | null; pill: Pill | null; position: number; duration: number; playing: boolean };
+type UiSnapshot = { upNextOpen: boolean; upNextEnded: boolean; hud: boolean; panel: PanelName | null; hudTab: HudTab; audioAvailable: boolean; subtitlesAvailable: boolean; scrubPreview: number | null; autoSeekRate: number; cleanSeek: { rate: number; preview: number } | null; pill: Pill | null; position: number; duration: number; playing: boolean };
 
 /** The player's transport glyphs: dark-disc buttons inverting to Paper on focus. */
 function TransportGlyph({ name, seconds = 0 }: { name: "play" | "pause" | "back10" | "forward30" | "subtitles" | "audio" | "tune" | "close" | "upNext"; seconds?: number }) {
@@ -234,7 +236,7 @@ function lgMediaKey(event: KeyboardEvent): LgMediaKey | undefined {
 /** `notice`: why the player left, shown on the next screen (the server ended the session, #227). */
 export type PlayerExit = { stopped: Promise<void>; landOn?: SiloItem; notice?: string };
 
-export function PlayerScreen({ session, item, startPosition, choices, onBack, onEnded, resolveNextEpisode, onPlayNext, shuffle, onShuffleAdvance, autoAdvanceCount = 0, party, onPartySelection }: { session: Session; item: SiloItem; startPosition?: number; choices?: PlaybackChoices; onBack: (positionSeconds: number, exit: PlayerExit) => void; onEnded?: (exit: PlayerExit) => void; resolveNextEpisode?: () => Promise<SiloItem | null>; onPlayNext?: (next: SiloItem, autoAdvanceCount: number) => void; shuffle?: { id: string; scopeLabel?: string; next?: SiloItem }; onShuffleAdvance?: (autoAdvanceCount: number) => void; autoAdvanceCount?: number; party?: PartyPlayback; onPartySelection?: (room: RoomSnapshot) => void }) {
+export function PlayerScreen({ session, item, startPosition, choices, onBack, onEnded, resolveNextEpisode, onPlayNext, onPlayOnDeck, resumeSaved = false, shuffle, onShuffleAdvance, autoAdvanceCount = 0, party, onPartySelection }: { session: Session; item: SiloItem; startPosition?: number; resumeSaved?: boolean; onPlayOnDeck?: (pick: SiloItem, positionSeconds: number, ended: boolean, exit: PlayerExit) => void; choices?: PlaybackChoices; onBack: (positionSeconds: number, exit: PlayerExit) => void; onEnded?: (exit: PlayerExit) => void; resolveNextEpisode?: () => Promise<SiloItem | null>; onPlayNext?: (next: SiloItem, autoAdvanceCount: number) => void; shuffle?: { id: string; scopeLabel?: string; next?: SiloItem }; onShuffleAdvance?: (autoAdvanceCount: number) => void; autoAdvanceCount?: number; party?: PartyPlayback; onPartySelection?: (room: RoomSnapshot) => void }) {
   useEffect(() => { interruptThemeMusic(); }, []);
   // A Watch Party (#329): the room plays, pauses and seeks this player (see playerWatchParty).
   const partyRef = useRef(party);
@@ -577,8 +579,8 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
 
   // The key handler binds once and reads this snapshot, so it always sees the
   // current render's values.
-  const ui = useRef<UiSnapshot>({ upNextOpen: false, hud: true, panel: null, hudTab: "Video", audioAvailable: false, subtitlesAvailable: false, scrubPreview: null, autoSeekRate: 0, cleanSeek: null, pill: null, position: 0, duration: 0, playing: false });
-  ui.current = { upNextOpen: upNextCard != null, hud, panel, hudTab, audioAvailable: Boolean(playingFile?.audio_tracks?.length), subtitlesAvailable: Boolean(plan?.subtitle.inventory.length), scrubPreview, autoSeekRate, cleanSeek, pill, position, duration, playing };
+  const ui = useRef<UiSnapshot>({ upNextOpen: false, upNextEnded: false, hud: true, panel: null, hudTab: "Video", audioAvailable: false, subtitlesAvailable: false, scrubPreview: null, autoSeekRate: 0, cleanSeek: null, pill: null, position: 0, duration: 0, playing: false });
+  ui.current = { upNextOpen: upNextCard != null, upNextEnded: upNextCard?.videoEnded === true, hud, panel, hudTab, audioAvailable: Boolean(playingFile?.audio_tracks?.length), subtitlesAvailable: Boolean(plan?.subtitle.inventory.length), scrubPreview, autoSeekRate, cleanSeek, pill, position, duration, playing };
 
   const pendingSeekTarget = useRef<number | null>(null);
   const pendingSeekTimer = useRef<number | undefined>(undefined);
@@ -929,7 +931,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     upNextPendingEnd.current = null;
     const threshold = localPassOutThreshold();
     const gated = threshold > 0 && advanceCount.current >= threshold;
-    // With Next Up off, the card opened from the Next Up button counts nothing down: Play Now only.
+    // With Next Up off, the card opened from the Next Up button counts nothing down: Play Next Up only.
     const counting = nextUpEnabled && autoPlayNext && !gated;
     const initial = !counting ? null : videoEnded ? NEXT_UP_COUNTDOWN_SECONDS : Math.ceil(Math.max(0, ui.current.duration - ui.current.position));
     upNextStartedAtEnd.current = videoEnded;
@@ -1213,7 +1215,8 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
       if (party && !selectedVersion) clientDiagnostic("watch party file not among the title's versions", { fileId: party.fileId, versions: watch.versions.map(candidate => candidate.file_id), contentId: watch.content_id, libraryId: item.LibraryId ?? null });
       if (!selectedVersion) throw new Error(party ? "The Watch Party's version of this title isn't available to this profile." : "Silo did not return a playable media file.");
       setDetail(watch);
-      const resumePosition = startPosition ?? watch.user_data?.position_seconds;
+      const saved = watch.user_data?.position_seconds;
+      const resumePosition = startPosition ?? (resumeSaved ? savedStart(item, saved, watch.versions.find(candidate => candidate.duration)?.duration) : saved);
       // A party starts at the room's position exactly; the room's commands correct the rest.
       const playbackStart = party ? startPosition ?? 0 : startPosition === 0
         ? 0
@@ -1268,7 +1271,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
       alive = false;
       closePlayback(false);
     };
-  }, [closePlayback, installPlan, item, session, startPosition, choices, startAttempt]);
+  }, [closePlayback, installPlan, item, session, startPosition, resumeSaved, choices, startAttempt]);
 
   useEffect(() => {
     const timer = window.setInterval(() => {
@@ -2137,6 +2140,14 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     onBack(position, { stopped, landOn: !shuffle && reachedEnd.current && upNext ? upNext : undefined, notice });
   }
 
+  /** On Deck (#431): leaves this title as Back does, its position saved, and starts the pick on its own. */
+  function playOnDeck(pick: SiloItem) {
+    const ended = upNextCard?.videoEnded === true;
+    setUpNextCard(null);
+    const position = savedPosition();
+    onPlayOnDeck?.(pick, position, ended, { stopped: closePlayback(false) });
+  }
+
   // The room left this selection (#329): back to the lobby, out of an ended party, or on to the
   // room's new title or file, which the route plays in a new player.
   partyExit.current = (exit: PartyExit) => {
@@ -2368,7 +2379,10 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
       if (ui.current.upNextOpen) {
         if (isBackKey(event)) {
           event.preventDefault(); event.stopPropagation();
-          if (!event.repeat) document.querySelector<HTMLElement>(".player-next-up [data-setting='keep']")?.click() ?? document.querySelector<HTMLElement>(".player-next-up [data-setting='back']")?.click();
+          if (event.repeat) return;
+          // Through the ref: this handler can hold an older render's exitPlayer, without the next episode to land on.
+          if (nextUpBack(ui.current.upNextEnded) === "keep") keepWatching();
+          else leaveWhenHidden.current();
           return;
         }
         if (["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(event.key)) {
@@ -2751,7 +2765,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
       stopAutoSeek();
       stopCleanSeek();
     };
-  }, [cancelScrub, commitCleanSeek, commitScrub, focusTransport, openPartyLobby, performRelativeSeek, revealHud, stopAutoSeek, stopCleanSeek]);
+  }, [cancelScrub, commitCleanSeek, commitScrub, focusTransport, keepWatching, openPartyLobby, performRelativeSeek, revealHud, stopAutoSeek, stopCleanSeek]);
 
   // First focus lands on the transport's Play/Pause once the shell is
   // interactive, matching the overlay's default focus target.
@@ -3072,17 +3086,17 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
             </div> : upNext.RuntimeMinutes ? <div className="player-next-up-line"><span>{upNext.RuntimeMinutes} min</span></div> : null}
             {upNext.Overview && !(hideUnwatchedOverview && upNext.UserData?.Played !== true && (upNext.UserData?.PlaybackPositionTicks ?? 0) <= 0) ? <p className="player-next-up-overview">{upNext.Overview}</p> : null}
             <div className="player-next-up-actions">
-              <button autoFocus data-tv-focusable="true" className="tv-button" onClick={() => advanceToNext(0)}>Play Now</button>
-              {upNextCountdown ? <span className="player-next-up-count" aria-label={`Playing in ${upNextCountdown.seconds} seconds`}><svg viewBox="0 0 58 58"><circle cx="29" cy="29" r="26" className="track" /><circle cx="29" cy="29" r="26" className="arc" strokeDasharray={2 * Math.PI * 26} strokeDashoffset={2 * Math.PI * 26 * (1 - Math.min(1, Math.max(0, upNextCountdown.seconds / upNextCountdown.total)))} /></svg><b>{upNextCountdown.seconds}</b></span> : null}
+              <button autoFocus data-tv-focusable="true" className="tv-button" onClick={() => advanceToNext(0)}>Play Next Up</button>
+              {upNextCountdown ? <span className="player-next-up-count" aria-label={`Playing next in ${upNextCountdown.seconds} second${upNextCountdown.seconds === 1 ? "" : "s"}`}><svg viewBox="0 0 58 58"><circle cx="29" cy="29" r="26" className="track" /><circle cx="29" cy="29" r="26" className="arc" strokeDasharray={2 * Math.PI * 26} strokeDashoffset={2 * Math.PI * 26 * (1 - Math.min(1, Math.max(0, upNextCountdown.seconds / upNextCountdown.total)))} /></svg><b>{upNextCountdown.seconds}</b></span> : null}
             </div>
             {shuffle ? <button data-tv-focusable="true" className="tv-button secondary player-next-up-pick" disabled={shufflePicking} onClick={pickAnotherShuffle}>Pick Another</button> : null}
           </> : <>
             <h2>{upNextCard.videoEnded ? "End of playback" : "Almost finished"}</h2>
-            <p className="player-next-up-overview">{shuffle ? "Nothing else in this shuffle can play." : "No next episode is available."}</p>
+            <p className="player-next-up-overview">{shuffle ? "Nothing else in this shuffle can play." : onDeckItems.length ? "No next episode is available. Pick something from On Deck instead." : "No next episode is available."}</p>
           </>}
-          <div className="player-next-up-actions">
+          <div className="player-next-up-secondary">
             {!upNextCard.videoEnded ? <button autoFocus={!upNext} data-tv-focusable="true" data-setting="keep" className="tv-button secondary" onClick={keepWatching}>Keep Watching</button> : null}
-            <button autoFocus={!upNext && upNextCard.videoEnded} data-tv-focusable="true" data-setting="back" className="tv-button secondary" onClick={() => exitPlayer()}>Back</button>
+            <button autoFocus={!upNext && upNextCard.videoEnded} data-tv-focusable="true" data-setting="back" className="tv-button secondary" onClick={() => exitPlayer()}>Exit Playback</button>
           </div>
           {shuffleMessage ? <p className="player-next-up-error">{shuffleMessage}</p> : null}
           {upNext ? <div className="player-next-up-toggles">
@@ -3091,7 +3105,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
           </div> : null}
         </div>
       </div></div>
-      {onDeckItems.length ? <div className="player-on-deck"><h3>On Deck</h3><div className="player-on-deck-row" data-slide="true"><div className="rail-strip">{onDeckItems.map(candidate => <button key={candidate.Id} data-tv-focusable="true" className="player-on-deck-card" onClick={() => { setUpNextCard(null); onPlayNext?.(candidate, 0); }}><span className="player-on-deck-art">{!hidesArt(candidate) && artUrl(session, candidate) ? <img src={artUrl(session, candidate)} alt="" /> : null}</span><strong>{candidate.SeriesName || candidate.Name}</strong><small>{candidate.ParentIndexNumber != null && candidate.IndexNumber != null ? `${episodeLabel(candidate.EpisodeLabels, candidate.AirDate, `S${candidate.ParentIndexNumber}·E${candidate.IndexNumber}`)} — ${candidate.Name}` : candidate.ProductionYear ?? ""}</small></button>)}</div></div></div> : null}
+      {onDeckItems.length ? <div className="player-on-deck"><h3>On Deck</h3><div className="player-on-deck-row" data-slide="true"><div className="rail-strip">{onDeckItems.map(candidate => <button key={candidate.Id} data-tv-focusable="true" className="player-on-deck-card" onClick={() => playOnDeck(candidate)}><span className="player-on-deck-art">{!hidesArt(candidate) && artUrl(session, candidate) ? <img src={artUrl(session, candidate)} alt="" /> : null}</span><strong>{candidate.SeriesName || candidate.Name}</strong><small>{candidate.ParentIndexNumber != null && candidate.IndexNumber != null ? `${episodeLabel(candidate.EpisodeLabels, candidate.AirDate, `S${candidate.ParentIndexNumber}·E${candidate.IndexNumber}`)} — ${candidate.Name}` : candidate.ProductionYear ?? ""}</small></button>)}</div></div></div> : null}
     </section> : null}
 
     {subtitleSearch ? <SubtitleSearchDialog session={session} mediaFileId={subtitleSearch.fileId} defaultLanguage={subtitleSearch.language} onClose={closeSubtitleSearch} onDownloaded={refreshAfterSubtitleDownload} /> : null}

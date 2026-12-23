@@ -38,6 +38,7 @@ import { loadSubtitlePreferences } from "./api/subtitlePreference";
 import { applyResumeState, applyServerUserData, applyWatchedState, publishPlaybackSettled, publishWatchState } from "./core/watchState";
 import { firstEpisodeOfSeason, nextEpisodeAfter } from "./core/episodeNavigation";
 import { publishRailsChanged } from "./core/watchState";
+import { leftForOnDeck, onDeckStart } from "./core/onDeckPick";
 import { loadCardOverlays } from "./core/cardOverlayStore";
 import { connectEventsSocket } from "./api/events";
 import { configureRemoteControl, startRemoteControl, type BorrowedPlayback } from "./control/hub";
@@ -114,7 +115,7 @@ type DetailRoute =
   | { name: "person"; personId?: string; personName: string; place?: CardPlace; back: DetailRoute }
   /** Watch Party (#329): the hub, or the lobby of the party this TV is in. */
   | { name: "watch-party"; back: DetailRoute }
-  | { name: "player"; item: SiloItem; startPosition?: number; autoAdvanceCount?: number; choices?: PlaybackChoices; returnTo?: { series: SiloItem; selectedEpisode: SiloItem; chainStart?: TitleRoute; back?: DetailRoute }; back?: DetailRoute; shuffleId?: string; shuffleNext?: SiloItem; shuffleScope?: string; remoteLaunch?: number; borrowed?: BorrowedPlayback; party?: PartyPlayback };
+  | { name: "player"; item: SiloItem; startPosition?: number; resumeSaved?: boolean; autoAdvanceCount?: number; choices?: PlaybackChoices; returnTo?: { series: SiloItem; selectedEpisode: SiloItem; chainStart?: TitleRoute; back?: DetailRoute }; back?: DetailRoute; shuffleId?: string; shuffleNext?: SiloItem; shuffleScope?: string; remoteLaunch?: number; borrowed?: BorrowedPlayback; party?: PartyPlayback };
 
 /** A title's page. `chainStart`: the page a More Like This chain started from (#177). */
 type TitleRoute = Extract<DetailRoute, { name: "details" | "series" }>;
@@ -1270,6 +1271,7 @@ export default function App() {
         session={borrowed?.session ?? session}
         item={route.item}
         startPosition={route.startPosition}
+        resumeSaved={route.resumeSaved}
         choices={route.choices}
         party={route.party}
         onPartySelection={room => {
@@ -1292,6 +1294,12 @@ export default function App() {
           publishOwn(applyWatchedState(route.item, true));
           const parentSeries = route.returnTo?.series ?? { Id: route.item.SeriesId ?? "", Name: route.item.SeriesName ?? "Series", Type: "Series" };
           setRoute({ name: "player", item: next, startPosition: 0, autoAdvanceCount, returnTo: { ...route.returnTo, series: parentSeries, selectedEpisode: next }, borrowed });
+        }}
+        onPlayOnDeck={(pick, position, ended, exit) => {
+          if (route.shuffleId && session) void deleteShuffle(session, route.shuffleId).catch(() => undefined);
+          publishOwn(leftForOnDeck(route.item, position, ended));
+          settleAfterPlayer(route, exit.stopped);
+          setRoute({ name: "player", ...onDeckStart(pick), borrowed });
         }}
         onBack={(position, exit) => {
           const shown = applyResumeState(route.item, position);
