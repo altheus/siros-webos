@@ -110,7 +110,8 @@ LG 50UQ9000PSD (webOS 22), 2026-12-21, `main` after #364 and #366 (`74e08f0`), t
 - **The new stream's clock starts again near 0,** so the jump a replanned skip reports is read from the seek bar (`aria-valuenow`, the title's own time) rather than the video's clock. The skips landed 30 s on (+28 to +31 s).
 - The same skips through hls.js on a fixed 720p rung (`server_transcode_hls`, E-AC-3 copied) seeked in place: 0.9 s forward and 0.8 s for 10 s back, and 2.7 s for 70 s back, past the 30 s hls.js keeps (#362).
 - **A skip whose new stream never plays is started again** (#416; not yet seen firing on a TV). 1 of 45 skips never moved within 20 s, cause unknown. The player now watches each skip's new stream in the TV's own player (`src/core/skipWatch.ts`). It counts as stuck after 12 s without the position moving, when the buffer hasn't grown for 6 s or already holds 10 s, or after 20 s with nothing buffered at all. The stream then starts again at the target through hls.js, once, as a failed stream does. Pauses, outages and a waiting Watch Party don't count. The log says for each skip when Silo answered, how far into the new stream it starts (`playerStart`; over 3 s the player seeks there as the stream opens) and when it played again.
-- **Skips now stay in the stream where they can** (#425; not yet measured on a TV). These films come as a playlist that grows as Silo converts them: it lists only finished segments, and by default Silo runs up to 5 minutes ahead. So a skip seeks in place when its target is in `video.buffered` (1 s inside the end), or in a finite `video.seekable` range (10 s inside the end), as Android TV does with its player's window. A skip in place that isn't playing after 4 s (buffered) or 6 s (listed), with a buffer that has stopped growing or already holds 10 s, or that lands less than half the way, gets a new stream, and so do the later skips in that player session. The log has a "skip" line for each: target, buffered and seekable ranges, the path taken and why, then when it played again and whether it fell back.
+- **Skips now stay in the stream where they can** (#425). These films come as a playlist that grows as Silo converts them: it lists only finished segments, and by default Silo runs up to 5 minutes ahead. So a skip seeks in place when its target is in `video.buffered` (1 s inside the end), or in a finite `video.seekable` range (10 s inside the end), as Android TV does with its player's window. A skip in place that isn't playing after 4 s (buffered) or 6 s (listed), with a buffer that has stopped growing or already holds 10 s, or that lands less than half the way, gets a new stream, and so do the later skips in that player session. The log has a "skip" line for each: target, buffered and seekable ranges, the path taken and why, then when it played again and whether it fell back.
+- **Measured with that** (#425, 2026-12-24, one film streamed as `server_remux_hls`, skips pressed by script, timed until playback moves again). On the 50UQ9000PSD, after 35 s of playing: median 1.5 s over 8 skips (1.1 to 2.3 s, all in the same stream) against 3.0 s on `main` (1.6 to 5.1 s, all new streams). Skips pressed in the first seconds still mostly open a new stream, because the playlist doesn't list the target yet: median 3.4 s over 6, against 4.4 s. On the OLED65C1PTB with the fix, skips in the same stream took 1.9 to 3.7 s. A skip forward in place can land up to about 4.5 s short of its target on both TVs (+26 s for +30 s); skips back landed where asked.
 
 ## A long session (#363)
 
@@ -414,6 +415,39 @@ On a webOS 22 TV (50UQ9000PSD), seven cold launches each with a saved session, m
 | After | 679 | 777 | 4175 |
 
 The app starts about 100 ms sooner. What a viewer sees is mostly the splash: it plays for 2.6 s once the page has loaded, then waits up to 1.5 s for the artwork on screen. The first launch or two after installing a new build are slower (up to 2.5 s to DOMContentLoaded) while the TV caches the compiled code.
+
+### The launch timeline
+
+`window.__bootSplashLog` holds the steps of a launch in ms since navigation, and the app logs them in order as `[Hopper] startup splash` when the splash lifts. `scripts/speed-budget.mjs --only launch` puts all of them in each launch's line and in the JSON report (`steps`).
+
+| Step | When |
+| --- | --- |
+| `parsed-hidden` or `parsed-visible` | The splash's script ran, and whether webOS was showing the page yet |
+| `visible` | webOS showed the page |
+| `painted` | The first frame with the splash's parts was on screen (the browser's first contentful paint) |
+| `app-start` | The app's code has run and the saved sign-in is decrypted |
+| `play-asked` | The wait after `visible` is over. `play` follows two frames later, so a long gap between them is a busy main thread |
+| `play` | The animation started |
+| `render` | React starts drawing the app, which waits for `play` |
+| `home-data` | Home's rows have arrived from the server. They are asked for at `app-start` |
+| `reveal` | The motion has ended and the app may be drawn behind the still mark |
+| `hold-end` | The first frame after the hold on the finished mark |
+| `home-rows` | The first frame with Home's rows |
+| `content-ready` or `content-timeout` | The pictures on screen have loaded, or the wait for them ran out 1.5 s after the hold. It can come before `hold-end` |
+| `lift` | The hold is over, the content is in and four frames in a row came on time (or that wait ran out after 1 s), and the fade starts |
+| `splash-gone` | The fade is over and keys reach the app |
+
+**Home's rows are asked for before the app renders (#424).** `main.tsx` starts Home's requests at `app-start` (`src/core/launchHome.ts`), and Home takes the answer when it mounts. Before, they went out once Home had rendered, which waits for `play`. Holding rows that arrived early until the motion had ended was tried on a webOS 6 TV and lost about 0.3 s: their render has to come before `reveal`, not after it.
+
+**Only the rows on screen are built while the splash is up (#424).** Home's first render used to build five rows of cards in one go. On a webOS 6 TV about 0.9 s passed between Home's rows arriving and their first frame, and the end of the motion was handled about 0.3 s late because of it. Home now builds two rows, which is what fits on the screen, and the rest from half a second after the splash has gone (`LAUNCH_BELOW` in `FeaturedRailsScreen`).
+
+`window.__bootSplashFrames` (`frames` in the report) has every frame from `reveal` to `lift` as `[when, ms since the last frame, pictures on screen still loading]`. Long frames with no pictures pending are layout and drawing; ordinary frames with pictures pending are the network.
+
+On the webOS 6 TV these changes saved about 0.1 s: a median of 4.25 to 4.32 s from navigation to `splash-gone`, against 4.40 s before them (eight launches each, 2026-12-23, single launches 4.1 to 5.2 s). The animation, not loading, sets the time there. On the webOS 22 TV, with the shorter fade below, the median went from 5.18 and 4.84 s to 4.45 and 4.41 s (two rounds of eight launches each, alternating builds, 2026-12-23). The fade was then cut from 0.4 to 0.2 s, at the maintainer's request; the animation itself is unchanged.
+
+From `reveal` on, the pictures and the frames are checked on every frame, side by side with the hold (`createLiftCheck` in `src/core/bootSplash.ts`), so a screen that is ready during the hold lifts as it ends. A loading spinner on screen counts as not ready, whatever pictures the top menu has.
+
+With nobody signed in the splash is dropped at once and the first screen renders without waiting for the animation, so `play` is late there (the script marks the start on a splash that is already gone). Read `play` only from launches with a saved session.
 
 ## Poster badges (#175)
 

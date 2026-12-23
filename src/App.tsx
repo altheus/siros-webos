@@ -13,7 +13,7 @@ import { logoutSession } from "./api/deviceLogin";
 import { serverRegistry } from "./core/serverRegistry";
 import { ACCENT_CHANGED_EVENT, applyAccent, cachedAccent, profileAccentChoice, rememberAccent, resolveAccent } from "./core/accent";
 import { NAVIGATION_KEY, forgetAccountData } from "./core/accountData";
-import { resumeHomeRails } from "./core/homeRailsCache";
+import { outdateHomeRails, resumeHomeRails } from "./core/homeRailsCache";
 import { focusTopNavigation, installSpatialNavigation } from "./navigation/spatial";
 import { installPointerNavigation } from "./navigation/pointer";
 import { installGridPaintWindow } from "./navigation/gridWindow";
@@ -23,7 +23,9 @@ import { HomeScreen } from "./screens/HomeScreen";
 import { AudiobookGroupsScreen, groupSubtitle } from "./screens/AudiobookGroupsScreen";
 import type { GroupKind } from "./screens/AudiobookGroupsScreen";
 import { LibraryRecommendationsScreen } from "./screens/LibraryRecommendationsScreen";
-import { nextInChain } from "./navigation/similarChain";
+import { nextInChain, pageBehind } from "./navigation/similarChain";
+import type { FilmographyPlace } from "./core/personPage";
+import { forgetPlaces } from "./core/returnPlace";
 import { clearBackgrounded, markBackgrounded, requiresSelectionAfterBackground, requiresSelectionAtLaunch } from "./core/profileLaunch";
 import { ProfileSelectionScreen } from "./screens/ProfileSelectionScreen";
 import { PhoneSetupScreen } from "./screens/PhoneSetupScreen";
@@ -35,6 +37,9 @@ import type { AudiobookGroup } from "./api/silo";
 import { invalidateWatchDetail, setPreferredResolution, setSavedBitrateCap, type PlaybackChoices } from "./api/playback";
 import { loadSubtitlePreferences } from "./api/subtitlePreference";
 import { applyResumeState, applyServerUserData, applyWatchedState, publishPlaybackSettled, publishWatchState } from "./core/watchState";
+import { resolveCardPlay } from "./api/cardPlay";
+import { RowReturn } from "./navigation/rowReturn";
+import { CardPlayStarting } from "./components/CardPlayStarting";
 import { firstEpisodeOfSeason, nextEpisodeAfter } from "./core/episodeNavigation";
 import { publishRailsChanged } from "./core/watchState";
 import { leftForOnDeck, onDeckStart } from "./core/onDeckPick";
@@ -44,10 +49,10 @@ import { configureRemoteControl, startRemoteControl, type BorrowedPlayback } fro
 import type { LaunchIntent } from "./control/protocol";
 import { showRemoteNotice } from "./components/remoteNotice";
 import { scheduleBandwidthProbe } from "./core/bandwidthProbe";
-import { holdBlipReload, subscribeReload, subscribeSessionExpired, watchServer } from "./api/connection";
+import { holdBlipReload, subscribeReload, subscribeSessionExpired, takeMissedExpiry, watchServer } from "./api/connection";
 import { ConnectionLost } from "./components/ConnectionLost";
 import { PhoneApproval } from "./components/PhoneApproval";
-import type { Account, HomeRail, ServerEntry, Session, SiloCollection, SiloItem, SiloLibrary, SiloProfile } from "./types";
+import type { Account, HomeRail, OpenOptions, RowPlace, ServerEntry, Session, SiloCollection, SiloItem, SiloLibrary, SiloProfile } from "./types";
 import { LoadingState } from "./components/LoadingState";
 
 import { installClientLogCapture } from "./core/clientLogs";
@@ -57,6 +62,11 @@ import { ChangeAccountScreen } from "./screens/ChangeAccountScreen";
 import { audiobooksShown, menuLibraries } from "./core/audiobooksShown";
 import { lazyScreen } from "./core/lazyScreen";
 import { leavePartyUnlessOwnedBy } from "./core/watchParty";
+import { childHeld, clearHouseholdPin, clearPinWithoutAccounts, leavingNeedsPin, needsAdult, noteProfile, releaseChild } from "./core/childLock";
+import { childsApp, hiddenFromChild } from "./core/childProfile";
+import { askHouseholdPin, onPinForgotten, withdrawPinRequest } from "./core/pinPrompt";
+import { endPickVisit } from "./core/pickForUs";
+import { checkPicksOffered } from "./core/picksOffered";
 
 // Screens Home doesn't need load the first time they open (#208); see preloadScreens. The screens
 // a launch can open on stay in the main bundle: Home, the profile picker, phone setup, device
@@ -80,6 +90,7 @@ const SettingsScreen = lazyScreen(() => import("./screens/SettingsScreen"), "Set
 const WatchPartyScreen = lazyScreen(() => import("./screens/WatchPartyScreen"), "WatchPartyScreen");
 import type { PartyWatch } from "./screens/WatchPartyScreen";
 import type { PartyPlayback } from "./screens/playerWatchParty";
+const PickForUsScreen = lazyScreen(() => import("./screens/PickForUsScreen"), "PickForUsScreen");
 const LibraryScreen = lazyScreen(() => import("./screens/LibraryScreen"), "LibraryScreen");
 const SectionBrowseScreen = lazyScreen(() => import("./screens/SectionBrowseScreen"), "SectionBrowseScreen");
 
@@ -100,19 +111,27 @@ const PRELOAD_DELAY_MS = 4000;
 /** How soon the library list is asked for again after the server had trouble. */
 const LIBRARIES_RETRY_MS = 10_000;
 
+/** How long after a profile opens the server is asked whether it can pick something (#448): after Home and the preload. */
+const PICKS_CHECK_DELAY_MS = 6000;
+
 installClientLogCapture();
 
 type AuthRoute = "change-account" | "phone-setup" | "server-setup" | "first-run-setup" | "device-login" | "password-login" | "signup";
 type DetailRoute =
   | { name: "main" }
-  | { name: "details"; item: SiloItem; castIndex?: number; chainStart?: TitleRoute; back?: DetailRoute }
+  /** `back` on a title: the page it was opened from; none when a main screen opened it. */
+  /** `rowPlace`: the card in the page's rows that Back returns to (#439). */
+  | { name: "details"; item: SiloItem; castIndex?: number; rowPlace?: RowPlace; chainStart?: TitleRoute; back?: DetailRoute }
   /** A movie box set's page (#171); Back returns to `back`. */
-  | { name: "boxset"; boxSetId: string; libraryId: string; title?: string; back: DetailRoute }
-  | { name: "series"; item: SiloItem; selectedEpisode?: SiloItem; castIndex?: number; chainStart?: TitleRoute }
-  | { name: "person"; personId?: string; personName: string; back: DetailRoute }
+  | { name: "boxset"; boxSetId: string; libraryId: string; title?: string; rowPlace?: RowPlace; back: DetailRoute }
+  | { name: "series"; item: SiloItem; selectedEpisode?: SiloItem; castIndex?: number; rowPlace?: RowPlace; chainStart?: TitleRoute; back?: DetailRoute }
+  /** `place`: the title last opened from the filmography, as it was sorted and split, which Back returns to. */
+  | { name: "person"; personId?: string; personName: string; place?: FilmographyPlace; back: DetailRoute }
   /** Watch Party (#329): the hub, or the lobby of the party this TV is in. */
   | { name: "watch-party"; back: DetailRoute }
-  | { name: "player"; item: SiloItem; startPosition?: number; resumeSaved?: boolean; autoAdvanceCount?: number; choices?: PlaybackChoices; returnTo?: { series: SiloItem; selectedEpisode: SiloItem }; back?: DetailRoute; shuffleId?: string; shuffleNext?: SiloItem; shuffleScope?: string; remoteLaunch?: number; borrowed?: BorrowedPlayback; party?: PartyPlayback };
+  /** Pick Something for Us (#448). Its answers and title are kept in core/pickForUs.ts. */
+  | { name: "pick"; back: DetailRoute }
+  | { name: "player"; item: SiloItem; startPosition?: number; resumeSaved?: boolean; autoAdvanceCount?: number; choices?: PlaybackChoices; returnTo?: { series: SiloItem; selectedEpisode: SiloItem; chainStart?: TitleRoute; back?: DetailRoute }; back?: DetailRoute; shuffleId?: string; shuffleNext?: SiloItem; shuffleScope?: string; remoteLaunch?: number; borrowed?: BorrowedPlayback; party?: PartyPlayback };
 
 /** A title's page. `chainStart`: the page a More Like This chain started from (#177). */
 type TitleRoute = Extract<DetailRoute, { name: "details" | "series" }>;
@@ -128,7 +147,9 @@ type SavedNavigation = { serverUrl: string; profileId: string; section: AppSecti
 function safeBrowsingRoute(route: DetailRoute): DetailRoute {
   // A party is held in memory only, so a launch never reopens one.
   if (route.name === "watch-party") return safeBrowsingRoute(route.back);
-  if (route.name === "player" && route.back) return route.back;
+  // So is a visit to Pick Something for Us.
+  if (route.name === "pick") return safeBrowsingRoute(route.back);
+  if (route.name === "player" && route.back) return safeBrowsingRoute(route.back);
   if (route.name === "player") {
     return route.returnTo
       ? { name: "series", item: route.returnTo.series, selectedEpisode: route.returnTo.selectedEpisode }
@@ -180,7 +201,8 @@ function initialState() {
   const activeUrl = effectiveServerUrl(active?.url ?? "");
   // Android #880: when a profile choice is due and several accounts are saved, launch asks
   // which account first. Automatic still reopens the last account and profile.
-  if (requiresSelectionAtLaunch() && savedAccountCount() >= 2) {
+  // Not where a child's profile was left open and a PIN keeps it there (#450): the picker asks for it.
+  if (requiresSelectionAtLaunch() && savedAccountCount() >= 2 && !leavingNeedsPin(active?.session ?? null)) {
     return { session: null, serverUrl: activeUrl, auth: "change-account" as AuthRoute };
   }
   if (active?.session) {
@@ -238,6 +260,16 @@ export default function App() {
   /** Re-renders Change Account when what it shows changed under it. */
   const [accountsRefresh, setAccountsRefresh] = useState(0);
   sessionRef.current = session;
+  /**
+   * The children's PIN was entered (#450): an adult has the TV, until the screens it opened are left
+   * (Settings, the profile picker, Change Account and sign-in), the app is, or the screensaver starts.
+   */
+  const adultHere = useRef(false);
+  /** Signing in again to remove a forgotten PIN: the account it has to be, and the profile Back returns to. */
+  const [forgotPin, setForgotPin] = useState<{ serverUrl: string; userId: string; returning: Session | null } | null>(null);
+  const forgotPinRef = useRef(forgotPin);
+  forgotPinRef.current = forgotPin;
+  const [, setRelocked] = useState(0);
 
   useEffect(() => installSpatialNavigation(), [route.name, authRoute, session]);
   useEffect(() => installPointerNavigation(), []);
@@ -249,19 +281,84 @@ export default function App() {
   useEffect(() => subscribeReload(() => setConnectionEpoch(epoch => epoch + 1)), []);
   // Android TvAppNavigation: when the server refuses the sign-in for good, go back to sign-in
   // for the same server and say why. The saved server stays.
-  useEffect(() => subscribeSessionExpired((serverUrl, userId) => {
-    const current = sessionRef.current;
-    // Another account on the server (#181) ending leaves this one signed in.
-    if (!current || current.serverUrl.trim().replace(/\/+$/, "") !== serverUrl || current.userId !== userId) return;
-    setSignedOutOf(serverRegistry.active()?.name ?? "the server");
-    setSession(null);
-    setNavigationRestored(false);
-    setRoute({ name: "main" });
-    setAuthRoute(signedOutEntry());
-  }), []);
+  useEffect(() => {
+    const onExpired = (serverUrl: string, userId: string) => {
+      const current = sessionRef.current;
+      // Another account on the server (#181) ending leaves this one signed in.
+      if (!current || current.serverUrl.trim().replace(/\/+$/, "") !== serverUrl || current.userId !== userId) return;
+      setSignedOutOf(serverRegistry.active()?.name ?? "the server");
+      setSession(null);
+      setNavigationRestored(false);
+      setRoute({ name: "main" });
+      setAuthRoute(signedOutEntry());
+    };
+    // Refused before the app was listening. If it was before the app read the saved sign-in too,
+    // the sign-in screen is already showing and only the reason is missing.
+    const missed = takeMissedExpiry();
+    if (missed && sessionRef.current) onExpired(missed.serverUrl, missed.userId);
+    else if (missed) setSignedOutOf(serverRegistry.active()?.name ?? "the server");
+    return subscribeSessionExpired(onExpired);
+  }, []);
 
   // The automatic speed test (core/bandwidthProbe), so playback starts at the right quality.
   useEffect(() => { if (session?.profileId) scheduleBandwidthProbe(session); }, [session?.serverUrl, session?.profileId]);
+  // The children's PIN (#450). Every way out of a child's profile goes through this.
+  const locked = () => !adultHere.current && leavingNeedsPin(sessionRef.current);
+  function leaveChild(text: string, action: () => void) {
+    if (!locked()) { action(); return; }
+    const asked = sessionRef.current;
+    void askHouseholdPin(text).answer.then(passed => {
+      // The sign-in or profile changed while the pad was up: the action was for the old one.
+      if (!passed || sessionRef.current?.userId !== asked?.userId || sessionRef.current?.profileId !== asked?.profileId) return;
+      adultHere.current = true;
+      action();
+    });
+  }
+  // The question goes with the sign-in or profile it was about.
+  useEffect(() => withdrawPinRequest, [session?.userId, session?.profileId]);
+  // Which kind of profile is open is kept for the next launch, or for sign-in if the server ends this one.
+  useEffect(() => { if (session) noteProfile(session); }, [session]);
+  // On every render, before it is painted: however Settings or the picker came to be open (a saved
+  // route, Back from a title a phone started), a child's profile without the PIN goes to Home.
+  useLayoutEffect(() => {
+    if (!session) return;
+    const adultScreen = !profileHydrated || Boolean(profileError) || (route.name === "main" && needsAdult(section));
+    if (!adultScreen) adultHere.current = false;
+    if (needsAdult(section) && locked()) setSection("home");
+    if (childsApp(session)) {
+      if (hiddenFromChild(section)) setSection("home");
+      if (route.name === "watch-party") setRoute({ name: "main" });
+    }
+  });
+  /** The TV was left while an adult had it: the child's profile is locked again. */
+  const relock = useRef<() => void>(() => undefined);
+  relock.current = () => {
+    withdrawPinRequest();
+    if (!adultHere.current) return;
+    adultHere.current = false;
+    if (!sessionRef.current && leavingNeedsPin(null) && !leaveChangeAccount()) setAuthRoute(signedOutEntry());
+    setRelocked(count => count + 1);
+  };
+  useEffect(() => onPinForgotten(() => {
+    const held = childHeld();
+    const open = sessionRef.current;
+    const account = open ?? held;
+    if (!account) return;
+    setForgotPin({ serverUrl: account.serverUrl, userId: account.userId, returning: open });
+    setSession(null);
+    setRoute({ name: "main" });
+    setNavigationRestored(false);
+    setAuthRoute("device-login");
+  }), []);
+  /** Back from that sign-in, or another account signed in there: the child's profile again. */
+  function leaveForgotPin() {
+    const returning = forgotPinRef.current?.returning;
+    forgotPinRef.current = null;
+    setForgotPin(null);
+    if (returning) setSession(returning);
+    else setAuthRoute(signedOutEntry());
+  }
+
   // A party belongs to one sign-in and profile: signing out or switching leaves it (#329).
   useEffect(() => { leavePartyUnlessOwnedBy(session?.profileId ? session : null); }, [session?.serverUrl, session?.userId, session?.profileId]);
 
@@ -300,6 +397,8 @@ export default function App() {
   useEffect(() => {
     if (!session) return;
     return startRemoteControl({
+      // Another profile's title on a child's profile (#450). Asked each time: it lets that phone in, not the TV out.
+      permitHandoff: deviceName => locked() ? askHouseholdPin(`${deviceName || "A phone"} wants to play as another profile. Enter the children's PIN to allow it.`, { canForget: false }) : null,
       getSession: () => sessionRef.current,
       profile: remoteProfileRef.current,
       onLaunch: (intent, borrowed) => remoteLaunchRef.current(intent, borrowed),
@@ -307,7 +406,7 @@ export default function App() {
       onNotice: showRemoteNotice
     });
   }, [session?.serverUrl, session?.userId]);
-  useEffect(() => configureRemoteControl(remoteProfile), [remoteProfile?.id, remoteProfile?.name]);
+  useEffect(() => configureRemoteControl(remoteProfile, leavingNeedsPin(sessionRef.current)), [remoteProfile?.id, remoteProfile?.name]);
 
   useEffect(() => {
     if (!session || profileHydrated) return;
@@ -320,6 +419,8 @@ export default function App() {
     restoreDefaultProfile(session)
       .then((profileSession) => {
         if (!alive) return;
+        // The child's profile has gone from the server: whoever is next is chosen, with the PIN (#450).
+        if (locked() && profileSession.profileId !== session.profileId) { setProfileError("Choose who is watching."); return; }
         serverRegistry.saveSession(profileSession);
         setSession(profileSession);
         setProfileHydrated(true);
@@ -431,7 +532,8 @@ export default function App() {
       section,
       route: safeBrowsingRoute(route)
     };
-    localStorage.setItem(NAVIGATION_KEY, JSON.stringify(saved));
+    // Without the pages behind this one: a launch opens the page alone, and a Back chain has no limit.
+    localStorage.setItem(NAVIGATION_KEY, JSON.stringify(saved, (key, value) => key === "back" || key === "chainStart" ? undefined : value));
   }, [navigationRestored, route, section, session?.profileId, session?.serverUrl]);
 
   // The screensaver (#209): after the chosen minutes with no key press or pointer movement, on any
@@ -452,13 +554,16 @@ export default function App() {
       const minutes = screensaverMinutes();
       if (!minutes) return;
       timer = window.setTimeout(() => {
-        if (document.visibilityState === "visible" && !document.querySelector(".player-shell")) setScreensaverOn(true);
-        else arm();
+        if (document.visibilityState === "visible" && !document.querySelector(".player-shell")) {
+          withdrawPinRequest();
+          setScreensaverOn(true);
+        } else arm();
       }, minutes * 60_000);
     };
     const wake = () => {
       if (!screensaverOnRef.current) return false;
       setScreensaverOn(false);
+      relock.current();
       return true;
     };
     const onKeyDown = (event: KeyboardEvent) => {
@@ -495,6 +600,13 @@ export default function App() {
   // A phone starting a title, or anything else that changes the screen, closes it.
   useEffect(() => { setScreensaverOn(false); }, [route, section]);
 
+  /** Play from a card's menu is reading where to start (#439). */
+  const [cardStarting, setCardStarting] = useState(false);
+  const cardPlayRun = useRef(0);
+  const cancelCardPlay = () => { cardPlayRun.current += 1; setCardStarting(false); };
+  // Anything else that changes the screen meanwhile ends it.
+  useEffect(() => cancelCardPlay, [route, section, session, profileError]);
+
   useEffect(() => {
     setThemeMusicSession(session ?? null);
     setPreferredResolution(null);
@@ -530,7 +642,7 @@ export default function App() {
       root.dataset.posterSize = appearance.posterSize;
     }).catch(error => console.warn("[Hopper] profile appearance", error));
     return () => { alive = false; };
-  }, [session?.profileId]);
+  }, [session?.profileId, session?.profileIsChild]);
 
   // Load the next likely screens' code once the launch has settled (#208).
   const signedIn = !!session;
@@ -546,6 +658,13 @@ export default function App() {
       if (idle !== undefined) window.cancelIdleCallback?.(idle);
     };
   }, [signedIn]);
+
+  // Pick Something for Us (#448) is in the For You menu only where the server has it.
+  useEffect(() => {
+    if (!session?.profileId) return;
+    const timer = window.setTimeout(() => void checkPicksOffered(session), PICKS_CHECK_DELAY_MS);
+    return () => window.clearTimeout(timer);
+  }, [session?.serverUrl, session?.userId, session?.profileId]);
 
   // The accent (#201): the profile's own choice on this TV, else the server's colour, shown at
   // once from the last one seen and then from the server's current one.
@@ -578,6 +697,14 @@ export default function App() {
         if (!event.repeat && !editingText && platformBack()) event.preventDefault();
       };
       if (!session) {
+        // Signing in again for a forgotten PIN (#450): back to the child's profile.
+        if (forgotPin && authRoute === "device-login") {
+          if (!event.repeat && !editingText) {
+            leaveForgotPin();
+            event.preventDefault();
+          }
+          return;
+        }
         // Change Account (#181): opened from an account, Back returns to it; as the first
         // screen (at launch, or after signing out of one of several), Back leaves the app.
         if (authRoute === "change-account") {
@@ -662,6 +789,12 @@ export default function App() {
           return;
         }
       }
+      // A page over the main screens: back to the page it was opened from, else to the main screen.
+      if (route.name !== "main") {
+        setRoute(pageBehind<DetailRoute>(route) ?? { name: "main" });
+        event.preventDefault();
+        return;
+      }
       const nav = document.querySelector<HTMLElement>(".tv-nav");
       if (nav) {
         const activeElement = document.activeElement;
@@ -678,29 +811,13 @@ export default function App() {
           event.preventDefault();
           return;
         }
-        if (route.name === "main" && sectionBrowse && !(activeElement instanceof HTMLElement && activeElement.closest(".tv-nav"))) {
+        if (sectionBrowse && !(activeElement instanceof HTMLElement && activeElement.closest(".tv-nav"))) {
           setSectionBrowse(null);
           event.preventDefault();
           return;
         }
-        if (route.name === "main" && browseDetail && !(activeElement instanceof HTMLElement && activeElement.closest(".tv-nav"))) {
+        if (browseDetail && !(activeElement instanceof HTMLElement && activeElement.closest(".tv-nav"))) {
           if (!leaveOpenedCollection()) setBrowseDetail(null);
-          event.preventDefault();
-          return;
-        }
-        if (route.name === "person" || route.name === "boxset" || (route.name === "details" && route.back)) {
-          setRoute(route.back!);
-          event.preventDefault();
-          return;
-        }
-        if ((route.name === "details" || route.name === "series") && route.chainStart) {
-          setRoute(route.chainStart);
-          event.preventDefault();
-          return;
-        }
-        if (route.name !== "main") {
-          setRoute({ name: "main" });
-          focusTopNavigation(activeNav);
           event.preventDefault();
           return;
         }
@@ -725,25 +842,20 @@ export default function App() {
         event.preventDefault();
         return;
       }
-      if (route.name === "person" || route.name === "watch-party") {
-        setRoute(route.back);
-        event.preventDefault();
-      } else if (route.name !== "main") {
-        setRoute({ name: "main" });
-        event.preventDefault();
-      } else if (section !== "home") {
+      if (section !== "home") {
         setSection("home");
         event.preventDefault();
       }
     };
     window.addEventListener("keydown", onBack);
     return () => window.removeEventListener("keydown", onBack);
-  }, [session, route.name, section, browseDetail, sectionBrowse, authRoute, profileError]);
+  }, [session, route, section, browseDetail, sectionBrowse, authRoute, profileError, forgotPin]);
 
   useEffect(() => {
     const onVisibility = () => {
       if (document.hidden) {
         markBackgrounded();
+        relock.current();
         return;
       }
       if (requiresSelectionAfterBackground()) {
@@ -758,6 +870,23 @@ export default function App() {
   }, []);
 
   const login = useCallback((next: Session) => {
+    const forgot = forgotPinRef.current;
+    if (forgot) {
+      if (!next.userId || next.userId !== forgot.userId || normalizeServerUrl(next.serverUrl) !== normalizeServerUrl(forgot.serverUrl)) {
+        // Not the account the child's profile is on: it proves nothing, and isn't kept.
+        logoutSession(next).catch(() => undefined);
+        showAppNotice("That was a different account, so the PIN is still set.");
+        leaveForgotPin();
+        return;
+      }
+      forgotPinRef.current = null;
+      setForgotPin(null);
+      clearHouseholdPin();
+      showAppNotice("The children's PIN was removed from this TV.");
+    }
+    // Whoever signed in has the account: choosing its profile needs no PIN.
+    releaseChild();
+    adultHere.current = true;
     launchSelectionRequired = false;
     // Signing in as another user from Change Account: nothing the last account had open carries over.
     const previous = accountsReturn.current;
@@ -781,6 +910,38 @@ export default function App() {
     setSection("home");
     setRoute({ name: "main" });
   }, []);
+
+  /**
+   * A phone's setup session ended (#181). One account signs in as from any other sign-in
+   * screen. Several end on Change Account with the first one open, so Back leads to its
+   * profile picker (Android's pairedSessionDestination).
+   */
+  function finishPhoneSetup(accounts: Session[]) {
+    const [first] = accounts;
+    if (accounts.length < 2) {
+      login(first);
+      return;
+    }
+    releaseChild();
+    adultHere.current = true;
+    accounts.forEach(account => resumeHomeRails(account.serverUrl, account.userId));
+    setSectionBrowse(null);
+    setBrowseDetail(null);
+    setPersonalCollection(null);
+    setCollectionReturn(null);
+    setSelectedLibraryId(null);
+    accountsReturn.current = first;
+    viaAccounts.current = false;
+    launchSelectionRequired = true;
+    setSignedOutOf("");
+    setServerUrl(first.serverUrl);
+    setProfileHydrated(false);
+    setNavigationRestored(false);
+    setLibrariesLoaded(false);
+    setSection("home");
+    setRoute({ name: "main" });
+    setAuthRoute("change-account");
+  }
 
   function chooseServer(url: string) {
     const entry = serverRegistry.upsert(effectiveServerUrl(url));
@@ -813,6 +974,7 @@ export default function App() {
     // request still running on the old session object can't change what the logout sends.
     const ended: Session = { ...(serverRegistry.sessionFor(signedIn.serverUrl, signedIn.userId) ?? signedIn), serverUrl: signedIn.serverUrl };
     serverRegistry.removeAccount(ended.serverUrl, ended.userId);
+    clearPinWithoutAccounts(serverRegistry.all());
     const open = ended.profileId ? [ended.profileId] : [];
     let cleared = false;
     const clear = (profileIds: string[]) => {
@@ -830,6 +992,7 @@ export default function App() {
 
   function signOut() {
     if (session) signOutAccount(session);
+    releaseChild();
     accountsReturn.current = null;
     viaAccounts.current = false;
     setSession(null);
@@ -849,6 +1012,7 @@ export default function App() {
     if (current) { signOutAccount({ ...current, serverUrl: effectiveServerUrl(server.url) }); return; }
     // An account waiting to sign in again has no tokens to list its profiles with; its cached Home rows still go.
     serverRegistry.removeAccount(server.url, account.userId);
+    clearPinWithoutAccounts(serverRegistry.all());
     forgetAccountData(effectiveServerUrl(server.url), account.userId, []);
   }
 
@@ -940,8 +1104,8 @@ export default function App() {
     setAuthRoute("server-setup");
   }
 
-  function titleRoute(item: SiloItem, options?: { episode?: SiloItem }): TitleRoute {
-    if (item.Type === "Series") return { name: "series", item, selectedEpisode: options?.episode };
+  function titleRoute(item: SiloItem): TitleRoute {
+    if (item.Type === "Series") return { name: "series", item };
     if (item.Type === "Episode" && item.SeriesId) {
       return {
         name: "series",
@@ -953,10 +1117,39 @@ export default function App() {
     return { name: "details", item };
   }
 
-  function openItem(item: SiloItem, options?: { episode?: SiloItem }) {
+  /**
+   * Play from a card's menu (#439): the title and position its page's Play would start, in the
+   * same player. Back returns to `from`, on the card.
+   */
+  async function playCard(item: SiloItem, from: DetailRoute, place?: RowPlace) {
+    if (!session) return;
+    const run = ++cardPlayRun.current;
+    setCardStarting(true);
+    let target: Awaited<ReturnType<typeof resolveCardPlay>> = null;
+    let failed = "";
+    try { target = await resolveCardPlay(session, item); }
+    catch (cause) { failed = errorText(cause, `Couldn't start ${item.Name}.`); }
+    // Cancelled with Back, or the screen changed under it (a phone started something).
+    if (run !== cardPlayRun.current) return;
+    setCardStarting(false);
+    // The app was left meanwhile: nothing may start playing behind it.
+    if (document.hidden) return;
+    const back: DetailRoute = from.name === "details" || from.name === "series" || from.name === "boxset" ? { ...from, rowPlace: place } : from;
+    if (target) setRoute({ name: "player", item: target.item, startPosition: target.startPosition, back });
+    else showAppNotice(failed || `There's nothing to play for ${item.Name} yet.`);
+  }
+
+  /** `from`: the page the title is opened from, as Back should show it again. */
+  function openItem(item: SiloItem, options?: OpenOptions, from: DetailRoute = pageAsLeft(route)) {
+    if (options?.play) { void playCard(item, from, options.place); return; }
     if (item.CollectionCard) { openCollectionCard(item); return; }
     if (item.BoxSet) { openBoxSet(item.BoxSet.id, item.BoxSet.libraryId, item.Name); return; }
-    setRoute(titleRoute(item, options));
+    setRoute({ ...titleRoute(item), back: from.name === "main" ? undefined : from });
+  }
+
+  /** A page being left for another or for the player. The cast or row card it was entered on belongs to that visit. */
+  function pageAsLeft<T extends DetailRoute>(page: T): T {
+    return "castIndex" in page || "rowPlace" in page ? { ...page, castIndex: undefined, rowPlace: undefined } : page;
   }
 
   /**
@@ -965,8 +1158,9 @@ export default function App() {
    * page, so Back from any depth returns to the title the chain started from, and then to
    * wherever that title was opened. Picking the starting title again goes back to it.
    */
-  function openSimilar(from: TitleRoute, item: SiloItem) {
-    const next = nextInChain<TitleRoute>(from, titleRoute(item));
+  function openSimilar(from: TitleRoute, item: SiloItem, options?: OpenOptions) {
+    if (options?.play) { void playCard(item, pageAsLeft(from), options.place); return; }
+    const next = nextInChain<TitleRoute>(pageAsLeft(from), titleRoute(item));
     if (next) setRoute(next);
   }
 
@@ -978,7 +1172,7 @@ export default function App() {
     const card = item.CollectionCard;
     if (!card) return;
     // From a title's "Also in" row (#206), Back returns to that title's page.
-    const back = { section, landing: libraryLanding, libraryId: selectedLibraryId, route: route.name === "main" ? undefined : route };
+    const back = { section, landing: libraryLanding, libraryId: selectedLibraryId, route: route.name === "main" ? undefined : pageAsLeft(route) };
     if (card.source === "library") {
       const library = libraries.find(candidate => candidate.id === card.libraryId);
       const target = library ? sectionForLibrary(library) : null;
@@ -1013,7 +1207,7 @@ export default function App() {
 
   /** A movie box set's page (#171); Back returns to the screen it was opened from. */
   function openBoxSet(boxSetId: string, libraryId: string, title?: string) {
-    setRoute(current => ({ name: "boxset", boxSetId, libraryId, title, back: current }));
+    setRoute(current => ({ name: "boxset", boxSetId, libraryId, title, back: pageAsLeft(current) }));
   }
 
   // Android openHomeSection / openLibrarySection: a library row on a mixed
@@ -1043,7 +1237,7 @@ export default function App() {
 
   function playExtra(trailer: { contentId?: string; title: string }) {
     if (!trailer.contentId) return;
-    setRoute({ name: "player", item: { Id: trailer.contentId, Name: trailer.title, Type: "Extra" }, startPosition: 0 });
+    setRoute({ name: "player", item: { Id: trailer.contentId, Name: trailer.title, Type: "Extra" }, startPosition: 0, back: pageAsLeft(route) });
   }
 
   async function startShuffle(kind: string, id: string | number) {
@@ -1073,6 +1267,7 @@ export default function App() {
     // A phone profile's playback belongs to that profile; the TV's pages don't show it.
     if (current.borrowed) return;
     const owner = sessionRef.current;
+    if (owner) outdateHomeRails(owner);
     const item = current.item;
     void stopped.then(async () => {
       if (!owner || sessionRef.current !== owner) return;
@@ -1095,9 +1290,10 @@ export default function App() {
   }
 
   function leavePlayer(current: Extract<DetailRoute, { name: "player" }>, shown = current.item, landOn?: SiloItem) {
-    // Played from a box set's page (#171): back to it, read again.
+    // Played from a page (a title, a box set (#171), the lobby): back to it, read again. The
+    // title's own page shows the exit position at once.
     if (current.back && !current.borrowed) {
-      setRoute(current.back);
+      setRoute(current.back.name === "details" && current.back.item.Id === current.item.Id ? { ...current.back, item: shown } : current.back);
       return;
     }
     // A phone profile's title may not be one the TV's profile can open: back to the TV's screen.
@@ -1111,7 +1307,7 @@ export default function App() {
       return;
     }
     setRoute(current.returnTo
-      ? { name: "series", item: current.returnTo.series, selectedEpisode: landOn ?? shown }
+      ? { name: "series", item: current.returnTo.series, selectedEpisode: landOn ?? shown, chainStart: current.returnTo.chainStart, back: current.returnTo.back }
       : { name: "details", item: shown });
   }
 
@@ -1130,12 +1326,14 @@ export default function App() {
 
   function activateProfile(profile: SiloProfile, profileToken?: string) {
     if (!session) return;
+    forgetPlaces();
     const nextSession: Session = {
       ...session,
       profileId: profile.id,
       profileToken,
       profileAvatar: profile.avatarUrl ?? profile.avatarEmoji,
       profileMetadataLoaded: true,
+      profileIsChild: profile.isChild,
       username: profile.name
     };
     serverRegistry.saveSession(nextSession);
@@ -1151,7 +1349,9 @@ export default function App() {
     setNavigationRestored(true);
   }
 
-  const signedOutNotice = signedOutOf ? `You were signed out of ${signedOutOf}. Sign in again.` : undefined;
+  const changeServerHere = () => leaveChild("Enter the children's PIN to change server.", () => setAuthRoute("server-setup"));
+  const askThen = (text: string, action: () => void) => () => leaveChild(`Enter the children's PIN to ${text}.`, action);
+  const signedOutNotice = forgotPin ? "Sign in to the same account again to remove the children's PIN." : signedOutOf ? `You were signed out of ${signedOutOf}. Sign in again.` : undefined;
   if (!session) {
     if (authRoute === "phone-setup") {
       // With a server saved, the other way in is code sign-in for that server. Without one,
@@ -1161,8 +1361,8 @@ export default function App() {
         <PhoneSetupScreen
           notice={signedOutNotice}
           manualLabel={savedServer ? "Sign in with a code" : "Enter server address"}
-          onPaired={login}
-          onManual={() => setAuthRoute(savedServer ? "device-login" : "server-setup")}
+          onPaired={finishPhoneSetup}
+          onManual={savedServer ? () => setAuthRoute("device-login") : changeServerHere}
         />
       );
     }
@@ -1198,7 +1398,7 @@ export default function App() {
       );
     }
     if (authRoute === "first-run-setup") {
-      return <FirstRunSetupScreen serverUrl={serverUrl} onComplete={login} onChangeServer={() => setAuthRoute("server-setup")} />;
+      return <FirstRunSetupScreen serverUrl={serverUrl} onComplete={login} onChangeServer={changeServerHere} />;
     }
     if (authRoute === "signup") {
       return <SignupScreen serverUrl={serverUrl} onComplete={login} onBackToLogin={() => setAuthRoute("password-login")} />;
@@ -1210,8 +1410,8 @@ export default function App() {
           notice={signedOutNotice}
           onLogin={login}
           onDeviceLogin={() => setAuthRoute("device-login")}
-          onCreateAccount={() => setAuthRoute("signup")}
-          onChangeServer={() => setAuthRoute("server-setup")}
+          onCreateAccount={forgotPin ? undefined : () => setAuthRoute("signup")}
+          onChangeServer={forgotPin ? undefined : changeServerHere}
         />
       );
     }
@@ -1221,13 +1421,13 @@ export default function App() {
         notice={signedOutNotice}
         onLogin={login}
         onPasswordLogin={() => setAuthRoute("password-login")}
-        onChangeServer={() => setAuthRoute("server-setup")}
+        onChangeServer={forgotPin ? undefined : changeServerHere}
       />
     );
   }
 
   // Over every signed-in screen: the connection-lost dialog and the allow-a-phone question (#162).
-  const overlays = <><ConnectionLost serverName={serverRegistry.active()?.name ?? "the server"} /><PhoneApproval />{screensaverOn && session ? <Screensaver session={session} onEmpty={() => { setScreensaverOn(false); rearmScreensaver.current(); }} /> : null}</>;
+  const overlays = <><ConnectionLost serverName={serverRegistry.active()?.name ?? "the server"} /><PhoneApproval />{cardStarting ? <CardPlayStarting onCancel={cancelCardPlay} /> : null}{screensaverOn && session ? <Screensaver session={session} onEmpty={() => { setScreensaverOn(false); rearmScreensaver.current(); }} /> : null}</>;
 
   if (profileError) {
     return (
@@ -1236,8 +1436,9 @@ export default function App() {
         key={connectionEpoch}
         session={session}
         onSelect={activateProfile}
-        onChangeAccount={changeAccount}
-        onSignOut={signOut}
+        onLeaveChild={leaveChild}
+        onChangeAccount={askThen("change account", changeAccount)}
+        onSignOut={askThen("sign out", signOut)}
         onActiveProfileDeleted={clearDeletedProfile}
         fullScreen
       />
@@ -1297,7 +1498,7 @@ export default function App() {
           if (route.shuffleId && session) void deleteShuffle(session, route.shuffleId).catch(() => undefined);
           publishOwn(applyWatchedState(route.item, true));
           const parentSeries = route.returnTo?.series ?? { Id: route.item.SeriesId ?? "", Name: route.item.SeriesName ?? "Series", Type: "Series" };
-          setRoute({ name: "player", item: next, startPosition: 0, autoAdvanceCount, returnTo: { series: parentSeries, selectedEpisode: next }, borrowed });
+          setRoute({ name: "player", item: next, startPosition: 0, autoAdvanceCount, returnTo: { ...route.returnTo, series: parentSeries, selectedEpisode: next }, back: route.back, borrowed });
         }}
         onPlayOnDeck={(pick, position, ended, exit) => {
           if (route.shuffleId && session) void deleteShuffle(session, route.shuffleId).catch(() => undefined);
@@ -1333,6 +1534,22 @@ export default function App() {
     );
   }
 
+  if (route.name === "pick") {
+    const pickRoute = route;
+    return (
+      <>
+      <PickForUsScreen
+        key={connectionEpoch}
+        session={session}
+        onLeave={() => setRoute(pickRoute.back)}
+        onOpen={openItem}
+        onPlay={start => setRoute({ name: "player", item: start.item, startPosition: start.startPosition, back: pickRoute })}
+      />
+      {overlays}
+      </>
+    );
+  }
+
   if (route.name === "person") {
     return (
       <>
@@ -1341,7 +1558,8 @@ export default function App() {
         session={session}
         personId={route.personId}
         name={route.personName}
-        onOpen={openItem}
+        returnTo={route.place}
+        onOpen={(item, place, options) => openItem(item, options, { ...route, place })}
       />
       {overlays}
       </>
@@ -1351,6 +1569,7 @@ export default function App() {
   if (route.name === "series") {
     return (
       <>
+      <RowReturn place={route.rowPlace}>
       <SeriesScreen
         key={`${route.item.Id}-${connectionEpoch}`}
         session={session}
@@ -1359,12 +1578,13 @@ export default function App() {
         restoreCastIndex={route.castIndex}
         onOpenPerson={(person, index) => setRoute({ name: "person", personId: person.personId, personName: person.name, back: { ...route, castIndex: index } })}
         onPlayExtra={playExtra}
-        onPlayEpisode={(episode, startPosition, choices) => setRoute({ name: "player", item: episode, startPosition, choices, returnTo: { series: route.item, selectedEpisode: episode } })}
+        onPlayEpisode={(episode, startPosition, choices) => setRoute({ name: "player", item: episode, startPosition, choices, returnTo: { series: route.item, selectedEpisode: episode, chainStart: route.chainStart, back: route.back } })}
         onShuffle={startShuffle}
-        onOpenSimilar={item => openSimilar(route, item)}
+        onOpenSimilar={(item, options) => openSimilar(route, item, options)}
         onOpenCollection={openItem}
-        onWatchParty={() => setRoute({ name: "watch-party", back: route })}
+        onWatchParty={childsApp(session) ? undefined : () => setRoute({ name: "watch-party", back: pageAsLeft(route) })}
       />
+      </RowReturn>
       {overlays}
       </>
     );
@@ -1374,15 +1594,17 @@ export default function App() {
     const boxSetRoute = route;
     return (
       <>
+      <RowReturn place={route.rowPlace}>
       <BoxSetScreen
         key={`${route.boxSetId}-${connectionEpoch}`}
         session={session}
         boxSetId={route.boxSetId}
         libraryId={route.libraryId}
         title={route.title}
-        onOpen={item => setRoute({ name: "details", item, back: boxSetRoute })}
+        onOpen={(item, options) => options?.play ? void playCard(item, boxSetRoute, options.place) : setRoute({ name: "details", item, back: boxSetRoute })}
         onPlay={(item, startPosition) => setRoute({ name: "player", item, startPosition, back: boxSetRoute })}
       />
+      </RowReturn>
       {overlays}
       </>
     );
@@ -1391,6 +1613,7 @@ export default function App() {
   if (route.name === "details") {
     return (
       <>
+      <RowReturn place={route.rowPlace}>
       <DetailsScreen
         key={connectionEpoch}
         session={session}
@@ -1398,12 +1621,13 @@ export default function App() {
         restoreCastIndex={route.castIndex}
         onOpenPerson={(person, index) => setRoute({ name: "person", personId: person.personId, personName: person.name, back: { ...route, castIndex: index } })}
         onPlayExtra={playExtra}
-        onPlay={(startPosition, choices) => setRoute({ name: "player", item: route.item, startPosition, choices, back: route.back ? route : undefined })}
-        onOpenSimilar={item => openSimilar(route, item)}
+        onPlay={(startPosition, choices) => setRoute({ name: "player", item: route.item, startPosition, choices, back: pageAsLeft(route) })}
+        onOpenSimilar={(item, options) => openSimilar(route, item, options)}
         onOpen={openItem}
         onOpenBoxSet={(boxSetId, libraryId, title) => openBoxSet(boxSetId, libraryId, title)}
-        onWatchParty={() => setRoute({ name: "watch-party", back: route })}
+        onWatchParty={childsApp(session) ? undefined : () => setRoute({ name: "watch-party", back: pageAsLeft(route) })}
       />
+      </RowReturn>
       {overlays}
       </>
     );
@@ -1426,8 +1650,9 @@ export default function App() {
       <ProfileSelectionScreen
         session={session}
         onSelect={activateProfile}
-        onChangeAccount={changeAccount}
-        onSignOut={signOut}
+        onLeaveChild={leaveChild}
+        onChangeAccount={askThen("change account", changeAccount)}
+        onSignOut={askThen("sign out", signOut)}
         onActiveProfileDeleted={clearDeletedProfile}
         startAdding={addingProfile}
         onAddingStarted={() => setAddingProfile(false)}
@@ -1532,10 +1757,11 @@ export default function App() {
       {section !== "settings" && section !== "profiles" && <TopNav
         active={section}
         libraries={inMenu}
-        requestsAvailable={requestsAvailable}
+        requestsAvailable={childsApp(session) ? false : requestsAvailable}
         username={session.username}
         session={session}
         onSelect={(next, libraryId, landing = "recommended") => {
+          forgetPlaces();
           const nextLibraries = librariesForSection(next, inMenu);
           if (nextLibraries.length) {
             // The tab itself (no library chosen) keeps the open library, else opens the first.
@@ -1550,14 +1776,15 @@ export default function App() {
           setSection(next);
           setRoute({ name: "main" });
         }}
-        onProfile={() => setSection("settings")}
+        onProfile={askThen("open Settings", () => setSection("settings"))}
         onRequests={() => { setSection("requests"); setRoute({ name: "main" }); }}
-        onHistory={() => { setSection("history"); setRoute({ name: "main" }); }}
-        onWatchParty={() => setRoute({ name: "watch-party", back: { name: "main" } })}
-        onProfiles={() => { setAddingProfile(false); setSection("profiles"); setRoute({ name: "main" }); }}
-        onAddProfile={() => { setAddingProfile(true); setSection("profiles"); setRoute({ name: "main" }); }}
-        onSignOut={signOut}
-        onChangeAccount={changeAccount}
+        onHistory={() => { forgetPlaces(); setSection("history"); setRoute({ name: "main" }); }}
+        onWatchParty={childsApp(session) ? undefined : () => setRoute({ name: "watch-party", back: { name: "main" } })}
+        onPickForUs={() => { endPickVisit(); setRoute({ name: "pick", back: { name: "main" } }); }}
+        onProfiles={askThen("change profile", () => { setAddingProfile(false); setSection("profiles"); setRoute({ name: "main" }); })}
+        onAddProfile={askThen("add a profile", () => { setAddingProfile(true); setSection("profiles"); setRoute({ name: "main" }); })}
+        onSignOut={askThen("sign out", signOut)}
+        onChangeAccount={askThen("change account", changeAccount)}
       />}
       <Fragment key={connectionEpoch}>{body}</Fragment>
       {overlays}

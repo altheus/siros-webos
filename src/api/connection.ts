@@ -221,9 +221,19 @@ export function subscribeDialogHold(listener: Listener): () => void {
   return () => { holdListeners.delete(listener); };
 }
 
+/** A sign-in refused before the app listened: a launch's first request goes out before it renders (#424). */
+let missedExpiry: { serverUrl: string; userId: string } | undefined;
+
+export function takeMissedExpiry() {
+  const missed = missedExpiry;
+  missedExpiry = undefined;
+  return missed;
+}
+
 /** The server refused this sign-in for good (its refresh token was rejected). */
 export function publishSessionExpired(serverUrl: string, userId: string) {
   const url = normalize(serverUrl);
+  if (!expiryListeners.size) missedExpiry = { serverUrl: url, userId };
   [...expiryListeners].forEach(listener => listener(url, userId));
 }
 

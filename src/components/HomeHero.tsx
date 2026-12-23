@@ -2,6 +2,7 @@ import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "re
 import { backdropUrl, mediaLogoUrl } from "../api/silo";
 import { isResumable, ResumeProgress } from "./ResumeProgress";
 import type { HomeRail, Session, SiloItem } from "../types";
+import { childsApp } from "../core/childProfile";
 import { homeRating } from "../core/heroMetadata";
 import { RatingEntry } from "./HeroFacts";
 import { cornerGradient, renderCornerWash, thumbhashCorners, type Corners } from "../core/cornerWash";
@@ -322,7 +323,7 @@ export const HomeHero = forwardRef<HomeHeroHandle, Props>(function HomeHero({ ra
   );
 });
 
-type TvBackdropHandle = {
+export type TvBackdropHandle = {
   /** Load `url` (if it is not the one showing) and fade it in. */
   show: (url: string) => void;
   /** Fade the backdrop out while focus is moving. */
@@ -348,7 +349,7 @@ const WASH_HEIGHT = 54;
 /** Where the art sits in that bitmap (it covers 64% of the width from the right, and 58% of the height), with its soft edges. */
 const WASH_HOLE = { left: 34.5, fadeX: 19.5, top: 18, bottom: 31.5 };
 
-const TvBackdrop = forwardRef<TvBackdropHandle>(function TvBackdrop(_props, ref) {
+export const TvBackdrop = forwardRef<TvBackdropHandle>(function TvBackdrop(_props, ref) {
   const first = useRef<HTMLImageElement>(null);
   const second = useRef<HTMLImageElement>(null);
   /** Which element holds the current image. */
@@ -461,8 +462,10 @@ function FeaturedCopy({
   const hasLogo = Boolean(logo && failedLogoFor !== item.Id);
   const isEpisode = item.Type?.toLowerCase() === "episode";
   const title = isEpisode ? item.SeriesName ?? item.Name : item.Name;
-  const rating = homeRating(item);
-  const genre = item.Genres?.find(value => value.trim());
+  // On a child's profile, the certificate and the length are the only facts (#450).
+  const child = childsApp(session);
+  const rating = child ? undefined : homeRating(item);
+  const genre = child ? undefined : item.Genres?.find(value => value.trim());
   // Time-left ring (as on Details) for anything with an unfinished resume point.
   const position = (item.UserData?.PlaybackPositionTicks ?? 0) / 10_000_000;
   const duration = (item.RunTimeTicks ?? 0) / 10_000_000;
@@ -497,7 +500,7 @@ function FeaturedCopy({
           </>
         ) : (
           <>
-            {item.ProductionYear ? <span>{item.ProductionYear}</span> : null}
+            {item.ProductionYear && !child ? <span>{item.ProductionYear}</span> : null}
             {item.RuntimeMinutes && item.RuntimeMinutes > 0
               ? <span>{Math.floor(item.RuntimeMinutes / 60)}h {item.RuntimeMinutes % 60}m</span>
               : null}
