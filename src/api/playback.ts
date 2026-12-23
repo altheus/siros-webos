@@ -6,12 +6,14 @@ import { clientIdentity } from "../platform/device";
 import type { Session, SiloItem } from "../types";
 import { getDeviceId } from "../platform/device";
 import { requestV2 } from "./silo";
+import { answeredWith, ApiError, PlainError } from "./errors";
 import { noteDisplayOutput } from "../core/playbackSummary";
 import { getEffectiveSettings } from "./settings";
 import { freshProbeKbps, notePlaybackStarted, speedTestSettled } from "../core/bandwidthProbe";
 import { RECOVERY_FEATURE, type RecoveryEvidence } from "../core/connectionRecovery";
 import { BUFFERING_QUALITY_V1_FEATURE, LEARNED_LIMIT_IGNORE, withKeptStepDownEstimate, type BufferingPlanSummary, type BufferingQualityMode, type BufferingQualityReplan, type KeptStepDownEstimate } from "../core/bufferingQuality";
 import { dtsAudioReady, dtsDirectPlay } from "../platform/dtsAudio";
+import { soundOutput, soundOutputReady, type SoundbarCodec } from "../platform/soundOutput";
 import type { SubtitleTrackSignature } from "../core/autoSubtitle";
 
 export type AudioTrack = { index?: number; codec?: string; channels?: number; layout?: string; language?: string; title?: string; embedded_title?: string; default?: boolean };
@@ -70,7 +72,7 @@ export type PlaybackPlan = {
   available_qualities: Quality[];
   claims?: { video?: { dolby_vision?: boolean; hdr10?: boolean; hdr10_plus?: boolean; hlg?: boolean }; audio?: { codec?: string } };
   /** `frame_rate` is the file's, in frames per second (23.976… for film); only read for Stats and diagnostics (#252). */
-  source?: { video_codec?: string; dolby_vision_profile?: number; bitrate_kbps?: number; dynamic_range?: string; frame_rate?: number };
+  source?: { video_codec?: string; audio_codec?: string; audio_channels?: number; dolby_vision_profile?: number; bitrate_kbps?: number; dynamic_range?: string; frame_rate?: number };
   /** What the server delivers. `audio_codec` differs from the source when the server converts the audio. */
   effective_recipe?: { bitrate_kbps?: number; height?: number; audio_codec?: string; dynamic_range?: string; frame_rate?: number };
   /** Why Silo chose this route, for example `validated_original_playback` or `hls_packaging_required`. */
@@ -180,7 +182,66 @@ const uuid = (prefix: string) => `${prefix}:${randomUuid()}`;
  * failing and back on when the next title opens (see PlayerScreen).
  */
 let dolbyAudioAllowed = true;
-export function allowDolbyAudio(allowed: boolean) { dolbyAudioAllowed = allowed; }
+export function allowDolbyAudio(allowed: boolean) {
+  dolbyAudioAllowed = allowed;
+  if (allowed) soundbarDolbyFailed = false;
+}
+
+/*
+ * Dolby for a soundbar (#464). Silo converts surround sound the TV can't play to six-channel AAC,
+ * which the TV unpacks, so the soundbar gets PCM. With `surround_bitstream_conversion_v1` it makes
+ * E-AC-3 or AC-3 5.1 instead and leaves the picture alone, if the request states exactly what the
+ * sound output takes and lists the track's codec as one the client decodes.
+ *
+ * The TV does not decode that codec, so the request says so only where it can do no harm:
+ * - only for a track every route converts anyway: a codec HLS can't carry as it is
+ *   (`hlsNativeAudioCodecV3` in the server) that direct play doesn't offer. Any other title's request
+ *   is unchanged, so Dolby, AAC and direct-played DTS files play as before;
+ * - each delivery's own `audio_decode_codecs` leaves it out, and Silo checks every finished plan
+ *   against that list. The list must not be empty: Silo reads an empty one as "unspecified".
+ * The server may still choose another track of the file, so the Dolby codecs are listed as passthrough
+ * for direct play too; without that a Dolby track would lose it.
+ */
+const SURROUND_CONVERSION_FEATURE = "surround_bitstream_conversion_v1";
+const LAYOUT_PASSTHROUGH_FEATURE = "layout_aware_passthrough";
+const SURROUND_CONVERSION_REASON = "surround_bitstream_conversion";
+const CONVERTED_SURROUND = /^(dts|truehd|flac|alac|pcm_\w+)$/;
+type SourceAudio = { codec?: string; channels?: number };
+export type SoundbarClaim = { source: string; codecs: SoundbarCodec[] };
+
+/** Set when a converted stream failed to play: the rest of this title gets AAC, as without a soundbar. */
+let soundbarDolbyFailed = false;
+
+/**
+ * What a request claims for the soundbar, or null to send it unchanged. `decodes` is the HLS audio
+ * list and `direct` direct play's.
+ */
+export function soundbarClaim(track: SourceAudio | undefined, output: readonly SoundbarCodec[], decodes: readonly string[], direct: readonly string[]): SoundbarClaim | null {
+  const source = track?.codec?.trim().toLowerCase() ?? "";
+  if (!CONVERTED_SURROUND.test(source) || !((track?.channels ?? 0) > 2) || direct.includes(source) || !decodes.includes("aac")) return null;
+  const codecs = output.filter(entry => decodes.includes(entry.codec));
+  return codecs.length ? { source, codecs } : null;
+}
+
+/** The versions of the title now playing, for the audio track a replan names. */
+let startedVersions: FileVersion[] = [];
+/** Counts starts, so one that was overtaken doesn't leave its title's versions behind. */
+let startCount = 0;
+
+const audioTrackAt = (version: Pick<FileVersion, "audio_tracks"> | undefined, index: number | undefined) =>
+  version?.audio_tracks?.find((track, position) => (track.index ?? position) === index);
+
+/** The track a start is expected to play: the one asked for, else the profile's, else the file's default. */
+export function startAudioTrack(version: Pick<FileVersion, "audio_tracks" | "effective_audio_track_index">, index: number | undefined): AudioTrack | undefined {
+  const wanted = index ?? version.effective_audio_track_index;
+  return wanted != null ? audioTrackAt(version, wanted) : version.audio_tracks?.find(track => track.default) ?? version.audio_tracks?.[0];
+}
+
+/** The track a replan plays: the plan's own source, or a newly picked track of the playing file. */
+function replanAudioTrack(plan: PlaybackPlan, picked: TrackIdentity | undefined): SourceAudio | undefined {
+  if (picked?.index == null || picked.index === plan.selected_tracks.audio?.index) return { codec: plan.source?.audio_codec, channels: plan.source?.audio_channels };
+  return audioTrackAt(playingVersion(startedVersions, plan, undefined), picked.index);
+}
 
 /*
  * Direct play (original_http): the TV's own player opens the file as it is, and Silo only sends
@@ -292,8 +353,10 @@ export function hdrDisplayClaim(hdrEnabled: boolean, forcePassthrough: boolean, 
  * MP4 (`planAudioOnly` in the server), never over HLS (#280). The original is offered for the
  * audio formats the TV opens as files (audioFileDirectPlay), and the progressive MP4 stays as the
  * route for any other format. Video titles keep progressive off, so their routes are unchanged.
+ *
+ * `track`: the audio track about to play, for the soundbar's claim (#464).
  */
-function snapshot(audioOnly = false) {
+function snapshot(audioOnly = false, track?: SourceAudio) {
   const detected = probePlaybackCapabilities();
   const video = Object.entries(detected.codecs).filter(([name, ok]) => ok && ["h264", "hevc", "vp9", "av1"].includes(name)).map(([name]) => name);
   const audio = Object.entries(detected.codecs).filter(([name, ok]) => ok && ["aac", "ac3", "eac3", "opus"].includes(name) && (dolbyAudioAllowed || !isDolbyAudio(name))).map(([name]) => name);
@@ -309,13 +372,36 @@ function snapshot(audioOnly = false) {
   const direct = !directPlayAllowed ? unavailable
     : audioFile ? { ...delivery(audioFile.containers), video_codecs: [], audio_decode_codecs: audioFile.codecs }
     : { ...delivery(DIRECT_PLAY_CONTAINERS), video_codecs: video.filter(codec => DIRECT_PLAY_VIDEO.includes(codec)), audio_decode_codecs: deviceAudio.filter(codec => DIRECT_PLAY_AUDIO.includes(codec) || codec === "dts"), validated_claims: mediaAudioTracksSupported() ? [CLIENT_SELECTED_AUDIO_CLAIM] : [] };
+  const soundbar = audioOnly || soundbarDolbyFailed || !serverFeatures.includes(SURROUND_CONVERSION_FEATURE) ? null
+    : soundbarClaim(track, soundOutput().dolby, audio, direct.enabled ? direct.audio_decode_codecs : []);
   const display = hdrDisplayClaim(localHdrEnabled(), localForceHdrPassthrough(), displaySupportsHdr(), displayHdrEvidence());
   const hdrOutput = display.hdr;
   const dolbyProfiles = advertisableDolbyVisionProfiles(localDolbyVisionEnabled());
   const hdr_details = { hdr10: hdrOutput, hdr10_plus: false, hlg: hdrOutput, dolby_vision_profiles: dolbyProfiles.map(entry => entry.profile), ...(dolbyProfiles.length ? { dolby_vision_profile_levels: dolbyProfiles } : {}) };
   const client_capabilities = { video_evidence: "declared", audio_evidence: "declared", codecs_video: video, codecs_video_hardware: [], codecs_audio: audioFile ? [...new Set([...deviceAudio, ...audioFile.codecs])] : deviceAudio, containers: ["hls", "mpegts", "fmp4", ...DIRECT_PLAY_CONTAINERS, ...(audioFile ? audioFile.containers : [])], max_resolution: "2160p", hdr: hdrOutput, video_decode: [] };
   const client_playback_context = { protocol_version: 3, form_factor: "tv", app_version: clientIdentity.version, device: { platform: "webos", manufacturer: "LG", platform_details: { user_agent: navigator.userAgent.slice(0, 128) } }, output: { display: { hdr_evidence: display.evidence, hdr_types: hdr_details }, hdr_details }, deliveries: { original_http: direct, progressive, hls: delivery(["hls", "mpegts", "fmp4", "mp4"]) } };
-  return { client_capabilities, client_playback_context };
+  if (!soundbar) return { request: { client_capabilities, client_playback_context }, soundbar };
+  const passthrough = soundbar.codecs.map(entry => entry.codec);
+  const { hls } = client_playback_context.deliveries;
+  return {
+    request: {
+      client_capabilities: { ...client_capabilities, audio_evidence: "exact", codecs_audio: [...new Set([...client_capabilities.codecs_audio, soundbar.source])] },
+      client_playback_context: {
+        ...client_playback_context,
+        output: {
+          ...client_playback_context.output,
+          audio_passthrough: {
+            passthrough_codecs: passthrough,
+            spatializer_enabled: false,
+            max_channels: Math.max(...soundbar.codecs.map(entry => entry.maxChannels)),
+            entries: passthrough.map(codec => ({ codec, channel_counts: [2, 6], layouts: ["stereo", "5.1"] }))
+          }
+        },
+        deliveries: { original_http: direct.enabled ? { ...direct, audio_passthrough_codecs: passthrough } : direct, progressive, hls: { ...hls, audio_passthrough_codecs: passthrough } }
+      }
+    },
+    soundbar
+  };
 }
 
 /** The display half of a playback request, logged so Diagnostics shows what Silo was told (#267). */
@@ -323,11 +409,12 @@ function snapshot(audioOnly = false) {
  * Logged on every start and replan, so the summary's "Sent:" line matches the latest request. A
  * phone's borrowed sign-in (`session.temporary`) is logged but kept out of the report (#269).
  */
-function logDisplayOutput(capabilities: ReturnType<typeof snapshot>, session: Session) {
+function logDisplayOutput({ request: capabilities, soundbar: claim }: ReturnType<typeof snapshot>, session: Session) {
   const { display, hdr_details } = capabilities.client_playback_context.output;
   // The DTS line says whether the TV qualifies; this says whether this request offered it, since
   // a replay after a failed direct play leaves it out (#273).
   const dts = dtsDirectPlay() ? capabilities.client_capabilities.codecs_audio.includes("dts") : undefined;
+  const soundbar = claim ? `${claim.source} as ${claim.codecs.map(entry => entry.codec).join("/")}` : undefined;
   console.info("[Hopper] playback display", {
     hdrEvidence: display.hdr_evidence,
     hdr10: hdr_details.hdr10,
@@ -337,7 +424,8 @@ function logDisplayOutput(capabilities: ReturnType<typeof snapshot>, session: Se
     hdrPassthrough: localHdrEnabled(),
     forceHdr: localForceHdrPassthrough(),
     tvAnswer: displayHdrDetail(),
-    dts
+    dts,
+    soundbar
   });
   if (session.temporary) return;
   noteDisplayOutput({
@@ -348,7 +436,8 @@ function logDisplayOutput(capabilities: ReturnType<typeof snapshot>, session: Se
     hdrPassthrough: localHdrEnabled(),
     dolbyVision: localDolbyVisionEnabled(),
     forceHdr: localForceHdrPassthrough(),
-    dts
+    dts,
+    soundbar
   });
 }
 
@@ -666,7 +755,7 @@ export function selectPlaybackVersion(detail: Pick<WatchDetail, "versions" | "us
 }
 
 /** Silo answered a start or replan with a terminal decision: its words, and its reason code. */
-export class PlaybackRefused extends Error {
+export class PlaybackRefused extends PlainError {
   constructor(message: string, readonly reason?: string) {
     super(message);
     this.name = "PlaybackRefused";
@@ -674,7 +763,7 @@ export class PlaybackRefused extends Error {
 }
 
 function requirePlan(decision: Decision): PlaybackPlan {
-  if (decision.outcome !== "playable" || !decision.playback_plan) throw new PlaybackRefused(decision.terminal?.message ?? decision.terminal?.reason ?? "Silo could not create a playback plan.", decision.terminal?.reason);
+  if (decision.outcome !== "playable" || !decision.playback_plan) throw new PlaybackRefused(decision.terminal?.message?.trim() || "Playback is unavailable right now.", decision.terminal?.reason);
   return decision.playback_plan;
 }
 
@@ -741,7 +830,7 @@ async function optionalSiloJson<T>(session: Session, path: string): Promise<T | 
   try {
     return await requestV2<T>(session, path);
   } catch (reason) {
-    if (reason instanceof Error && /: 404[ :]/.test(reason.message)) return null;
+    if (answeredWith(reason, 404)) return null;
     throw reason;
   }
 }
@@ -777,10 +866,11 @@ let keptEstimate: KeptStepDownEstimate | null = null;
 /** The effective playback.buffering_quality_mode: `never` also tells the server to ignore its learned limit. */
 export function setBufferingQualityMode(mode: BufferingQualityMode) { bufferingMode = mode; }
 
-function noteServerFeatures(decision: Decision) {
+/** Kept under the server that answered, which may no longer be the one in use. */
+function noteServerFeatures(session: Session, decision: Decision) {
   if (!Array.isArray(decision.server_features)) return;
-  serverFeatures = decision.server_features;
-  if (featuresServer) featuresByServer.set(featuresServer, decision.server_features);
+  featuresByServer.set(session.serverUrl, decision.server_features);
+  if (featuresServer === session.serverUrl) serverFeatures = decision.server_features;
 }
 
 function bufferingFeatureOn() { return serverFeatures.includes(BUFFERING_QUALITY_V1_FEATURE); }
@@ -800,12 +890,13 @@ export function recoveryFeatureOn(session?: Session) {
   return (session ? featuresByServer.get(session.serverUrl) ?? [] : serverFeatures).includes(RECOVERY_FEATURE);
 }
 
-function clientFeatures() {
+function clientFeatures(soundbar: SoundbarClaim | null) {
   return [
     ...features,
     ...(bufferingFeatureOn() ? [BUFFERING_QUALITY_V1_FEATURE] : []),
     ...(recoveryFeatureOn() ? [RECOVERY_FEATURE] : []),
-    ...(serverFeatures.includes(PAUSED_TIMEOUT_V1_FEATURE) ? [PAUSED_TIMEOUT_V1_FEATURE] : [])
+    ...(serverFeatures.includes(PAUSED_TIMEOUT_V1_FEATURE) ? [PAUSED_TIMEOUT_V1_FEATURE] : []),
+    ...(soundbar ? [LAYOUT_PASSTHROUGH_FEATURE] : [])
   ];
 }
 
@@ -817,13 +908,8 @@ export type PlaybackServerEnd = "paused_timeout" | "ended";
  * `playback_session_ended` (the last segment of the problem's `type`). Anything else is null.
  */
 export function playbackServerEnd(reason: unknown): PlaybackServerEnd | null {
-  if (!(reason instanceof Error)) return null;
-  const match = /: 410 [^{]*(\{[\s\S]*\})\s*$/.exec(reason.message);
-  if (!match) return null;
-  let problem: { type?: unknown; code?: unknown };
-  try { problem = JSON.parse(match[1]); } catch { return null; }
-  const id = typeof problem.type === "string" ? problem.type.split(/[/#]/).pop() : typeof problem.code === "string" ? problem.code : undefined;
-  return id === "playback_session_paused_timeout" ? "paused_timeout" : id === "playback_session_ended" ? "ended" : null;
+  if (!(reason instanceof ApiError) || reason.status !== 410) return null;
+  return reason.code === "playback_session_paused_timeout" ? "paused_timeout" : reason.code === "playback_session_ended" ? "ended" : null;
 }
 
 /** What the viewer is told when the server ended the session (Android's exit notices). */
@@ -862,6 +948,7 @@ export async function startPlaybackV3(session: Session, detail: WatchDetail, ver
   const subtitle = subtitleIndex != null && subtitleIndex >= 0
     ? { subtitle_track_id: `file:${version.file_id}:subtitle:${subtitleIndex}`, subtitle_track_index: subtitleIndex }
     : {};
+  const start = ++startCount;
   // A new attempt never inherits a kept estimate.
   keptEstimate = null;
   // Without an estimate of the caller's own, the current automatic speed-test reading, after a test
@@ -875,18 +962,20 @@ export async function startPlaybackV3(session: Session, detail: WatchDetail, ver
   const installationId = await playbackInstallationId(session);
   // Silo treats the screen as SDR until the TV has said otherwise (#267).
   // And without DTS until the TV has answered whether it plays it (#273); both are asked at launch.
-  await Promise.all([displayHdrReady(), dtsAudioReady()]);
-  const capabilities = snapshot(isAudioOnlyFile(version));
+  // Where the sound goes can change, so that is asked again each time (#464).
+  await Promise.all([displayHdrReady(), dtsAudioReady(), soundOutputReady()]);
+  if (start === startCount) startedVersions = detail.versions;
+  const capabilities = snapshot(isAudioOnlyFile(version), startAudioTrack(version, audioIndex));
   logDisplayOutput(capabilities, session);
   const buffering = {
     // A current speed-test reading (core/bandwidthProbe), as Android sends it with source "probe".
     ...(bandwidthEstimateKbps != null && bandwidthEstimateKbps > 0 ? { bandwidth_estimate_kbps: Math.round(bandwidthEstimateKbps), ...(bufferingFeatureOn() ? { bandwidth_estimate_source: "probe" } : {}) } : {}),
     ...(bufferingFeatureOn() && bufferingMode === "never" ? { learned_limit: LEARNED_LIMIT_IGNORE } : {})
   };
-  const body = { installation_id: installationId, protocol_version: 3, client_features: clientFeatures(), ...buffering, file_id: version.file_id, profile_id: session.profileId, playback_attempt_id: playbackAttemptId, quality_preference: quality, subtitle_fidelity_preference: "compatible", progress_persistence: progress, start_position: startPosition ?? detail.user_data?.position_seconds ?? 0, ...(audioIndex == null ? {} : { audio_track_id: `file:${version.file_id}:audio:${audioIndex}`, audio_track_index: audioIndex }), ...subtitle, metered: false, ...bandwidthCapField(cap), ...(pinnedFile ? { allow_alternate_versions: false } : {}), ...(partyPreparation ? { watch_party_preparation: partyPreparation } : {}), ...capabilities };
+  const body = { installation_id: installationId, protocol_version: 3, client_features: clientFeatures(capabilities.soundbar), ...buffering, file_id: version.file_id, profile_id: session.profileId, playback_attempt_id: playbackAttemptId, quality_preference: quality, subtitle_fidelity_preference: "compatible", progress_persistence: progress, start_position: startPosition ?? detail.user_data?.position_seconds ?? 0, ...(audioIndex == null ? {} : { audio_track_id: `file:${version.file_id}:audio:${audioIndex}`, audio_track_index: audioIndex }), ...subtitle, metered: false, ...bandwidthCapField(cap), ...(pinnedFile ? { allow_alternate_versions: false } : {}), ...(partyPreparation ? { watch_party_preparation: partyPreparation } : {}), ...capabilities.request };
   await Promise.all([stopsSettled(), summariesSettled()]);
   const decision = await requestV2<Decision>(session, "/playback/start", { method: "POST", body: JSON.stringify(body) });
-  noteServerFeatures(decision);
+  noteServerFeatures(session, decision);
   return { plan: requirePlan(decision), playbackAttemptId, planAttemptId: uuid("plan"), capKbps: cap, quality };
 }
 
@@ -919,12 +1008,16 @@ export async function replanPlaybackV3(session: Session, state: { plan: Playback
     ...(gated && fields.request.bandwidthEstimateKbps != null && fields.request.bandwidthEstimateSource ? { bandwidth_estimate_source: fields.request.bandwidthEstimateSource } : {}),
     ...(gated && fields.request.learnedLimit ? { learned_limit: fields.request.learnedLimit } : {})
   };
+  // A converted stream that failed is not asked for again while this title plays (#464).
+  if (operation === "failure_recovery" && state.plan.decision_reason === SURROUND_CONVERSION_REASON) soundbarDolbyFailed = true;
+  const installationId = await playbackInstallationId(session);
+  await soundOutputReady();
   // The same snapshot is sent and recorded, so the report shows what this replan told Silo.
-  const capabilities = snapshot(isAudioOnlyPlan(state.plan));
+  const capabilities = snapshot(isAudioOnlyPlan(state.plan), replanAudioTrack(state.plan, selected.audio));
   logDisplayOutput(capabilities, session);
-  const body = { installation_id: await playbackInstallationId(session), protocol_version: 3, client_features: clientFeatures(), ...buffering, operation, playback_attempt_id: state.playbackAttemptId, replan_request_id: uuid("replan"), failed_plan_id: state.plan.plan_id, plan_attempt_id: state.planAttemptId, plan_attempt_key: state.plan.plan_attempt_key, attempted_plan_keys: attemptedKeys, attempt_count: attemptedKeys.length, quality_preference: quality, position_seconds: position, metered: false, selected_tracks: selected, local_mutations: [], ...(failure ? { failure } : {}), ...bandwidthCapField(cap), ...capabilities };
+  const body = { installation_id: installationId, protocol_version: 3, client_features: clientFeatures(capabilities.soundbar), ...buffering, operation, playback_attempt_id: state.playbackAttemptId, replan_request_id: uuid("replan"), failed_plan_id: state.plan.plan_id, plan_attempt_id: state.planAttemptId, plan_attempt_key: state.plan.plan_attempt_key, attempted_plan_keys: attemptedKeys, attempt_count: attemptedKeys.length, quality_preference: quality, position_seconds: position, metered: false, selected_tracks: selected, local_mutations: [], ...(failure ? { failure } : {}), ...bandwidthCapField(cap), ...capabilities.request };
   const decision = await requestV2<Decision>(session, `/playback/${encodeURIComponent(state.plan.session_id)}/replan`, { method: "POST", body: JSON.stringify(body) });
-  noteServerFeatures(decision);
+  noteServerFeatures(session, decision);
   return { plan: requirePlan(decision), playbackAttemptId: state.playbackAttemptId, planAttemptId: uuid("plan"), attemptedKeys: operation === "failure_recovery" ? attemptedKeys : [], capKbps: cap };
 }
 
