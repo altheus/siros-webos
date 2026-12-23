@@ -119,9 +119,15 @@ svc.register("send", function (message) {
   }
 });
 
-// closeConnection() drops the phone (after serverResult) but keeps advertising.
+// closeConnection() drops the phone (when its setup session ends) but keeps advertising.
+// A phone that has left the network never answers the close, and only one is served at a
+// time, so the socket is destroyed if it is still open shortly after.
 svc.register("closeConnection", function (message) {
-  if (conn) { conn.end(); }
+  if (conn) {
+    var closing = conn;
+    closing.end();
+    setTimeout(function () { closing.destroy(); }, 2000);
+  }
   message.respond({ returnValue: true });
 });
 
