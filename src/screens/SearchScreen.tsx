@@ -3,15 +3,14 @@ import { imageUrl, searchBoxSets, searchItems } from "../api/silo";
 import { holdBlipReload } from "../api/connection";
 import { LoadError } from "../components/LoadError";
 import { MediaCard } from "../components/MediaCard";
-import { homeRailsKey } from "../core/homeRailsCache";
+import { forgetPlace, rememberedPlace, rememberPlace } from "../core/returnPlace";
 import type { Session, SiloItem } from "../types";
 
 /**
- * The search a result was opened from. The screen unmounts while the result's page or the
- * player is open; Back shows the same query and results again, with focus on that result.
- * Choosing Search from the top bar starts empty.
+ * The search a result was opened from (core/returnPlace). Back shows the same query and results
+ * again, with focus on that result. Choosing Search from the top bar starts empty.
  */
-let openedFrom: { owner: string; query: string; items: SiloItem[]; index: number } | null = null;
+type SearchPlace = { query: string; items: SiloItem[]; index: number };
 
 export function SearchScreen({
   session,
@@ -20,11 +19,7 @@ export function SearchScreen({
   session: Session;
   onOpen: (item: SiloItem) => void;
 }) {
-  const [returned] = useState(() => {
-    const from = openedFrom?.owner === homeRailsKey(session) ? openedFrom : null;
-    openedFrom = null;
-    return from;
-  });
+  const [returned] = useState(() => rememberedPlace<SearchPlace>(session, "search") ?? null);
   const [query, setQuery] = useState(returned?.query ?? "");
   const [items, setItems] = useState<SiloItem[]>(returned?.items ?? []);
   // The query the shown results came from. The field can be ahead of it while a search is
@@ -42,6 +37,7 @@ export function SearchScreen({
   useEffect(() => {
     if (!returned) return;
     const frame = requestAnimationFrame(() => {
+      forgetPlace("search");
       const cards = document.querySelectorAll<HTMLElement>(".search-screen .library-grid .media-card");
       const card = cards[returned.index] ?? cards[0];
       if (!card) return;
@@ -131,7 +127,7 @@ export function SearchScreen({
             session={session}
             item={item}
             image={imageUrl(session, item)}
-            onOpen={() => { openedFrom = { owner: homeRailsKey(session), query: resultsQuery.current, items, index }; onOpen(item); }}
+            onOpen={() => { rememberPlace<SearchPlace>(session, "search", { query: resultsQuery.current, items, index }); onOpen(item); }}
           />
         ))}
       </div> : null}

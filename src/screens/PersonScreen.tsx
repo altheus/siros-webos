@@ -1,18 +1,21 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { findPersonId, getPerson, getPersonFilmographyPage, imageUrl } from "../api/silo";
 import { PlainError } from "../api/errors";
 import type { PersonDetail } from "../api/silo";
 import { MediaCard } from "../components/MediaCard";
-import { focusFirstContentCard } from "../navigation/spatial";
+import { loadToPlace, type CardPlace } from "../core/returnPlace";
+import { useGridEntryFocus } from "../navigation/entryFocus";
 import type { Session, SiloItem } from "../types";
 import { LoadingState } from "../components/LoadingState";
 import { LoadError } from "../components/LoadError";
 
-export function PersonScreen({ session, personId, name, onOpen }: {
+export function PersonScreen({ session, personId, name, returnTo, onOpen }: {
   session: Session;
   personId?: string;
   name: string;
-  onOpen: (item: SiloItem) => void;
+  /** The title Back came from, to put focus back on. */
+  returnTo?: CardPlace;
+  onOpen: (item: SiloItem, place: CardPlace) => void;
 }) {
   const [person, setPerson] = useState<PersonDetail | null>(null);
   const [items, setItems] = useState<SiloItem[]>([]);
@@ -32,7 +35,7 @@ export function PersonScreen({ session, personId, name, onOpen }: {
       const id = personId ?? await findPersonId(session, name);
       if (!id) throw new PlainError("This person could not be found.");
       resolvedId.current = id;
-      const [detail, page] = await Promise.all([getPerson(session, id), getPersonFilmographyPage(session, id)]);
+      const [detail, page] = await Promise.all([getPerson(session, id), loadToPlace(next => getPersonFilmographyPage(session, id, next), returnTo, () => alive)]);
       if (!alive) return;
       setPerson(detail);
       setItems(page.items);
@@ -44,11 +47,8 @@ export function PersonScreen({ session, personId, name, onOpen }: {
     return () => { alive = false; };
   }, [session, personId, name, attempt]);
 
-  useEffect(() => {
-    if (loading || error) return;
-    const frame = requestAnimationFrame(() => focusFirstContentCard());
-    return () => cancelAnimationFrame(frame);
-  }, [loading]);
+  const cardIds = useMemo(() => items.map(item => item.Id), [items]);
+  useGridEntryFocus(loading || Boolean(error), cardIds, returnTo);
 
   useEffect(() => {
     const target = sentinel.current;
@@ -96,7 +96,7 @@ export function PersonScreen({ session, personId, name, onOpen }: {
           <h2 className="person-filmography-title">Filmography</h2>
           {items.length ? (
             <div className="library-grid">
-              {items.map(item => <MediaCard key={item.Id} session={session} item={item} image={imageUrl(session, item)} variant="browse" onOpen={() => onOpen(item)} />)}
+              {items.map((item, index) => <MediaCard key={item.Id} session={session} item={item} image={imageUrl(session, item)} variant="browse" onOpen={() => onOpen(item, { id: item.Id, index })} />)}
             </div>
           ) : <div className="screen-state">No titles found.</div>}
           {cursor ? <div ref={sentinel} className="browse-load-more" aria-hidden="true" /> : null}
