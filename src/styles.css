@@ -47,6 +47,9 @@
   --secondary: #1b1c1e;
   --surface: #101113;
   --ring: #f4f4f2;
+  /* Selected is grey and focused is white (--primary), so the two never look alike (#443). */
+  --selected: rgba(255,255,255,.2);
+  --selected-foreground: #fff;
   --muted-foreground: #929398;
   /* Hopper brand blue (the icon's first tile), for marks when the server and profile set no accent. */
   --accent: #2F54FF;
@@ -1088,10 +1091,10 @@ textarea:hover:not(:focus) {
   display: none;
 }
 .library-alpha-nav:focus-within .library-alpha-button.selected {
-  color: #08090a;
-  background: rgba(255,255,255,.94);
+  color: var(--selected-foreground);
+  background: var(--selected);
 }
-.library-alpha-nav:focus-within .library-alpha-button[data-rail-dot="true"]:not(.selected) {
+.library-alpha-nav:focus-within .library-alpha-button[data-rail-dot="true"]:not(.selected):not(:focus) {
   color: rgba(255,255,255,.55);
   background: transparent;
 }
@@ -1104,9 +1107,9 @@ textarea:hover:not(:focus) {
   font: 600 1.25rem/1.5rem Inter, Arial, sans-serif;
 
 }
-.library-alpha-nav:focus-within .library-alpha-button:first-child.selected:not(:focus) {
-  color: rgba(255,255,255,.85);
-  background: rgba(255,255,255,.22);
+.library-alpha-nav:focus-within .library-alpha-button:focus {
+  color: #08090a;
+  background: rgba(255,255,255,.94);
 }
 .library-alpha-button:focus {
   outline: none;
@@ -1192,11 +1195,6 @@ textarea:hover:not(:focus) {
   color: rgba(255,255,255,.65);
   background: rgba(255,255,255,.07);
   font-weight: calc(800 + var(--font-weight-boost));
-}
-
-.library-view-tab.active {
-  color: var(--primary-foreground);
-  background: var(--primary);
 }
 
 .library-view-tab:focus {
@@ -1390,11 +1388,6 @@ textarea:hover:not(:focus) {
   background: rgba(255,255,255,.08);
   color: rgba(255,255,255,.72);
   font-weight: calc(750 + var(--font-weight-boost));
-}
-
-.season-tab.active {
-  background: white;
-  color: #080b11;
 }
 
 .episode-rail { display: flex; gap: 15px; overflow-x: auto; overflow-y: hidden; margin: -8px -8px 0; padding: 14px 8px 18px; }
@@ -2570,7 +2563,7 @@ textarea:hover:not(:focus) {
   background: rgba(255,255,255,.06);
 }
 
-.calendar-filters .library-view-tab:not(.active) {
+.calendar-filters .library-view-tab:not(.active):not(:focus) {
   background: transparent;
 }
 
@@ -2651,10 +2644,22 @@ textarea:hover:not(:focus) {
   font-size: 1.25rem;
 }
 
-.calendar-day.active,
+.calendar-day.active {
+  color: var(--selected-foreground);
+  background: var(--selected);
+}
+
+.calendar-day.active small {
+  color: rgba(255,255,255,.8);
+}
+
 .calendar-day:focus {
   color: var(--primary-foreground);
   background: var(--primary);
+}
+
+.calendar-day:focus small {
+  color: rgba(0,0,0,.68);
 }
 
 .calendar-releases h2 {
@@ -3572,11 +3577,13 @@ body {
 }
 
 .library-view-tab.active {
-  color: var(--primary-foreground);
-  background: var(--primary);
+  color: var(--selected-foreground);
+  background: var(--selected);
 }
 
 .library-view-tab:focus {
+  color: var(--primary-foreground);
+  background: var(--primary);
   outline: 3px solid var(--primary);
   outline-offset: 3px;
   box-shadow: none;
@@ -4034,7 +4041,11 @@ body {
   font-weight: var(--font-weight-medium-ui);
 }
 
-.season-tab.active,
+.season-tab.active {
+  color: var(--selected-foreground);
+  background: var(--selected);
+}
+
 .season-tab:focus {
   color: var(--primary-foreground);
   background: var(--primary);
@@ -5138,7 +5149,7 @@ html[data-poster-size="large"] .rail-track.wide-rail { grid-auto-columns: clamp(
 .audiobook-detail-copy .details-actions { padding-top: 16px; gap: 24px; }
 @media (max-width: 1100px) { .audiobook-detail-content { gap: 32px; padding: 48px; } .audiobook-detail-poster { width: 260px; height: 260px; flex-basis: 260px; } .audiobook-detail-copy { width: auto; flex: 1; } }
 
-/* Android TV focus language: a fine white ring on the artwork, kept alongside the lift and glow. The A–Z rail follows the same ring-only grammar: focus is a ring until selected, then the chip fills. */
+/* Android TV focus language: a fine white ring on the artwork, kept alongside the lift and glow. The A–Z rail fills the focused letter white and leaves the selected one grey (#443). */
 .library-alpha-button:focus {
   box-shadow: 0 0 0 2px rgba(255,255,255,.88), 0 0 24px rgba(255,255,255,.28) !important;
 }
@@ -5350,7 +5361,7 @@ html[data-poster-size="large"] .rail-track.wide-rail { grid-auto-columns: clamp(
   transition: transform .16s ease-out;
 }
 .profile-form-avatar img { width: 100%; height: 100%; object-fit: cover; display: block; }
-.profile-form-avatar.selected { border-color: var(--primary); }
+.profile-form-avatar.selected { border-color: rgba(255,255,255,.5); }
 .profile-form-avatar:focus {
   outline: none;
   transform: scale(1.1);
@@ -5406,7 +5417,7 @@ html[data-poster-size="large"] .rail-track.wide-rail { grid-auto-columns: clamp(
 }
 .profile-form-segment:first-child { border-radius: 12px 0 0 12px; }
 .profile-form-segment:last-child { border-radius: 0 12px 12px 0; }
-.profile-form-segment.selected { color: var(--primary-foreground); background: var(--primary); }
+.profile-form-segment.selected { color: var(--selected-foreground); background: var(--selected); }
 .profile-form-segment:focus { position: relative; z-index: 1; outline: none; color: #111214; background: #f4f4f2; box-shadow: 0 0 20px rgba(255,255,255,.25); }
 .profile-form-caption { color: rgba(255,255,255,.6); font-size: 1.25rem; }
 
