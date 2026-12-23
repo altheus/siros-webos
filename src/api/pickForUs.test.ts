@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { apiError, authExpired, NetworkError } from "./errors";
 import type { Session } from "../types";
 
 const requestV2 = vi.fn(async (_session: Session, _path: string): Promise<unknown> => ({}));
@@ -36,10 +37,10 @@ describe("whether the server has them", () => {
   it("is no on a refusal, and unknown when the server is in trouble", async () => {
     requestV2.mockResolvedValue({ items: [] });
     expect(await hasPicks(session)).toBe(true);
-    requestV2.mockRejectedValue(new Error("/recommendations/watch-tonight/cards?mode=discover&limit=1: 404 Not Found: {}"));
+    requestV2.mockRejectedValue(apiError("/recommendations/watch-tonight/cards", 404));
     expect(await hasPicks(session)).toBe(false);
-    for (const message of ["/x: 503 Service Unavailable", "/x: 429 Too Many Requests", "AUTH_EXPIRED", "Can't reach the server."]) {
-      requestV2.mockRejectedValue(new Error(message));
+    for (const cause of [apiError("/x", 503), apiError("/x", 429), authExpired("/x"), new NetworkError()]) {
+      requestV2.mockRejectedValue(cause);
       await expect(hasPicks(session)).rejects.toThrow();
     }
   });
