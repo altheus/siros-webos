@@ -1,11 +1,13 @@
 import { useEffect, useReducer, useRef, useState } from "react";
 import { resolveCardPlay } from "../api/cardPlay";
+import { errorText } from "../api/errors";
 import { getPickPage } from "../api/pickForUs";
 import { prewarmPlayback } from "../api/playback";
 import { backdropUrl, getCatalogItem, mediaLogoUrl } from "../api/silo";
 import { HeroFacts } from "../components/HeroFacts";
 import { TvBackdrop, type TvBackdropHandle } from "../components/HomeHero";
 import { PlayIcon } from "../components/icons";
+import { LoadError } from "../components/LoadError";
 import { LoadingState } from "../components/LoadingState";
 import { TvButton } from "../components/TvButton";
 import { advisoryAgeShown, advisoryBadge } from "../core/advisoryAge";
@@ -43,8 +45,8 @@ export function PickForUsScreen({ session, onPlay, onOpen, onLeave }: Props) {
   const [visit] = useState(() => pickVisit(homeRailsKey(session), query => getPickPage(session, query)));
   const [, redraw] = useReducer((count: number) => count + 1, 0);
   const [loading, setLoading] = useState(false);
-  /** What Try Again does after a read that failed. */
-  const [retry, setRetry] = useState<(() => void) | null>(null);
+  /** The read that failed, and what Try Again does. Kept while that runs, so its button keeps focus. */
+  const [failed, setFailed] = useState<{ cause: unknown; work: () => Promise<void> } | null>(null);
   const [notice, setNotice] = useState("");
   const [starting, setStarting] = useState(false);
   /** The titles Play would resume, as its own page would say. */
@@ -63,18 +65,18 @@ export function PickForUsScreen({ session, onPlay, onOpen, onLeave }: Props) {
 
   const current = visit.step === "title" ? visit.current : undefined;
   const item = current?.item;
-  const view = retry ? "error" : visit.step !== "title" ? (loading ? "loading" : visit.step) : item ? "title" : loading ? "loading" : "none";
+  const view = failed ? "error" : visit.step !== "title" ? (loading ? "loading" : visit.step) : item ? "title" : loading ? "loading" : "none";
 
-  async function attempt(work: () => Promise<void>) {
+  async function attempt(work: () => Promise<void>, again = false) {
     const token = ++run.current;
-    setRetry(null);
+    if (!again) setFailed(null);
     setLoading(true);
     try {
       await work();
-    } catch (error) {
+      if (token === run.current) setFailed(null);
+    } catch (cause) {
       if (token !== run.current) return;
-      console.warn("[Hopper] pick for us", error);
-      setRetry(() => () => void attempt(work));
+      setFailed({ cause, work });
     }
     if (token === run.current) setLoading(false);
   }
@@ -155,10 +157,10 @@ export function PickForUsScreen({ session, onPlay, onOpen, onLeave }: Props) {
 
   function goBack() {
     // Something was under way: Back calls it off first, and stays on the question or title it started from.
-    const calledOff = starting || visit.step === "length" && (loading || retry != null);
+    const calledOff = starting || visit.step === "length" && (loading || failed != null);
     run.current += 1;
     setLoading(false);
-    setRetry(null);
+    setFailed(null);
     setNotice("");
     setStarting(false);
     if (calledOff) return;
@@ -256,10 +258,9 @@ export function PickForUsScreen({ session, onPlay, onOpen, onLeave }: Props) {
       if (document.hidden) { setStarting(false); return; }
       if (start) { onPlay(start); return; }
       setNotice("There's nothing to play for this one yet.");
-    } catch (error) {
+    } catch (cause) {
       if (token !== run.current) return;
-      console.warn("[Hopper] pick for us: play", error);
-      setNotice("Couldn't start this one. Try again.");
+      setNotice(errorText(cause, "Couldn't start this one."));
     }
     setStarting(false);
   }
@@ -306,14 +307,11 @@ export function PickForUsScreen({ session, onPlay, onOpen, onLeave }: Props) {
           onChoose={key => void attempt(() => firstTitle(key || undefined))}
         />
       ) : null}
-      {view === "error" ? (
-        <div className="pick-message" role="alert">
-          <h1>Couldn't find you anything</h1>
-          <p>The server had a problem. Try again in a moment.</p>
-          <div className="pick-actions">
-            <TvButton onClick={() => retry?.()}>Try Again</TvButton>
+      {failed ? (
+        <div className="pick-message">
+          <LoadError title="Couldn't find you anything" cause={failed.cause} busy={loading} placesFocus onRetry={() => void attempt(failed.work, true)}>
             <TvButton className="secondary" onClick={goBack}>Go Back</TvButton>
-          </div>
+          </LoadError>
         </div>
       ) : null}
       {view === "none" ? (

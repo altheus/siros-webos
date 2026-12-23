@@ -4705,7 +4705,7 @@ body {
 .person-controls { display: flex; gap: 24px; margin: 0 0 30px; }
 .person-control-group { display: flex; gap: 6px; padding: 6px; border-radius: 999px; background: rgba(255,255,255,.06); }
 .person-controls .library-view-tab { background: transparent; }
-.person-controls .library-view-tab.active { color: #fff; background: rgba(255,255,255,.2); }
+.person-controls .library-view-tab.active { color: var(--selected-foreground); background: var(--selected); }
 .person-controls .library-view-tab:focus { color: var(--primary-foreground); background: var(--primary); }
 
 .detail-cast-track,
@@ -6409,4 +6409,10 @@ html[data-poster-size="large"] .rail-track.wide-rail { grid-auto-columns: clamp(
 .pick-question h1, .pick-message h1 { margin: 0 0 40px; font-size: 3.4rem; font-weight: calc(700 + var(--font-weight-boost)); line-height: 1.1; letter-spacing: -.02em; }
 .pick-message h1 { margin-bottom: 16px; }
 .pick-message p { max-width: 820px; margin: 0 0 40px; color: rgba(255,255,255,.78); font-size: 1.5rem; line-height: 1.4; }
+/* The shared failure message (LoadError), laid out as this screen's own. */
+.pick-message .load-error { align-items: flex-start; min-height: 0; padding: 0; text-align: left; }
+.pick-message .load-error h2 { margin: 0 0 16px; font-size: 3.4rem; line-height: 1.1; letter-spacing: -.02em; }
+.pick-message .load-error p { margin: 0; }
+.pick-message .load-error-actions { margin-top: 40px; }
+.pick-message .load-error-actions .tv-button { min-height: 60px; margin: 0 18px 0 0; font-size: 1.5rem; }
 .pick-hint { margin: 32px 0 0; color: rgba(255,255,255,.72); font-size: 1.25rem; }

@@ -59,8 +59,9 @@ export function picturesPending(): number | undefined {
 /**
  * True when the app has rendered images and every one inside the viewport has loaded. Never while a
  * screen shows its loading spinner: the top menu's profile picture can load before Home's rows.
+ * A screen that couldn't load (LoadError, #435) has no pictures to wait for.
  */
-export const contentReady = () => !document.querySelector("#root .loading-state") && picturesPending() === 0;
+export const contentReady = () => !document.querySelector("#root .loading-state") && (document.querySelector("#root .load-error") !== null || picturesPending() === 0);
 
 type SplashWindow = Window & { __bootSplashStart?: number; __bootSplashPlay?: () => void; __bootSplashLog?: Array<[string, number]>; __bootSplashFrames?: Array<[number, number, number | null]> };
 

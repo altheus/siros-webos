@@ -727,6 +727,8 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     if (!session.temporary) notePlaybackEvent(`playback failed: ${code}`);
     if (failedAt.current == null) failedAt.current = at ?? sourcePosition();
     retryInstead.current = null;
+    // A skip still being watched must not start the stream again behind the dialog.
+    skipWatch.current = null;
     // Whatever is still buffered would play on behind the dialog. In a party the room holds the player.
     if (!partyRef.current) videoRef.current?.pause();
     setPassing("");
