@@ -1,3 +1,4 @@
+import { bufferedEndAt } from "../core/skipWatch";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { degradationCodes, type PlaybackPlan } from "../api/playback";
 import { BufferGrowthMeter } from "../core/bufferGrowth";
@@ -28,13 +29,7 @@ export function bufferingPlanOf(plan: PlaybackPlan, adoptionId: string, quality:
 }
 
 /** The end of the buffered range that holds the playhead, or null. */
-function bufferedEnd(video: HTMLVideoElement): number | null {
-  const at = video.currentTime;
-  for (let i = 0; i < video.buffered.length; i++) {
-    if (video.buffered.start(i) <= at + 0.05 && video.buffered.end(i) >= at) return video.buffered.end(i);
-  }
-  return null;
-}
+const bufferedEnd = (video: HTMLVideoElement) => bufferedEndAt(video.buffered, video.currentTime);
 
 function bufferedAheadMs(video: HTMLVideoElement) {
   const end = bufferedEnd(video);

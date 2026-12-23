@@ -225,6 +225,8 @@ export function soundbarClaim(track: SourceAudio | undefined, output: readonly S
 
 /** The versions of the title now playing, for the audio track a replan names. */
 let startedVersions: FileVersion[] = [];
+/** Counts starts, so one that was overtaken doesn't leave its title's versions behind. */
+let startCount = 0;
 
 const audioTrackAt = (version: Pick<FileVersion, "audio_tracks"> | undefined, index: number | undefined) =>
   version?.audio_tracks?.find((track, position) => (track.index ?? position) === index);
@@ -864,10 +866,11 @@ let keptEstimate: KeptStepDownEstimate | null = null;
 /** The effective playback.buffering_quality_mode: `never` also tells the server to ignore its learned limit. */
 export function setBufferingQualityMode(mode: BufferingQualityMode) { bufferingMode = mode; }
 
-function noteServerFeatures(decision: Decision) {
+/** Kept under the server that answered, which may no longer be the one in use. */
+function noteServerFeatures(session: Session, decision: Decision) {
   if (!Array.isArray(decision.server_features)) return;
-  serverFeatures = decision.server_features;
-  if (featuresServer) featuresByServer.set(featuresServer, decision.server_features);
+  featuresByServer.set(session.serverUrl, decision.server_features);
+  if (featuresServer === session.serverUrl) serverFeatures = decision.server_features;
 }
 
 function bufferingFeatureOn() { return serverFeatures.includes(BUFFERING_QUALITY_V1_FEATURE); }
@@ -945,6 +948,7 @@ export async function startPlaybackV3(session: Session, detail: WatchDetail, ver
   const subtitle = subtitleIndex != null && subtitleIndex >= 0
     ? { subtitle_track_id: `file:${version.file_id}:subtitle:${subtitleIndex}`, subtitle_track_index: subtitleIndex }
     : {};
+  const start = ++startCount;
   // A new attempt never inherits a kept estimate.
   keptEstimate = null;
   // Without an estimate of the caller's own, the current automatic speed-test reading, after a test
@@ -960,7 +964,7 @@ export async function startPlaybackV3(session: Session, detail: WatchDetail, ver
   // And without DTS until the TV has answered whether it plays it (#273); both are asked at launch.
   // Where the sound goes can change, so that is asked again each time (#464).
   await Promise.all([displayHdrReady(), dtsAudioReady(), soundOutputReady()]);
-  startedVersions = detail.versions;
+  if (start === startCount) startedVersions = detail.versions;
   const capabilities = snapshot(isAudioOnlyFile(version), startAudioTrack(version, audioIndex));
   logDisplayOutput(capabilities, session);
   const buffering = {
@@ -971,7 +975,7 @@ export async function startPlaybackV3(session: Session, detail: WatchDetail, ver
   const body = { installation_id: installationId, protocol_version: 3, client_features: clientFeatures(capabilities.soundbar), ...buffering, file_id: version.file_id, profile_id: session.profileId, playback_attempt_id: playbackAttemptId, quality_preference: quality, subtitle_fidelity_preference: "compatible", progress_persistence: progress, start_position: startPosition ?? detail.user_data?.position_seconds ?? 0, ...(audioIndex == null ? {} : { audio_track_id: `file:${version.file_id}:audio:${audioIndex}`, audio_track_index: audioIndex }), ...subtitle, metered: false, ...bandwidthCapField(cap), ...(pinnedFile ? { allow_alternate_versions: false } : {}), ...(partyPreparation ? { watch_party_preparation: partyPreparation } : {}), ...capabilities.request };
   await Promise.all([stopsSettled(), summariesSettled()]);
   const decision = await requestV2<Decision>(session, "/playback/start", { method: "POST", body: JSON.stringify(body) });
-  noteServerFeatures(decision);
+  noteServerFeatures(session, decision);
   return { plan: requirePlan(decision), playbackAttemptId, planAttemptId: uuid("plan"), capKbps: cap, quality };
 }
 
@@ -1013,7 +1017,7 @@ export async function replanPlaybackV3(session: Session, state: { plan: Playback
   logDisplayOutput(capabilities, session);
   const body = { installation_id: installationId, protocol_version: 3, client_features: clientFeatures(capabilities.soundbar), ...buffering, operation, playback_attempt_id: state.playbackAttemptId, replan_request_id: uuid("replan"), failed_plan_id: state.plan.plan_id, plan_attempt_id: state.planAttemptId, plan_attempt_key: state.plan.plan_attempt_key, attempted_plan_keys: attemptedKeys, attempt_count: attemptedKeys.length, quality_preference: quality, position_seconds: position, metered: false, selected_tracks: selected, local_mutations: [], ...(failure ? { failure } : {}), ...bandwidthCapField(cap), ...capabilities.request };
   const decision = await requestV2<Decision>(session, `/playback/${encodeURIComponent(state.plan.session_id)}/replan`, { method: "POST", body: JSON.stringify(body) });
-  noteServerFeatures(decision);
+  noteServerFeatures(session, decision);
   return { plan: requirePlan(decision), playbackAttemptId: state.playbackAttemptId, planAttemptId: uuid("plan"), attemptedKeys: operation === "failure_recovery" ? attemptedKeys : [], capKbps: cap };
 }
 

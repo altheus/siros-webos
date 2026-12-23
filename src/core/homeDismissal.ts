@@ -37,6 +37,8 @@ export function isProgressRow(rail: HomeRail): boolean {
 export function withoutRemoved(rails: HomeRail[], removed: SiloItem[]): HomeRail[] {
   if (!removed.length) return rails;
   const gone = (item: SiloItem) => removed.some(target => {
+    // Played again since it was dismissed: the server lists it again, so it stays.
+    if (item.Id === target.Id && Date.parse(item.ProgressUpdatedAt ?? "") > Date.parse(target.ProgressUpdatedAt ?? "")) return false;
     const show = droppedSeriesId(target);
     return item.Id === target.Id || (show !== null && (item.Id === show || item.SeriesId === show));
   });
