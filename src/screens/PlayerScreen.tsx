@@ -44,6 +44,9 @@ import { allowNativeHls, tvPlaysHls } from "../platform/nativeHls";
 import { BUFFERING_COPY, usePlayerBufferingQuality } from "./playerBufferingQuality";
 import { bufferingQualityModeFrom, DEFAULT_BUFFERING_QUALITY_MODE, PROMPT_SECONDS, type BufferingQualityReplan } from "../core/bufferingQuality";
 import { AudioHandlingRow, DeliveredLine, DeliveryReasons } from "../components/player/DeliveredLine";
+import { PauseScreen, usePauseScreen } from "../components/player/PauseScreen";
+import { pauseScreenAllowed } from "../core/pauseScreen";
+import { isUnwatchedEpisode } from "../core/episodeSpoilers";
 import { withSwitchedAudio } from "../core/deliveredFormat";
 import { SubtitleSearchDialog } from "../components/SubtitleSearchDialog";
 import { languageSearchCode } from "../core/languageNames";
@@ -104,6 +107,8 @@ const POINTER_QUIET_MS = 1500;
 /** How long the message stays for something that failed without stopping playback. */
 const PASSING_ERROR_MS = 6000;
 const SKIP_FEEDBACK_HIDE_MS = 1200;
+/** A pause this soon after the viewer asked the Watch Party for one is theirs. */
+const PARTY_PAUSE_ANSWER_MS = 5000;
 const CLEAN_SEEK_HOLD_THRESHOLD_MS = 300;
 const NEXT_UP_COUNTDOWN_SECONDS = 10;
 // Marker band colors mirror TvPlayerScrubber's track bands.
@@ -435,6 +440,11 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
   const [bufferedAhead, setBufferedAhead] = useState(0);
   const [duration, setDuration] = useState(0);
   const [playing, setPlaying] = useState(false);
+  /** The pause screen is up (#445): the key map reads it. */
+  const pauseShownRef = useRef(false);
+  /** When this TV's viewer last asked a Watch Party to pause, and whether the pause on screen is that one. */
+  const partyPauseAsked = useRef(-Infinity);
+  const [pausedHere, setPausedHere] = useState(true);
   useEffect(() => {
     if (sleepDeadline == null) { setSleepRemaining(null); return; }
     const tick = () => {
@@ -2143,6 +2153,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     noteViewerActivity();
     // In a party the room plays and pauses everyone; this player follows its command.
     if (partyRef.current) {
+      if (!viewerPaused()) partyPauseAsked.current = performance.now();
       partyPlayback.binding.current?.requestPlayPause(!viewerPaused());
       return;
     }
@@ -2219,6 +2230,9 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
   function closePanel() {
     setStyleView(null);
     setPanel(null);
+    // revealHud leaves the controls alone under an open menu, which this one is until the next render:
+    // without this they never hid again by themselves.
+    ui.current = { ...ui.current, panel: null };
     revealHud();
     const origin = menuOrigin.current;
     menuOrigin.current = null;
@@ -2616,6 +2630,13 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
           pressBegan.current = null;
           buttons[Math.max(0, index)]?.click();
         }
+        return;
+      }
+      // The pause screen (#445): any key brings the controls back and does nothing else, except OK and
+      // Play, which go on below and play.
+      if (pauseShownRef.current && !["Enter", "OK", " "].includes(event.key) && !["play", "playpause"].includes(lgMediaKey(event) ?? "")) {
+        event.preventDefault(); event.stopPropagation();
+        revealHud("transport");
         return;
       }
       // The buffering pill (Android TvBufferingPillCard): Left and Right move between its actions
@@ -3157,7 +3178,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
       }
       switch (command.name) {
         case "play": noteViewerActivity(); if (partyRef.current) partyPlayback.binding.current?.requestPlayPause(false); else if (viewerPaused()) playVideo(); break;
-        case "pause": noteViewerActivity(); if (partyRef.current) partyPlayback.binding.current?.requestPlayPause(true); else pauseVideo(); break;
+        case "pause": noteViewerActivity(); if (partyRef.current) { partyPauseAsked.current = performance.now(); partyPlayback.binding.current?.requestPlayPause(true); } else pauseVideo(); break;
         case "play_pause": togglePlayPause(); break;
         case "seek":
           if (command.seconds == null) return refused("No position given.");
@@ -3204,7 +3225,24 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
   const coverWash = audioOnly ? thumbhashToDataURL(item.PosterThumbhash ?? item.BackdropThumbhash) : null;
   const byline = audioOnly ? nowPlayingByline(item) : undefined;
 
-  return <main className="player-shell" onMouseMove={event => notePointerMove(event.clientX, event.clientY)}>
+  const pauseAllowed = pauseScreenAllowed({
+    started: hasPlayed.current && !videoRef.current?.ended,
+    paused: !playing,
+    pausedHere,
+    audioOnly,
+    controls: hud,
+    menu: Boolean(panel || hudPicker || subtitleSearch || aiDialog || partyLobby),
+    upNext: upNextCard != null,
+    trouble: Boolean(error) || connectionLost || busy || buffering,
+    pill: pill?.secondsRemaining != null || bufferQuality.notice != null || bufferQuality.pill.kind !== "hidden" || offeredQuality != null,
+    seeking: cleanSeek != null || scrubPreview != null || tapPreview != null || skipFeedback != null
+  });
+  const pauseShown = usePauseScreen(pauseAllowed);
+  pauseShownRef.current = pauseShown;
+  // Hidden until the profile's settings are in: an overview that shows and then goes has been read.
+  const pauseOverviewHidden = item.Type === "Episode" && (!playerSettingsLoaded || (hideUnwatchedOverview && isUnwatchedEpisode(item)));
+
+  return <main className="player-shell" data-pause-screen={pauseShown || undefined} onMouseMove={event => notePointerMove(event.clientX, event.clientY)}>
     {subtitleCss ? <style>{subtitleCss}</style> : null}
     {party && !partyLobby && (partyPlayback.lines.length || partyPlayback.notice) ? (
       <div className="party-player-status" aria-live="off">
@@ -3217,7 +3255,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
       onMouseDown={event => event.preventDefault()}
       onClick={clickPicture}
       onPlay={() => { setPlaying(true); revealHudForMedia(); }}
-      onPause={() => { setPlaying(false); revealHudForMedia(); }}
+      onPause={() => { setPlaying(false); setPausedHere(!partyRef.current || performance.now() - partyPauseAsked.current < PARTY_PAUSE_ANSWER_MS); revealHudForMedia(); }}
       onLoadStart={() => setBuffering(true)}
       onWaiting={() => setBuffering(true)}
       onPlaying={() => { hasPlayed.current = true; setBuffering(false); outageRestarts.current = 0; }}
@@ -3256,6 +3294,10 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
         </div>
       </div>
     </div> : null}
+
+    <PauseScreen allowed={pauseAllowed} shown={pauseShown} session={session} item={item} seriesId={item.SeriesId ?? detail?.series_id}
+      name={seriesLine || (detail?.title ?? item.Name)} episodeLine={seriesLine ? [episodeCode, detail?.title ?? item.Name].filter(Boolean).join(" · ") : ""}
+      overview={pauseOverviewHidden ? undefined : detail?.overview || item.Overview} position={position} duration={duration} />
 
     <div className={`player-chrome ${hud ? "visible" : ""}`}>
       <div className="player-scrim" />
