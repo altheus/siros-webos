@@ -6,7 +6,7 @@ import { MediaCard } from "../components/MediaCard";
 import { SEARCH_SETTLED_MS, forgetRecentSearches, recentSearches, rememberSearch, removeRecentSearch } from "../core/recentSearches";
 import { forgetPlace, rememberedPlace, rememberPlace } from "../core/returnPlace";
 import { focusNavigationTarget } from "../navigation/spatial";
-import type { Session, SiloItem } from "../types";
+import type { OpenItem, Session, SiloItem } from "../types";
 
 /**
  * The search a result was opened from (core/returnPlace). Back shows the same query and results
@@ -19,7 +19,7 @@ export function SearchScreen({
   onOpen
 }: {
   session: Session;
-  onOpen: (item: SiloItem) => void;
+  onOpen: OpenItem;
 }) {
   const [returned] = useState(() => rememberedPlace<SearchPlace>(session, "search") ?? null);
   const [query, setQuery] = useState(returned?.query ?? "");
@@ -220,7 +220,7 @@ export function SearchScreen({
             session={session}
             item={item}
             image={imageUrl(session, item)}
-            onOpen={() => { rememberSearch(session, resultsQuery.current, pauseAdded.current); rememberPlace<SearchPlace>(session, "search", { query: resultsQuery.current, items, index }); onOpen(item); }}
+            onOpen={options => { rememberSearch(session, resultsQuery.current, pauseAdded.current); rememberPlace<SearchPlace>(session, "search", { query: resultsQuery.current, items, index }); onOpen(item, options); }}
           />
         ))}
       </div> : null}
