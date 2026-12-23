@@ -37,6 +37,7 @@ import { applySubtitleDelay, attachSecondarySubtitle, attachSidecarSubtitle, sec
 import { audioDelaySupported, setAudioDelay } from "../platform/audioDelay";
 import { patientGapController } from "../platform/startGap";
 import { allowNativeHls, tvPlaysHls } from "../platform/nativeHls";
+import { refreshSoundOutput, soundOutput } from "../platform/soundOutput";
 import { BUFFERING_COPY, usePlayerBufferingQuality } from "./playerBufferingQuality";
 import { bufferingQualityModeFrom, DEFAULT_BUFFERING_QUALITY_MODE, PROMPT_SECONDS, type BufferingQualityReplan } from "../core/bufferingQuality";
 import { SubtitleSearchDialog } from "../components/SubtitleSearchDialog";
@@ -344,6 +345,16 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
   const [playerStats, setPlayerStats] = useState<{ totalFrames?: number; droppedFrames?: number; resolution?: string; decodedFps?: number }>({});
   // The view inside the open menu: the menu's own list, or (from Playback) Chapters, Info or Stats.
   const [hudTab, setHudTab] = useState<HudTab>("Video");
+  // Where the TV sends its sound, for Stats: asked again each time Stats opens (#464).
+  const [soundOutputLabel, setSoundOutputLabel] = useState("");
+  useEffect(() => {
+    if (hudTab !== "Stats") return;
+    let alive = true;
+    const read = () => { if (alive) setSoundOutputLabel(soundOutput().label); };
+    read();
+    void refreshSoundOutput().then(read);
+    return () => { alive = false; };
+  }, [hudTab]);
   const [busy, setBusy] = useState(true);
   // True from load until the video is actually rendering frames. `busy` ends when the plan is
   // installed, but the manifest fetch and first buffer still leave a black screen after that.
@@ -3131,6 +3142,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
             {playerStats.decodedFps != null ? <div className="player-hud-readonly"><span>Decoding at</span><strong>{`${playerStats.decodedFps.toFixed(2)} fps`}</strong></div> : null}
             <div className="player-hud-readonly"><span>Audio codec</span><strong>{deliveredAudioCodec || "—"}</strong></div>
             <div className="player-hud-readonly"><span>Audio mode</span><strong>Browser managed</strong></div>
+            {soundOutputLabel ? <div className="player-hud-readonly"><span>Sound output</span><strong>{soundOutputLabel}</strong></div> : null}
           </div>
         </div> : null}
         {hudTab === "Video" ? <div className="player-hud-video-grid">
