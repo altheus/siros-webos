@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { imageUrl, searchBoxSets, searchItems } from "../api/silo";
+import { holdBlipReload } from "../api/connection";
 import { LoadError } from "../components/LoadError";
 import { MediaCard } from "../components/MediaCard";
 import { homeRailsKey } from "../core/homeRailsCache";
@@ -34,6 +35,9 @@ export function SearchScreen({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const [attempt, setAttempt] = useState(0);
+
+  // A failed search tries again here (LoadError). Loading the screen again would lose what was typed.
+  useEffect(() => holdBlipReload(), []);
 
   useEffect(() => {
     if (!returned) return;
