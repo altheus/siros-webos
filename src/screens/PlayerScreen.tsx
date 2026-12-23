@@ -3188,7 +3188,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
   const chapters = playingFile?.chapters ?? [];
   const currentChapterIndex = chapterAt(chapters, position);
   const currentChapterTitle = currentChapterIndex >= 0 ? chapterTitle(chapters[currentChapterIndex], currentChapterIndex) : null;
-  const pickChapter = (chapter: Chapter) => { userSeek(chapter.start_seconds); setPanel(null); revealHud(); };
+  const pickChapter = (chapter: Chapter) => { userSeek(chapter.start_seconds); closePanel(); };
   // Brightness for the range on screen (#262); the TV's own caption style is drawn at full brightness.
   const subtitleRange = subtitleRangeForPlan(plan, { known: displayHdrEvidence() === "exact", hdr: displaySupportsHdr(), dolbyVision: detectedDolbyVisionProfiles().length > 0 });
   const brightnessPercent = subtitleMatchesDevice ? 100 : brightness.value[subtitleRange];
