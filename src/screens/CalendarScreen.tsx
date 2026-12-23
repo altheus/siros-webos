@@ -148,7 +148,7 @@ export function CalendarScreen({ session, onOpen }: {
         <span className="calendar-month">{monthLabel}</span>
       </div>
       {error ? (
-        <LoadError title="Couldn't load the release calendar" cause={error} busy={loading} onRetry={() => setAttempt(value => value + 1)} />
+        <LoadError title="Couldn't load the release calendar" cause={error} busy={loading} placesFocus onRetry={() => setAttempt(value => value + 1)} />
       ) : loading ? <LoadingState label="Loading release calendar" /> : selectedItems.length ? (
         <section className="calendar-releases" aria-label={`Releases for ${selectedDate}`}>
           <h2>{new Date(`${selectedDate}T12:00:00`).toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" })}</h2>

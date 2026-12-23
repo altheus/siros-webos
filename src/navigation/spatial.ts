@@ -403,6 +403,20 @@ export function focusTopNavigation(target?: HTMLElement | null) {
   if (navItem) focusElement(navItem);
 }
 
+/**
+ * Load more was pressed and its page is in: focus moves on to the first card it added, rather than
+ * being lost with the button. Call it before the cards are drawn; focus on a card stays there.
+ */
+export function focusAddedCards(button: HTMLElement | null) {
+  if (!button?.contains(document.activeElement)) return;
+  const cards = () => document.querySelectorAll<HTMLElement>(".content-screen .library-grid .media-card");
+  const shown = cards().length;
+  requestAnimationFrame(() => {
+    const added = cards()[shown];
+    if (added) focusElement(added);
+  });
+}
+
 export function focusNavigationTarget(element: HTMLElement) {
   focusElement(element);
 }

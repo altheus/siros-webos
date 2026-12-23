@@ -3,7 +3,7 @@ import { getCollectionItemsPage, getCollections, imageUrl } from "../api/silo";
 import { errorText } from "../api/errors";
 import { MediaCard } from "../components/MediaCard";
 import { ArtworkImage } from "../components/ArtworkImage";
-import { focusFirstContentCard } from "../navigation/spatial";
+import { focusAddedCards, focusFirstContentCard } from "../navigation/spatial";
 import type { Session, SiloCollection, SiloItem } from "../types";
 import { LoadingState } from "../components/LoadingState";
 import { LoadError } from "../components/LoadError";
@@ -104,6 +104,7 @@ export function CollectionsScreen({ session, onOpen, initialCollection, onLeave 
         setCursor(undefined);
         throw new Error("Silo returned an invalid collection continuation.");
       }
+      focusAddedCards(loadSentinel.current);
       setItems(current => {
         const ids = new Set(current.map(item => item.Id));
         return [...current, ...page.items.filter(item => {
@@ -142,7 +143,7 @@ export function CollectionsScreen({ session, onOpen, initialCollection, onLeave 
         {loadMoreError ? <div className="error" role="alert">{loadMoreError}</div> : null}
         {cursor ? (
           <div className="collection-load-more" ref={loadSentinel} aria-live="polite">
-            {loadingMore ? <span>Loading more titles…</span> : <button className="tv-button secondary" data-tv-focusable="true" onClick={() => void loadMore()}>Load more</button>}
+            <button className="tv-button secondary" data-tv-focusable="true" aria-disabled={loadingMore} onClick={() => void loadMore()}>{loadingMore ? "Loading more titles…" : "Load more"}</button>
           </div>
         ) : null}
       </main>

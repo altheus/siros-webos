@@ -22,13 +22,15 @@ export function retryDelay(tries: number, cause: unknown): number {
  * Keep it on screen while the retry runs, with `busy`, and take it away only once content is there:
  * clear the error in the load's `then`, not before it starts. Otherwise focus is lost on every try.
  */
-export function LoadError({ title, cause, onRetry, busy = false, note, children }: {
+export function LoadError({ title, cause, onRetry, busy = false, placesFocus = false, note, children }: {
   /** What couldn't be loaded, with no full stop: "Couldn't load your favorites". */
   title: string;
   cause: unknown;
   onRetry: () => void;
   /** The retry is running. */
   busy?: boolean;
+  /** The screen puts focus on its content itself when a load ends, perhaps on the card Back returns to. */
+  placesFocus?: boolean;
   /** One more line, such as "You're still signed in." */
   note?: string;
   /** More buttons beside Try Again. */
@@ -51,13 +53,14 @@ export function LoadError({ title, cause, onRetry, busy = false, note, children 
     return () => cancelAnimationFrame(frame);
   }, []);
 
-  // The content is in: focus that was here moves on to it, unless the screen places it itself.
+  // The content is in: focus that was here moves on to it.
   useLayoutEffect(() => {
+    if (placesFocus) return;
     const own = box.current;
     return () => {
       if (own?.contains(document.activeElement)) requestAnimationFrame(focusFirstContentCard);
     };
-  }, []);
+  }, [placesFocus]);
 
   const passing = mayPass(cause);
   useEffect(() => passing ? holdBlipReload() : undefined, [passing]);

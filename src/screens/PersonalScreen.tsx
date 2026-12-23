@@ -109,7 +109,7 @@ export function PersonalScreen({
         />
       </div>
       {error ? (
-        <LoadError title={`Couldn't load your ${title.toLowerCase()}`} cause={error} busy={loading} onRetry={() => setAttempt(value => value + 1)} />
+        <LoadError title={`Couldn't load your ${title.toLowerCase()}`} cause={error} busy={loading} placesFocus onRetry={() => setAttempt(value => value + 1)} />
       ) : loading ? <LoadingState label="Loading" /> : items.length ? (
         <div className="library-grid">
           {filteredItems.map((item) => (

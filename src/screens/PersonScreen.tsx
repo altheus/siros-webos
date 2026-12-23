@@ -78,7 +78,7 @@ export function PersonScreen({ session, personId, name, onOpen }: {
   return (
     <main className="content-screen person-screen">
       {error ? (
-        <LoadError title={`Couldn't load ${name || "this person"}`} cause={error} busy={loading} onRetry={() => setAttempt(value => value + 1)} />
+        <LoadError title={`Couldn't load ${name || "this person"}`} cause={error} busy={loading} placesFocus onRetry={() => setAttempt(value => value + 1)} />
       ) : loading ? <LoadingState label="Loading" /> : person ? (
         <>
           <header className="person-header">

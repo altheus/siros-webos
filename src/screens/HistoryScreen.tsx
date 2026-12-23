@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { getHistoryPage, imageUrl } from "../api/silo";
 import { errorText } from "../api/errors";
 import { MediaCard } from "../components/MediaCard";
-import { focusFirstContentCard } from "../navigation/spatial";
+import { focusAddedCards, focusFirstContentCard } from "../navigation/spatial";
 import type { Session, SiloItem } from "../types";
 import { LoadingState } from "../components/LoadingState";
 import { LoadError } from "../components/LoadError";
@@ -52,6 +52,7 @@ export function HistoryScreen({ session, onOpen }: {
         setCursor(undefined);
         throw new Error("Silo returned an invalid watch history continuation.");
       }
+      focusAddedCards(sentinel.current);
       setItems(current => {
         const ids = new Set(current.map(item => item.Id));
         return [...current, ...page.items.filter(item => {
@@ -88,7 +89,7 @@ export function HistoryScreen({ session, onOpen }: {
   return (
     <main className="content-screen history-screen">
       {error ? (
-        <LoadError title="Couldn't load your watch history" cause={error} busy={loading} onRetry={() => setAttempt(value => value + 1)} />
+        <LoadError title="Couldn't load your watch history" cause={error} busy={loading} placesFocus onRetry={() => setAttempt(value => value + 1)} />
       ) : loading ? <LoadingState label="Loading watch history" /> : items.length ? (
         <div className="library-grid">
           {items.map(item => <MediaCard key={item.Id} session={session} item={item} image={imageUrl(session, item)} onOpen={() => onOpen(item)} />)}
@@ -96,7 +97,7 @@ export function HistoryScreen({ session, onOpen }: {
       ) : <div className="empty-state"><h2>No watch history yet</h2><p>Titles you watch will appear here.</p></div>}
       {loadMoreError ? <div className="error" role="alert">{loadMoreError}</div> : null}
       {cursor ? <div className="history-load-more" ref={sentinel} aria-live="polite">
-        {loadingMore ? <span>Loading more history…</span> : <button data-tv-focusable="true" className="tv-button secondary" onClick={() => void loadMore()}>Load more</button>}
+        <button data-tv-focusable="true" className="tv-button secondary" aria-disabled={loadingMore} onClick={() => void loadMore()}>{loadingMore ? "Loading more history…" : "Load more"}</button>
       </div> : null}
     </main>
   );
