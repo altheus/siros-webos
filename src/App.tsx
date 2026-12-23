@@ -62,6 +62,8 @@ import { ChangeAccountScreen } from "./screens/ChangeAccountScreen";
 import { audiobooksShown, menuLibraries } from "./core/audiobooksShown";
 import { lazyScreen } from "./core/lazyScreen";
 import { leavePartyUnlessOwnedBy } from "./core/watchParty";
+import { endPickVisit } from "./core/pickForUs";
+import { checkPicksOffered } from "./core/picksOffered";
 
 // Screens Home doesn't need load the first time they open (#208); see preloadScreens. The screens
 // a launch can open on stay in the main bundle: Home, the profile picker, phone setup, device
@@ -85,6 +87,7 @@ const SettingsScreen = lazyScreen(() => import("./screens/SettingsScreen"), "Set
 const WatchPartyScreen = lazyScreen(() => import("./screens/WatchPartyScreen"), "WatchPartyScreen");
 import type { PartyWatch } from "./screens/WatchPartyScreen";
 import type { PartyPlayback } from "./screens/playerWatchParty";
+const PickForUsScreen = lazyScreen(() => import("./screens/PickForUsScreen"), "PickForUsScreen");
 const LibraryScreen = lazyScreen(() => import("./screens/LibraryScreen"), "LibraryScreen");
 const SectionBrowseScreen = lazyScreen(() => import("./screens/SectionBrowseScreen"), "SectionBrowseScreen");
 
@@ -105,6 +108,9 @@ const PRELOAD_DELAY_MS = 4000;
 /** How soon the library list is asked for again after the server had trouble. */
 const LIBRARIES_RETRY_MS = 10_000;
 
+/** How long after a profile opens the server is asked whether it can pick something (#448): after Home and the preload. */
+const PICKS_CHECK_DELAY_MS = 6000;
+
 installClientLogCapture();
 
 type AuthRoute = "change-account" | "phone-setup" | "server-setup" | "first-run-setup" | "device-login" | "password-login" | "signup";
@@ -120,6 +126,8 @@ type DetailRoute =
   | { name: "person"; personId?: string; personName: string; place?: FilmographyPlace; back: DetailRoute }
   /** Watch Party (#329): the hub, or the lobby of the party this TV is in. */
   | { name: "watch-party"; back: DetailRoute }
+  /** Pick Something for Us (#448). Its answers and title are kept in core/pickForUs.ts. */
+  | { name: "pick"; back: DetailRoute }
   | { name: "player"; item: SiloItem; startPosition?: number; resumeSaved?: boolean; autoAdvanceCount?: number; choices?: PlaybackChoices; returnTo?: { series: SiloItem; selectedEpisode: SiloItem; chainStart?: TitleRoute; back?: DetailRoute }; back?: DetailRoute; shuffleId?: string; shuffleNext?: SiloItem; shuffleScope?: string; remoteLaunch?: number; borrowed?: BorrowedPlayback; party?: PartyPlayback };
 
 /** A title's page. `chainStart`: the page a More Like This chain started from (#177). */
@@ -136,7 +144,9 @@ type SavedNavigation = { serverUrl: string; profileId: string; section: AppSecti
 function safeBrowsingRoute(route: DetailRoute): DetailRoute {
   // A party is held in memory only, so a launch never reopens one.
   if (route.name === "watch-party") return safeBrowsingRoute(route.back);
-  if (route.name === "player" && route.back) return route.back;
+  // So is a visit to Pick Something for Us.
+  if (route.name === "pick") return safeBrowsingRoute(route.back);
+  if (route.name === "player" && route.back) return safeBrowsingRoute(route.back);
   if (route.name === "player") {
     return route.returnTo
       ? { name: "series", item: route.returnTo.series, selectedEpisode: route.returnTo.selectedEpisode }
@@ -570,6 +580,13 @@ export default function App() {
       if (idle !== undefined) window.cancelIdleCallback?.(idle);
     };
   }, [signedIn]);
+
+  // Pick Something for Us (#448) is in the For You menu only where the server has it.
+  useEffect(() => {
+    if (!session?.profileId) return;
+    const timer = window.setTimeout(() => void checkPicksOffered(session), PICKS_CHECK_DELAY_MS);
+    return () => window.clearTimeout(timer);
+  }, [session?.serverUrl, session?.userId, session?.profileId]);
 
   // The accent (#201): the profile's own choice on this TV, else the server's colour, shown at
   // once from the last one seen and then from the server's current one.
@@ -1403,6 +1420,22 @@ export default function App() {
     );
   }
 
+  if (route.name === "pick") {
+    const pickRoute = route;
+    return (
+      <>
+      <PickForUsScreen
+        key={connectionEpoch}
+        session={session}
+        onLeave={() => setRoute(pickRoute.back)}
+        onOpen={openItem}
+        onPlay={start => setRoute({ name: "player", item: start.item, startPosition: start.startPosition, back: pickRoute })}
+      />
+      {overlays}
+      </>
+    );
+  }
+
   if (route.name === "person") {
     return (
       <>
@@ -1632,6 +1665,7 @@ export default function App() {
         onRequests={() => { setSection("requests"); setRoute({ name: "main" }); }}
         onHistory={() => { forgetPlaces(); setSection("history"); setRoute({ name: "main" }); }}
         onWatchParty={() => setRoute({ name: "watch-party", back: { name: "main" } })}
+        onPickForUs={() => { endPickVisit(); setRoute({ name: "pick", back: { name: "main" } }); }}
         onProfiles={() => { setAddingProfile(false); setSection("profiles"); setRoute({ name: "main" }); }}
         onAddProfile={() => { setAddingProfile(true); setSection("profiles"); setRoute({ name: "main" }); }}
         onSignOut={signOut}
