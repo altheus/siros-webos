@@ -11,7 +11,7 @@ describe("a child's app (#450)", () => {
   });
 
   it("leaves out Calendar and Requests", () => {
-    expect(["home", "forYou", "calendar", "requests", "search", "movies", "series", "history", "settings"].filter(hiddenFromChild)).toEqual(["calendar", "requests"]);
+    expect((["home", "forYou", "calendar", "requests", "search", "movies", "series", "history", "settings"] as const).filter(hiddenFromChild)).toEqual(["calendar", "requests"]);
   });
 
   it("says only how long a title is", () => {

@@ -8,14 +8,50 @@
 import type { Session, SiloItem } from "../types";
 import { runtimeText, type HeroFacts } from "./heroMetadata";
 import type { OverlayData } from "./cardOverlays";
+import type { AppSection } from "../components/TopNav";
 
 export function childsApp(session: Session | null | undefined): boolean {
   return session?.profileIsChild === true;
 }
 
+/**
+ * What a child's profile does with everything a menu or a route can open: shown, left out, or behind
+ * the children's PIN where one is set (core/childLock). A new section, page or menu row needs a line
+ * here; childDecisions.test.ts fails without one, and when a "pin" row doesn't go through `leaveChild`.
+ */
+export type ChildDecision = "shown" | "hidden" | "pin";
+
+export const CHILD_SECTIONS: Record<AppSection, ChildDecision> = {
+  home: "shown", forYou: "shown", library: "shown", collections: "shown", movies: "shown", series: "shown",
+  music: "shown", audiobooks: "shown", search: "shown", favorites: "shown", watchlist: "shown", history: "shown",
+  calendar: "hidden", requests: "hidden", profiles: "pin", settings: "pin"
+};
+
+/** The routes over the main screens (`DetailRoute` in App.tsx). */
+export const CHILD_PAGES: Record<string, ChildDecision> = {
+  main: "shown", details: "shown", series: "shown", boxset: "shown", person: "shown", player: "shown", pick: "shown",
+  "watch-party": "hidden"
+};
+
+export const CHILD_PROFILE_MENU: Record<string, ChildDecision> = {
+  history: "shown", requests: "hidden", "watch-party": "hidden",
+  settings: "pin", "switch-profile": "pin", "add-profile": "pin", "change-account": "pin", "sign-out": "pin"
+};
+
+/** Under For You in the top menu. */
+export const CHILD_FOR_YOU_MENU: Record<string, ChildDecision> = {
+  Recommendations: "shown", Favorites: "shown", Watchlist: "shown", "Pick Something for Us": "shown"
+};
+
+/** The hold-OK menu on a card, a title's or an episode's. */
+export const CHILD_CARD_MENU: Record<string, ChildDecision> = {
+  play: "shown", favorites: "shown",
+  watched: "hidden", watchlist: "hidden", "not-interested": "hidden", "remove-from-row": "hidden"
+};
+
 /** Main screens left out of a child's app, however they are reached (a saved route too). */
-export function hiddenFromChild(section: string): boolean {
-  return section === "calendar" || section === "requests";
+export function hiddenFromChild(section: AppSection): boolean {
+  return CHILD_SECTIONS[section] === "hidden";
 }
 
 /** The facts row beside the certificate: how long it is. For a series, its seasons; for an episode in one, its runtime. */

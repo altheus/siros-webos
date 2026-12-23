@@ -25,6 +25,13 @@ export function storeHomeRails(session: Session, next: HomeRail[]): HomeRail[] {
   return merged;
 }
 
+/** Changes the cached rows in place, if there are any (#440: a card removed from its row). */
+export function updateHomeRails(session: Session, change: (rails: HomeRail[]) => HomeRail[]) {
+  const key = homeRailsKey(session);
+  const rails = cache.get(key);
+  if (rails) cache.set(key, change(rails));
+}
+
 /**
  * Keeps the objects from `previous` wherever the refreshed data is identical, and returns
  * `previous` itself when nothing changed. Home is refreshed on a timer and on server events;

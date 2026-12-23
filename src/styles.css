@@ -1312,6 +1312,25 @@ textarea:hover:not(:focus) {
   margin-top: 20px;
 }
 
+/* Recent searches (#456): one row each, the search and its Remove, then Clear All. */
+.search-recent { width: min(1050px, 86vw); }
+.search-recent ul { margin: 14px 0 0; padding: 0; list-style: none; }
+.search-recent li { display: flex; gap: 12px; margin-bottom: 8px; }
+.search-recent button {
+  min-height: 56px;
+  padding: 0 22px;
+  border: 0;
+  border-radius: 14px;
+  color: var(--foreground);
+  background: rgba(255,255,255,.06);
+  font: inherit;
+  font-size: 1.25rem;
+}
+.search-recent .search-recent-query { flex: 1; min-width: 0; overflow: hidden; text-align: left; text-overflow: ellipsis; white-space: nowrap; }
+.search-recent .search-recent-remove { flex: none; color: rgba(255,255,255,.7); }
+.search-recent .search-recent-clear { margin-top: 10px; }
+.search-recent button:focus { outline: none; color: var(--primary-foreground); background: var(--primary); }
+
 .search-results-heading {
   display: flex;
   align-items: baseline;
@@ -1859,7 +1878,8 @@ textarea:hover:not(:focus) {
 .player-loading {
   position: absolute;
   inset: 0;
-  z-index: 7;
+  /* Under an open menu (.player-options, 5): the menu can still be used while the picture waits. */
+  z-index: 4;
   display: grid;
   place-items: center;
   pointer-events: none;
@@ -1882,6 +1902,29 @@ textarea:hover:not(:focus) {
   line-height: 1.35;
   box-shadow: 0 16px 48px rgba(0,0,0,.42);
 }
+/* Playback failed (#438): Try Again and Back over the dimmed picture, above everything else in the player. */
+.player-failed {
+  position: absolute;
+  top: 0; right: 0; bottom: 0; left: 0;
+  z-index: 13;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0,0,0,.78);
+}
+.player-failed-card {
+  box-sizing: border-box;
+  width: 960px;
+  padding: 56px 64px;
+  border: 2px solid rgba(255,255,255,.12);
+  border-radius: 44px;
+  background: rgba(19,20,23,.96);
+  color: #EDEDED;
+  text-align: center;
+}
+.player-failed-card p { margin: 0; font-size: 34.4px; line-height: 1.35; }
+.player-failed-actions { display: flex; justify-content: center; margin-top: 40px; }
+.player-failed-actions .tv-button { margin: 0 14px; padding: 20px 44px; font-size: 28px; }
 .player-outage {
   position: absolute;
   z-index: 9;
@@ -4649,7 +4692,16 @@ body {
 
 .person-bio.open { -webkit-line-clamp: unset; }
 .person-bio:focus { outline: none; background: rgba(255,255,255,.08); }
-.person-filmography-title { margin: 0 0 6px; font-size: 1.4rem; }
+.person-filmography-title { margin: 0 0 14px; font-size: 1.4rem; }
+/* Room for the focused card to grow without covering the heading. */
+.person-filmography-title + .library-grid { margin-top: 38px; }
+/* The split and the sort, each one segmented capsule as on Calendar. Selected is grey, focused is white (#443). */
+/* The space below is what the focused card grows into; overlapping it would hide this row from Up. */
+.person-controls { display: flex; gap: 24px; margin: 0 0 30px; }
+.person-control-group { display: flex; gap: 6px; padding: 6px; border-radius: 999px; background: rgba(255,255,255,.06); }
+.person-controls .library-view-tab { background: transparent; }
+.person-controls .library-view-tab.active { color: var(--selected-foreground); background: var(--selected); }
+.person-controls .library-view-tab:focus { color: var(--primary-foreground); background: var(--primary); }
 
 .detail-cast-track,
 .detail-trailer-track,
@@ -4819,6 +4871,30 @@ body {
 
 .card-menu {
   width: min(420px, 76vw);
+}
+
+/* Remove from Continue Watching has a second line for a show (#440). */
+.card-menu .browse-panel-row-copy { padding: 8px 0; }
+.card-menu .browse-panel-row-copy small { line-height: 1.5rem; }
+.card-menu .browse-panel-row:focus small { color: rgba(0,0,0,.65); }
+
+/* Play from a card's menu, until the player opens (#439). A quick start shows nothing. */
+.card-play-starting {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 40;
+  display: grid;
+  place-items: center;
+  background: rgba(0,0,0,.6);
+  opacity: 0;
+  animation: card-play-starting .15s linear .3s forwards;
+}
+
+@keyframes card-play-starting {
+  to { opacity: 1; }
 }
 
 .media-card-wrap {
@@ -5099,6 +5175,9 @@ html[data-poster-size="compact"] .rail-track:not(.wide-rail) { grid-auto-columns
 html[data-poster-size="large"] .rail-track:not(.wide-rail) { grid-auto-columns: clamp(200px, 13vw, 260px); }
 html[data-poster-size="compact"] .rail-track.wide-rail { grid-auto-columns: clamp(248px, 19vw, 350px); }
 html[data-poster-size="large"] .rail-track.wide-rail { grid-auto-columns: clamp(330px, 25vw, 480px); }
+/* A Large wide card grown by a tenth fills the row's 24px margin: its ring is cut off and touches the next card.
+   The TV's own scale (.webos below) already fits; off the TV, Large wide cards use the same. */
+html[data-poster-size="large"] .wide-rail .media-card:focus { transform: scale(1.06); }
 
 .home-sections-editor { position: fixed; inset: 0; z-index: 50; display: flex; justify-content: center; background: #000; overflow: hidden; }
 .home-sections-column { display: flex; flex-direction: column; gap: 24px; width: 1120px; max-width: 100%; height: 100%; padding: 36px 72px; box-sizing: border-box; }
@@ -5764,6 +5843,7 @@ html[data-poster-size="large"] .rail-track.wide-rail { grid-auto-columns: clamp(
   height: calc(1.5rem * 1.45 * 3 + 32px);
 }
 .series-credit { min-height: 1.5em; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.series-next-airing { color: var(--foreground); font-weight: calc(700 + var(--font-weight-boost)); }
 
 /* Season buttons keep their label on one line ("Diamond & Pearl: Sinnoh League Victors"). */
 .season-tab { flex: 0 0 auto; white-space: nowrap; }
@@ -6302,3 +6382,50 @@ html[data-poster-size="large"] .rail-track.wide-rail { grid-auto-columns: clamp(
 .household-pin-status { min-height: 64px; font-size: 1.25rem; }
 .household-pin-actions { display: flex; justify-content: center; }
 .household-pin .tv-button { margin: 0 8px; }
+/* Pick Something for Us (#448): one title at a time over a picture that fills the screen. The
+   picture is Home's TvBackdrop, two images that stay mounted and trade places, so moving to the
+   next title changes only opacity. The words sit on the buttons, which never move. */
+.pick-screen { position: relative; height: 100vh; overflow: hidden; background: var(--background); color: var(--foreground); }
+/* The shell's accent glow (#202), behind the questions too, in the brand blue where no accent is set
+   (glowImage in core/accent.ts). Painted once with the screen: no picture to load, no layer, no motion. */
+.pick-screen .home-hero-backdrop { background-color: var(--background); background-image: var(--server-accent-glow, radial-gradient(1500px 900px at 0 0, rgba(47,84,255,.16), rgba(47,84,255,0) 70%), radial-gradient(1200px 800px at 100% 100vh, rgba(47,84,255,.07), rgba(47,84,255,0) 70%)); background-repeat: no-repeat; }
+.pick-screen .tv-backdrop-image { left: 0; width: 100%; height: 100%; object-position: center 25%; }
+.pick-screen .tv-backdrop-image.shown { transition-duration: 600ms; }
+.pick-screen .tv-backdrop-shade {
+  background:
+    linear-gradient(90deg, rgba(7,8,9,.88) 0%, rgba(7,8,9,.64) 32%, rgba(7,8,9,.1) 66%, transparent 100%),
+    linear-gradient(0deg, rgba(7,8,9,.9) 0%, rgba(7,8,9,.35) 38%, transparent 62%);
+  opacity: 0;
+  transition: opacity 300ms linear;
+}
+.pick-screen[data-view="title"] .tv-backdrop-shade { opacity: 1; }
+.pick-screen > .loading-state { position: relative; height: 100vh; }
+.pick-title { position: absolute; left: 110px; right: 110px; bottom: 112px; }
+.pick-copy { width: 900px; margin-bottom: 36px; animation: pick-arrive 320ms ease-out both; }
+@keyframes pick-arrive { from { opacity: 0; } to { opacity: 1; } }
+.pick-why { min-height: 1.4em; margin: 0 0 14px; color: rgba(255,255,255,.78); font-size: 1.25rem; font-weight: calc(600 + var(--font-weight-boost)); line-height: 1.4; }
+.pick-heading { margin: 0 0 18px; font-size: 4rem; font-weight: calc(700 + var(--font-weight-boost)); line-height: 1.08; letter-spacing: -.02em; display: -webkit-box; overflow: hidden; -webkit-line-clamp: 2; -webkit-box-orient: vertical; padding-bottom: .08em; }
+.pick-logo { max-width: 560px; max-height: 190px; margin: 0; }
+.pick-overview { margin: 14px 0 0; color: rgba(255,255,255,.86); font-size: 1.5rem; line-height: 1.45; display: -webkit-box; overflow: hidden; -webkit-line-clamp: 3; -webkit-box-orient: vertical; }
+.pick-actions { display: flex; gap: 18px; }
+/* Margins, not gap: the moods run to two lines, and webOS 6's stand-in for gap spaces one line only. */
+.pick-options { display: flex; flex-wrap: wrap; margin: -9px; }
+.pick-actions .tv-button, .pick-options .tv-button { display: inline-flex; align-items: center; justify-content: center; gap: 10px; min-height: 60px; margin-top: 0; padding: 0 30px; font-size: 1.5rem; }
+.pick-options .tv-button { margin: 9px; }
+/* One white button on the screen, the focused one: a white Play beside it read as focused too. */
+.pick-screen .tv-button { background: rgba(255,255,255,.14); color: var(--foreground); }
+.pick-screen .tv-button:focus { background: var(--primary); color: var(--primary-foreground); }
+.pick-notice { position: absolute; left: 0; top: 100%; margin: 14px 0 0; color: rgba(255,255,255,.86); font-size: 1.25rem; }
+/* Read out by a screen reader, never drawn. */
+.pick-spoken { position: absolute; left: 0; top: 0; width: 1px; height: 1px; margin: 0; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; }
+.pick-question, .pick-message { position: absolute; left: 110px; top: 50%; width: 1240px; transform: translateY(-58%); }
+.pick-question h1, .pick-message h1 { margin: 0 0 40px; font-size: 3.4rem; font-weight: calc(700 + var(--font-weight-boost)); line-height: 1.1; letter-spacing: -.02em; }
+.pick-message h1 { margin-bottom: 16px; }
+.pick-message p { max-width: 820px; margin: 0 0 40px; color: rgba(255,255,255,.78); font-size: 1.5rem; line-height: 1.4; }
+/* The shared failure message (LoadError), laid out as this screen's own. */
+.pick-message .load-error { align-items: flex-start; min-height: 0; padding: 0; text-align: left; }
+.pick-message .load-error h2 { margin: 0 0 16px; font-size: 3.4rem; line-height: 1.1; letter-spacing: -.02em; }
+.pick-message .load-error p { margin: 0; }
+.pick-message .load-error-actions { margin-top: 40px; }
+.pick-message .load-error-actions .tv-button { min-height: 60px; margin: 0 18px 0 0; font-size: 1.5rem; }
+.pick-hint { margin: 32px 0 0; color: rgba(255,255,255,.72); font-size: 1.25rem; }

@@ -5,6 +5,7 @@ import { childsApp, posterSizeFor } from "../core/childProfile";
 import type { DisplayRating, HomeRail, ItemsResponse, Session, TemporaryLane, SiloCalendarDay, SiloBoxSet, SiloCalendarItem, SiloCollection, SiloItem, SiloLibrary, SiloMediaRequest, SiloProfile, SiloRequestResult } from "../types";
 import { serverRegistry } from "../core/serverRegistry";
 import { pickerCategories, type AvatarCategory } from "../core/profileAvatars";
+import { FILMOGRAPHY_SORTS, type FilmographyCounts, type FilmographyType, type FilmographyView } from "../core/personPage";
 import { getDeviceId } from "../platform/device";
 import { publishSessionExpired, serverFetch } from "./connection";
 import { answeredWith, apiError, authExpired, PlainError, refusalText, responseError } from "./errors";
@@ -268,6 +269,9 @@ type NativeItem = Record<string, unknown> & {
   episode_count?: number;
   season_count?: number;
   air_date?: string;
+  air_time?: string | null;
+  air_timezone?: string | null;
+  upcoming_event?: { air_date?: string; air_time?: string | null } | null;
   episode_labels?: string;
   runtime?: number;
   runtime_minutes?: number;
@@ -302,6 +306,7 @@ type NativeItem = Record<string, unknown> & {
   /** A title page's ratings, chosen and formatted by the server (CatalogRating). */
   ratings?: unknown;
   logo_url?: string;
+  progress_updated_at?: string;
   still_url?: string;
   /** Episode lists (seasons/{n}/episodes) send the still's thumbhash and flag under these names. */
   still_thumbhash?: string;
@@ -575,6 +580,9 @@ function toItem(item: NativeItem): SiloItem {
     DateAdded: item.added_at ?? item.date_added,
     ReleaseDate: item.sort_metrics?.release_date ?? item.release_date,
     AirDate: item.air_date,
+    AirTime: item.air_time || undefined,
+    AirTimezone: item.air_timezone || undefined,
+    UpcomingEvent: item.upcoming_event?.air_date ? { AirDate: item.upcoming_event.air_date, AirTime: item.upcoming_event.air_time || undefined } : undefined,
     EpisodeLabels: item.episode_labels,
     SeasonCount: item.season_count,
     EpisodeCount: item.episode_count,
@@ -625,6 +633,7 @@ function toItem(item: NativeItem): SiloItem {
     PosterIsEpisodeStill: item.poster_is_episode_still ?? (item.poster_url ? undefined : item.still_is_episode_still),
     BackdropIsEpisodeStill: item.backdrop_is_episode_still,
     LogoUrl: item.logo_url,
+    ProgressUpdatedAt: item.progress_updated_at,
     UserRating: typeof item.user_rating === "number" ? item.user_rating : undefined,
     NotInterested: typeof item.user_state?.not_interested === "boolean" ? item.user_state.not_interested : undefined,
     UserData: hasUserState ? userState : undefined
@@ -639,6 +648,18 @@ export async function setUserRating(session: Session, itemId: string, rating: nu
   const path = `/ratings/${encodeURIComponent(itemId)}`;
   if (rating <= 0) await requestV2<void>(session, path, { method: "DELETE" });
   else await requestV2<void>(session, path, { method: "PUT", body: JSON.stringify({ rating: Math.min(10, Math.round(rating)) }) });
+}
+
+/**
+ * Takes a card off the profile's Continue Watching or Next Up (#440). `anchor` is the card's
+ * `progress_updated_at` for the first and its series for the second. An episode takes its whole
+ * show with it, on both lists, until the profile plays one of its episodes again.
+ */
+export async function dismissHomeItem(session: Session, surface: "continue_watching" | "next_up", itemId: string, anchor: string): Promise<void> {
+  await requestV2<void>(session, `/home/dismissals/${surface}/${encodeURIComponent(itemId)}`, {
+    method: "PUT",
+    body: JSON.stringify(surface === "continue_watching" ? { progress_updated_at: anchor } : { series_id: anchor })
+  });
 }
 
 /**
@@ -983,6 +1004,12 @@ async function browseArtworkParams(session: Session): Promise<Array<[string, str
   return slots.has("poster") ? [["poster_width", "260"]] : [];
 }
 
+/** Artwork width parameters for one request, for the slots the server takes. */
+export async function artworkWidthParams(session: Session, widths: Array<[slot: string, px: number]>): Promise<Array<[string, string]>> {
+  const slots = await acceptedWidthSlots(session);
+  return widths.filter(([slot]) => slots.has(slot)).map(([slot, px]) => [`${slot}_width`, String(px)]);
+}
+
 /**
  * Random movies and series with backdrops, for the screensaver (#209): `GET /catalog`, sorted
  * `random`. A server that doesn't sort this listing at random (422 `invalid_sort_field`, seen on a
@@ -1068,6 +1095,7 @@ export async function getHomeRails(session: Session): Promise<HomeRail[]> {
       id: String(section.id),
       title: section.title ?? section.section_type ?? "Silo",
       featured: section.featured,
+      sectionType: section.section_type,
       sectionId: String(section.id),
       libraryId: null,
       cardLibraryId: section.library_id == null ? undefined : String(section.library_id),
@@ -1371,6 +1399,7 @@ export async function getLibraryRails(session: Session, library: SiloLibrary): P
       id: `${library.id}-${section.id}`,
       title: section.title ?? section.section_type ?? library.name,
       featured: section.featured,
+      sectionType: section.section_type,
       sectionId: String(section.id),
       libraryId: library.id,
       items: inLibrary(items, library.id)
@@ -2019,14 +2048,27 @@ export async function findPersonId(session: Session, name: string): Promise<stri
   return match ? String(match.id) : undefined;
 }
 
-export async function getPersonFilmographyPage(session: Session, personId: string, cursor?: string): Promise<{ items: SiloItem[]; nextCursor?: string }> {
-  const params = new URLSearchParams({ source: "person", person_id: personId, limit: "60" });
+/** A page of a person's titles, sorted and split by the server. Catalog cards carry no role. */
+export async function getPersonFilmographyPage(session: Session, personId: string, view: FilmographyView, cursor?: string): Promise<{ items: SiloItem[]; nextCursor?: string }> {
+  const params = new URLSearchParams({ source: "person", person_id: personId, sort: FILMOGRAPHY_SORTS[view.sort], limit: "60" });
+  if (view.type) params.set("type", view.type);
   if (cursor) params.set("cursor", cursor);
   const page = await requestV2<NativeCatalogPage>(session, `/catalog?${params}`);
   return {
     items: (page.items ?? []).map(toItem).filter(item => item.Id),
     nextCursor: page.page?.has_more ? page.page.next_cursor : undefined
   };
+}
+
+/** How many titles a person has, for a filmography longer than one page: a one-title read of each kind, as Android TV's filters do. */
+export async function getPersonFilmographyCounts(session: Session, personId: string): Promise<FilmographyCounts> {
+  const count = async (type?: FilmographyType) => {
+    const params = new URLSearchParams({ source: "person", person_id: personId, limit: "1" });
+    if (type) params.set("type", type);
+    return (await requestV2<{ total?: number }>(session, `/catalog?${params}`)).total ?? 0;
+  };
+  const [all, movie, series] = await Promise.all([count(), count("movie"), count("series")]);
+  return { all, movie, series };
 }
 
 /** The server's accent colour from its public branding (#201): the admin's "#rrggbb", or null when unset. */
