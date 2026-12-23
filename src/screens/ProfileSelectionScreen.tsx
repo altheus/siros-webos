@@ -1,12 +1,18 @@
 import { useEffect, useRef, useState } from "react";
 import { deleteProfile, getHouseholdProfiles, profileErrorMessage, verifyProfilePin, type HouseholdManager } from "../api/silo";
 import { errorText, mayPass } from "../api/errors";
+import { forgetRecentSearches } from "../core/recentSearches";
 import { focusFirstContentCard } from "../navigation/spatial";
 import type { Session, SiloProfile } from "../types";
 import { AvatarPicture } from "../components/AvatarPicture";
 import { profileAvatarText, profileAvatarUrl } from "../core/profileAvatars";
+import { SignOutDialog } from "../components/ConfirmDialog";
 import { LoadingState } from "../components/LoadingState";
 import { LoadError } from "../components/LoadError";
+import { ConfirmDialog } from "../components/ConfirmDialog";
+import { PinPad } from "../components/PinPad";
+import { HouseholdPinEditor } from "../components/HouseholdPin";
+import { choosingLeavesChild, takePinOffer } from "../core/childLock";
 import { ProfileEditorScreen } from "./ProfileEditorScreen";
 
 /** Android householdPrimary(): the primary profile, else the only one. */
@@ -17,13 +23,15 @@ function householdPrimary(profiles: SiloProfile[]): SiloProfile | undefined {
 const isBackKey = (event: KeyboardEvent) =>
   ["Escape", "Backspace", "Back", "GoBack", "BrowserBack"].includes(event.key) || event.keyCode === 461 || event.keyCode === 10009;
 
-export function ProfileSelectionScreen({ session, onSelect, onChangeAccount, onSignOut, onActiveProfileDeleted, fullScreen = false, startAdding = false, onAddingStarted }: {
+export function ProfileSelectionScreen({ session, onSelect, onChangeAccount, onSignOut, onActiveProfileDeleted, onLeaveChild, fullScreen = false, startAdding = false, onAddingStarted }: {
   /** Opened from the profile menu's Add Profile (#176): go straight to adding one. */
   startAdding?: boolean;
   /** The add flow has started: the opener clears `startAdding`, so a remount doesn't start it again. */
   onAddingStarted?: () => void;
   /** The deleted profile was this device's selection; its token is now dead server-side. */
   onActiveProfileDeleted?: () => void;
+  /** Runs what leaves a child's profile, once the children's PIN is entered where one is set (#450). */
+  onLeaveChild: (text: string, action: () => void) => void;
   session: Session;
   onSelect: (profile: SiloProfile, profileToken?: string) => void;
   onChangeAccount: () => void;
@@ -48,6 +56,9 @@ export function ProfileSelectionScreen({ session, onSelect, onChangeAccount, onS
   const [editor, setEditor] = useState<{ profileId?: string } | null>(null);
   const [deleteCandidate, setDeleteCandidate] = useState<SiloProfile | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [signingOut, setSigningOut] = useState(false);
+  /** After a child's profile is saved, once on this TV: offer the children's PIN, then set it (#450). */
+  const [pinOffer, setPinOffer] = useState<"ask" | "set" | null>(null);
   const primary = householdPrimary(profiles);
   const canManage = primary !== undefined;
 
@@ -74,14 +85,15 @@ export function ProfileSelectionScreen({ session, onSelect, onChangeAccount, onS
   }, [startAdding, loading, canManage]);
 
   useEffect(() => {
-    if (loading || loadError || selected || editor) return;
+    if (loading || loadError || selected || editor || pinOffer) return;
     const frame = requestAnimationFrame(focusFirstContentCard);
     return () => cancelAnimationFrame(frame);
-  }, [loading, loadError, selected, editor, profiles]);
+  }, [loading, loadError, selected, editor, pinOffer, profiles]);
 
   // Back closes the delete prompt, the editor, then the PIN pad, then leaves manage mode, before the app's Back.
   useEffect(() => {
-    if (!editor && !selected && !manager) return;
+    // Sign Out's question takes Back itself.
+    if (signingOut || pinOffer || (!editor && !selected && !manager)) return;
     const onKey = (event: KeyboardEvent) => {
       if (!isBackKey(event)) return;
       // Backspace inside a text field edits the text; only the remote's Back leaves.
@@ -98,7 +110,7 @@ export function ProfileSelectionScreen({ session, onSelect, onChangeAccount, onS
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [editor, selected, manager, deleteCandidate, deleting]);
+  }, [editor, selected, manager, deleteCandidate, deleting, signingOut, pinOffer]);
 
   // The PIN pad opens with focus on its first key, both for a profile's PIN and for managing
   // profiles; otherwise focus stayed on the page and the first press went to "‹ Profiles" (#135).
@@ -146,6 +158,11 @@ export function ProfileSelectionScreen({ session, onSelect, onChangeAccount, onS
     if (id) requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-profile-delete="${CSS.escape(id)}"]`)?.focus());
   }
 
+  function keepSignedIn() {
+    setSigningOut(false);
+    requestAnimationFrame(() => document.querySelector<HTMLElement>("[data-profile-sign-out]")?.focus());
+  }
+
   /** Android confirmDelete: delete, drop a deleted active selection, reload. */
   async function confirmDelete() {
     const profile = deleteCandidate;
@@ -154,6 +171,7 @@ export function ProfileSelectionScreen({ session, onSelect, onChangeAccount, onS
     setError("");
     try {
       await deleteProfile(session, manager, profile.id);
+      forgetRecentSearches(session.serverUrl, session.userId, profile.id);
       if (profile.id === session.profileId) onActiveProfileDeleted?.();
       setReloadToken(token => token + 1);
     } catch (cause) {
@@ -175,20 +193,24 @@ export function ProfileSelectionScreen({ session, onSelect, onChangeAccount, onS
       setEditor({ profileId: profile.id });
       return;
     }
-    if (!profile.hasPin) {
-      onSelect(profile);
-      return;
-    }
-    setSelected(profile);
-    setPin("");
+    const open = () => {
+      if (!profile.hasPin) {
+        onSelect(profile);
+        return;
+      }
+      setSelected(profile);
+      setPin("");
+    };
+    if (choosingLeavesChild(session.profileId, profile.id)) onLeaveChild("Enter the children's PIN to change profile.", open);
+    else open();
   }
 
-  async function submitPin() {
-    if (!selected || !pin) return;
+  async function submitPin(entered = pin) {
+    if (!selected || !entered || verifying) return;
     setVerifying(true);
     setError("");
     try {
-      const token = await verifyProfilePin(session, selected.id, pin);
+      const token = await verifyProfilePin(session, selected.id, entered);
       if (pinForManagement) {
         // The primary is never selected; its token only authorises management.
         const thenAdd = addAfterUnlock;
@@ -215,8 +237,10 @@ export function ProfileSelectionScreen({ session, onSelect, onChangeAccount, onS
         manager={manager}
         profileId={editor.profileId}
         onCancel={() => setEditor(null)}
-        onDone={() => {
+        onDone={savedChild => {
           setEditor(null);
+          // Not from a child's own profile: the PIN is an adult's to set.
+          if (savedChild && session.profileIsChild === false && takePinOffer()) setPinOffer("ask");
           setReloadToken(token => token + 1);
         }}
       />
@@ -231,15 +255,7 @@ export function ProfileSelectionScreen({ session, onSelect, onChangeAccount, onS
           <ProfileAvatar serverUrl={session.serverUrl} profile={selected} />
           <h1>{selected.name}</h1>
           <p>{pinForManagement ? "Enter this PIN to manage profiles" : "Enter this profile’s PIN"}</p>
-          <div className="profile-pin-value" aria-live="polite">{pin ? "• ".repeat(pin.length) : "Enter PIN"}</div>
-          <div className="profile-pin-pad">
-            {"123456789".split("").map(digit => (
-              <button key={digit} data-tv-focusable="true" onClick={() => setPin(value => value.length < 8 ? value + digit : value)}>{digit}</button>
-            ))}
-            <button data-tv-focusable="true" onClick={() => setPin("")}>Clear</button>
-            <button data-tv-focusable="true" onClick={() => setPin(value => value.length < 8 ? value + "0" : value)}>0</button>
-            <button data-tv-focusable="true" aria-label="Delete last digit" onClick={() => setPin(value => value.slice(0, -1))}>⌫</button>
-          </div>
+          <PinPad value={pin} busy={verifying} onChange={setPin} onComplete={entered => void submitPin(entered)} />
           {error ? <div className="error">{error}</div> : null}
           <button data-tv-focusable="true" className="tv-button" disabled={!pin || verifying} onClick={() => void submitPin()}>{verifying ? "Checking…" : "Continue"}</button>
         </section>
@@ -295,7 +311,7 @@ export function ProfileSelectionScreen({ session, onSelect, onChangeAccount, onS
                 data-tv-focusable="true"
                 className="profile-selection-card profile-add-card"
                 aria-label="Add profile"
-                onClick={requestAddProfile}
+                onClick={() => onLeaveChild("Enter the children's PIN to add a profile.", requestAddProfile)}
               >
                 <span className="profile-avatar-large" aria-hidden="true">+</span>
                 <strong>Add Profile</strong>
@@ -309,24 +325,23 @@ export function ProfileSelectionScreen({ session, onSelect, onChangeAccount, onS
               type="button"
               data-tv-focusable="true"
               className="tv-button secondary compact"
-              onClick={() => (manager ? setManager(null) : enterManageMode(false))}
+              onClick={() => (manager ? setManager(null) : onLeaveChild("Enter the children's PIN to manage profiles.", () => enterManageMode(false)))}
             >
               {manager ? "Done" : "Manage"}
             </button>
           ) : null}
           <button type="button" data-tv-focusable="true" className="tv-button secondary compact" onClick={onChangeAccount}>Change account</button>
-          <button type="button" data-tv-focusable="true" className="tv-button secondary compact" onClick={onSignOut}>Sign out</button>
+          <button type="button" data-tv-focusable="true" data-profile-sign-out className="tv-button secondary compact" onClick={() => setSigningOut(true)}>Sign out</button>
         </footer>
       </section>
       {deleteCandidate ? (
-        // Android TvOptionDialog: Delete profile / Cancel; Back dismisses.
+        // Android TvOptionDialog: Delete profile / Cancel; Back dismisses. Focus starts on Cancel (#441).
         <div className="details-more-scrim" data-modal="true" onClick={() => dismissDelete()}>
           <div className="details-more" role="dialog" aria-label={`Delete ${deleteCandidate.name}`} onClick={event => event.stopPropagation()}>
             <h2>Delete {deleteCandidate.name}?</h2>
             <button
               type="button"
               data-tv-focusable="true"
-              autoFocus
               className="browse-panel-row"
               disabled={deleting}
               onClick={() => void confirmDelete()}
@@ -336,12 +351,24 @@ export function ProfileSelectionScreen({ session, onSelect, onChangeAccount, onS
                 <small>This cannot be undone.</small>
               </span>
             </button>
-            <button type="button" data-tv-focusable="true" className="browse-panel-row" disabled={deleting} onClick={() => dismissDelete()}>
+            <button type="button" data-tv-focusable="true" autoFocus className="browse-panel-row" disabled={deleting} onClick={() => dismissDelete()}>
               <span>Cancel</span>
             </button>
           </div>
         </div>
       ) : null}
+      {pinOffer === "ask" ? (
+        <ConfirmDialog
+          title="Keep children in their profile?"
+          body="A PIN on this TV can be asked for before anyone leaves a child's profile. You can also set it later, in Settings, under Account & Server."
+          confirm="Set a PIN"
+          cancel="Not now"
+          onConfirm={() => setPinOffer("set")}
+          onCancel={() => setPinOffer(null)}
+        />
+      ) : null}
+      {pinOffer === "set" ? <HouseholdPinEditor mode="set" onDone={() => setPinOffer(null)} /> : null}
+      {signingOut ? <SignOutDialog onConfirm={() => { setSigningOut(false); onSignOut(); }} onCancel={keepSignedIn} /> : null}
     </main>
   );
 }

@@ -17,7 +17,8 @@ type Props = {
   notice?: string;
   onLogin: (session: Session) => void;
   onPasswordLogin: () => void;
-  onChangeServer: () => void;
+  /** Absent while signing in again to remove a forgotten PIN (#450): only this account will do. */
+  onChangeServer?: () => void;
 };
 
 export function DeviceLoginScreen({
@@ -179,9 +180,9 @@ export function DeviceLoginScreen({
             <TvButton className="secondary" onClick={onPasswordLogin}>
               Use password instead
             </TvButton>
-            <TvButton className="secondary" onClick={onChangeServer}>
+            {onChangeServer ? <TvButton className="secondary" onClick={onChangeServer}>
               Change server
-            </TvButton>
+            </TvButton> : null}
           </div>
         </div>
 

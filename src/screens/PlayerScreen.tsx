@@ -10,7 +10,7 @@ import { frameRateLabel, nextCadence, NO_CADENCE, type Cadence } from "../core/f
 import { playerBack } from "../core/playerBack";
 import { nextSeekStep, type SeekStep } from "../core/seekLanding";
 import { decideSeek, mountedFileRange, mountedStreamRange } from "../core/seekPolicy";
-import { IN_PLACE_RULES, NEW_STREAM_RULE, skipLanded, SkipWatch } from "../core/skipWatch";
+import { bufferedEndAt, IN_PLACE_RULES, NEW_STREAM_RULE, skipLanded, SkipWatch } from "../core/skipWatch";
 import { allowDirectPlay, invalidateWatchDetail, pinMediaFile, PlaybackRefused, serverPlaybackFeatures, isAudioOnlyFile, pickedQualityCap, pickedQualityOf, startCapKbps, type PickedQuality, recoveryFeatureOn, planSummaryDiagnostics, reportPlanSummary, type ReportedPlan, degradationCodes, elementAudioTrack, playingFileId, playingVersion, syncProgress, isDirectPlay, allowDolbyAudio, playbackServerEnd, playbackServerEndNotice, setBufferingQualityMode, selectPlaybackVersion, getMarkers, isDolbyAudio, getTrickplay, getWatchDetail, prefetchWatchDetail, playbackUrl, replanPlaybackV3, reportProgress, saveAudioPreference, startPlaybackV3, startQuality, stopPlayback, stopPlaybackKeepalive, type AudioTrack, type FileMarkers, subtitleUnplayable, type PlaybackChoices, type PlaybackFailure, type PlaybackPlan, type Quality, type SubtitleInventory, type Trickplay, type WatchDetail } from "../api/playback";
 import { autoSubtitleIndex, saveSubtitlePreference, subtitlePreferencesReady } from "../api/subtitlePreference";
 import { refusedForSubtitle } from "../core/autoSubtitle";
@@ -33,6 +33,7 @@ import { displayHdrEvidence, displaySupportsHdr } from "../platform/displayHdr";
 import { detectedDolbyVisionProfiles } from "../platform/dolbyVision";
 import { artUrl, getHomeRails, getShuffle, skipShuffle } from "../api/silo";
 import { cachedHomeRails, storeHomeRails } from "../core/homeRailsCache";
+import { withoutRemovedSince } from "../core/homeDismissal";
 import { stripPlaylistToken, withPlaylistToken } from "../core/hlsPlaylistToken";
 import type { HlsConfig, Loader, LoaderCallbacks, LoaderConfiguration, PlaylistLoaderContext } from "hls.js";
 import { parseSubtitleAppearance, SUBTITLE_APPEARANCE_CHOICES, SUBTITLE_APPEARANCE_FIELDS, subtitleChoiceLabel, subtitleCueCss } from "../core/subtitleStyle";
@@ -41,10 +42,12 @@ import { applySubtitleDelay, attachSecondarySubtitle, attachSidecarSubtitle, sec
 import { audioDelaySupported, setAudioDelay } from "../platform/audioDelay";
 import { patientGapController } from "../platform/startGap";
 import { allowNativeHls, tvPlaysHls } from "../platform/nativeHls";
+import { refreshSoundOutput, soundOutput } from "../platform/soundOutput";
 import { BUFFERING_COPY, usePlayerBufferingQuality } from "./playerBufferingQuality";
 import { bufferingQualityModeFrom, DEFAULT_BUFFERING_QUALITY_MODE, PROMPT_SECONDS, type BufferingQualityReplan } from "../core/bufferingQuality";
 import { AudioHandlingRow, DeliveredLine, DeliveryReasons } from "../components/player/DeliveredLine";
 import { withSwitchedAudio } from "../core/deliveredFormat";
+import { NoNextEpisode } from "../components/NoNextEpisode";
 import { SubtitleSearchDialog } from "../components/SubtitleSearchDialog";
 import { languageSearchCode } from "../core/languageNames";
 import { AiTranslateDialog, type AiSource } from "../components/AiTranslateDialog";
@@ -367,6 +370,16 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
   const [playerStats, setPlayerStats] = useState<{ totalFrames?: number; droppedFrames?: number; resolution?: string; decodedFps?: number }>({});
   // The view inside the open menu: the menu's own list, or (from Playback) Chapters, Info or Stats.
   const [hudTab, setHudTab] = useState<HudTab>("Video");
+  // Where the TV sends its sound, for Stats: asked again each time Stats opens (#464).
+  const [soundOutputLabel, setSoundOutputLabel] = useState("");
+  useEffect(() => {
+    if (hudTab !== "Stats") return;
+    let alive = true;
+    const read = () => { if (alive) setSoundOutputLabel(soundOutput().label); };
+    read();
+    void refreshSoundOutput().then(read);
+    return () => { alive = false; };
+  }, [hudTab]);
   const [busy, setBusy] = useState(true);
   // True from load until the video is actually rendering frames. `busy` ends when the plan is
   // installed, but the manifest fetch and first buffer still leave a black screen after that.
@@ -716,6 +729,8 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     if (!session.temporary) notePlaybackEvent(`playback failed: ${code}`);
     if (failedAt.current == null) failedAt.current = at ?? sourcePosition();
     retryInstead.current = null;
+    // A skip still being watched must not start the stream again behind the dialog.
+    skipWatch.current = null;
     // Whatever is still buffered would play on behind the dialog. In a party the room holds the player.
     if (!partyRef.current) videoRef.current?.pause();
     setPassing("");
@@ -1080,7 +1095,11 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     };
     const cached = cachedHomeRails(session);
     if (cached) fill(cached);
-    else if (playing) void getHomeRails(session).then(rails => fill(storeHomeRails(session, rails))).catch(() => { if (alive) setOnDeckItems([]); });
+    else if (playing) {
+      // Without the cards removed from Home while this was being read (#440).
+      const startedAt = performance.now();
+      void getHomeRails(session).then(rails => fill(storeHomeRails(session, withoutRemovedSince(session, rails, startedAt)))).catch(() => { if (alive) setOnDeckItems([]); });
+    }
     return () => { alive = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [item.Id, session, needsOnDeckFetch && playing]);
@@ -1498,7 +1517,11 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
           onFailed?.();
           if (serverEnded.current(reason)) return;
           // After a skip in place the old stream stands still: start it again, rather than leave it.
-          if (afterInPlace && generation === seekGeneration.current) { restartSkipRef.current(target, "no new stream"); return; }
+          // Not once the viewer has left, or another plan (a track or quality pick) has replaced it.
+          if (afterInPlace && generation === seekGeneration.current) {
+            if (!unmounted.current && stateRef.current === active) restartSkipRef.current(target, "no new stream");
+            return;
+          }
           if (generation === seekGeneration.current) {
             clientDiagnostic("seek failed", { code: playerErrorCode(reason), reason: String(reason) });
             setPassingError(playerErrorText("seek", reason));
@@ -2505,7 +2528,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     if (skip.metadataAt == null && !awaitingStart.current) skip.metadataAt = now;
     const room = partyRef.current ? currentParty()?.room : null;
     const partyHolds = partyRef.current != null && !(room?.playbackState === "playing" && !room.isPaused);
-    const bufferedEnd = video.buffered.length ? video.buffered.end(video.buffered.length - 1) : null;
+    const bufferedEnd = bufferedEndAt(video.buffered, video.currentTime);
     const outcome = skip.watch.sample({
       nowMs: now,
       currentTime: video.currentTime,
@@ -2548,7 +2571,10 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     if (pendingSeekTimer.current) window.clearTimeout(pendingSeekTimer.current);
     pendingSeekTimer.current = window.setTimeout(clearPendingSeek, 6000);
     pendingSeekTarget.current = target;
-    recoverStream.current({ classification: "player_failure", message: `a skip never played again (${reason})` });
+    if (recoverStream.current({ classification: "player_failure", message: `a skip never played again (${reason})` })) return;
+    // Nothing left to try by itself: say so, and Try Again goes on from the target. Not while the
+    // server is away: that wait starts the stream again when it answers.
+    if (!outageWait.current) failPlayback(playerErrorText("play"), `skip: ${reason}`, { target }, target);
   }
   restartSkipRef.current = restartSkip;
 
@@ -3400,7 +3426,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
             {shuffle ? <button data-tv-focusable="true" className="tv-button secondary player-next-up-pick" disabled={shufflePicking} onClick={pickAnotherShuffle}>Pick Another</button> : null}
           </> : <>
             <h2>{upNextCard.videoEnded ? "End of playback" : "Almost finished"}</h2>
-            <p className="player-next-up-overview">{shuffle ? "Nothing else in this shuffle can play." : onDeckItems.length ? "No next episode is available. Pick something from On Deck instead." : "No next episode is available."}</p>
+            <p className="player-next-up-overview">{shuffle ? "Nothing else in this shuffle can play." : <NoNextEpisode session={session} item={item}>{onDeckItems.length ? "No next episode is available. Pick something from On Deck instead." : "No next episode is available."}</NoNextEpisode>}</p>
           </>}
           <div className="player-next-up-secondary">
             {!upNextCard.videoEnded ? <button autoFocus={!upNext} data-tv-focusable="true" data-setting="keep" className="tv-button secondary" onClick={keepWatching}>Keep Watching</button> : null}
@@ -3453,6 +3479,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
             {playerStats.decodedFps != null ? <div className="player-hud-readonly"><span>Decoding at</span><strong>{`${playerStats.decodedFps.toFixed(2)} fps`}</strong></div> : null}
             <div className="player-hud-readonly"><span>Audio codec</span><strong>{deliveredAudioCodec || "—"}</strong></div>
             <AudioHandlingRow plan={plan} />
+            {soundOutputLabel ? <div className="player-hud-readonly"><span>Sound output</span><strong>{soundOutputLabel}</strong></div> : null}
           </div>
         </div> : null}
         {hudTab === "Video" ? <div className="player-hud-video-grid">

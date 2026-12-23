@@ -1,4 +1,5 @@
 import { gridColumns } from "./gridWindow";
+import { focusFromPointer } from "./pointer";
 export type Direction = "left" | "right" | "up" | "down";
 
 const directionKeys: Record<string, Direction> = {
@@ -164,7 +165,7 @@ export function endKeyRepeat() {
 }
 const verticalSlides = new WeakMap<HTMLElement, { frame: number; goal: number }>();
 
-function slideScrollTop(container: HTMLElement, delta: number) {
+function slideScrollTop(container: HTMLElement, delta: number, jump = false) {
   const running = verticalSlides.get(container);
   if (running) cancelAnimationFrame(running.frame);
   const maxScroll = container.scrollHeight - container.clientHeight;
@@ -178,7 +179,7 @@ function slideScrollTop(container: HTMLElement, delta: number) {
     return;
   }
   container.style.scrollBehavior = "auto";
-  if (running || keyHeld) {
+  if (running || keyHeld || jump) {
     // A press arrived mid-slide (key held or rapid presses): jump straight to the goal so the
     // selector never trails off screen. Single presses still get the eased slide.
     container.scrollTop = goal;
@@ -202,17 +203,9 @@ function slideScrollTop(container: HTMLElement, delta: number) {
  * scroll per press stacked up under a held key and left the selector off screen (#83).
  */
 function keepInViewVertically(element: HTMLElement, anchorTop = false) {
-  let container: HTMLElement | null = element.parentElement;
-  while (container && container !== document.body) {
-    const overflow = getComputedStyle(container).overflowY;
-    if ((overflow === "auto" || overflow === "scroll") && container.scrollHeight > container.clientHeight + 1) break;
-    container = container.parentElement;
-  }
-  const page = !container || container === document.body;
-  const scroller = page ? (document.scrollingElement as HTMLElement | null) : container;
-  if (!scroller) return;
-  const top = page ? 0 : scroller.getBoundingClientRect().top;
-  const height = page ? window.innerHeight : scroller.clientHeight;
+  const view = scrollerOf(element);
+  if (!view) return;
+  const { scroller, top, height } = view;
   const rect = element.getBoundingClientRect();
   // A row that is fully on screen with the page at its top keeps the page there, so the
   // buttons above it and the row hold still while focus moves between them.
@@ -224,6 +217,20 @@ function keepInViewVertically(element: HTMLElement, anchorTop = false) {
   const visibleEnd = top + height * 0.78;
   const delta = rect.top < visibleStart ? rect.top - visibleStart : rect.bottom > visibleEnd ? rect.bottom - visibleEnd : 0;
   if (delta) slideScrollTop(scroller, delta);
+}
+
+/** What scrolls `element` up and down (the nearest container that can, else the page), and the part of the screen it shows. */
+function scrollerOf(element: HTMLElement) {
+  let container: HTMLElement | null = element.parentElement;
+  while (container && container !== document.body) {
+    const overflow = getComputedStyle(container).overflowY;
+    if ((overflow === "auto" || overflow === "scroll") && container.scrollHeight > container.clientHeight + 1) break;
+    container = container.parentElement;
+  }
+  const page = !container || container === document.body;
+  const scroller = page ? (document.scrollingElement as HTMLElement | null) : container;
+  if (!scroller) return null;
+  return { scroller, top: page ? 0 : scroller.getBoundingClientRect().top, height: page ? window.innerHeight : scroller.clientHeight };
 }
 
 /**
@@ -345,7 +352,8 @@ function focusElement(element: HTMLElement) {
     return;
   }
   if (element.closest(".library-grid")) {
-    keepInViewVertically(element);
+    // A person's page keeps its heading in view while the first row fits under it (#457).
+    keepInViewVertically(element, Boolean(element.closest(".person-screen")));
     return;
   }
   element.scrollIntoView({ behavior: "smooth", block: "nearest", inline: "nearest" });
@@ -356,17 +364,35 @@ function focusables(selector: string) {
     .filter(element => element.offsetParent !== null);
 }
 
+/**
+ * The top-menu item that got focus only because nothing else could have it yet (a screen still
+ * loading), until the next key. At a launch that is Home's tab, and the screen that then loads may
+ * be another section, or one with no tab (Requests, History).
+ */
+let waitingNavItem: HTMLElement | null = null;
+
+/** Whether a screen that has loaded may take focus: not from its own controls, nor from a menu item the viewer moved to. */
+export function contentMayTakeFocus() {
+  const active = document.activeElement;
+  if (!(active instanceof HTMLElement) || active === document.body || !active.isConnected) return true;
+  if (!active.closest(".tv-nav")) return false;
+  return active === waitingNavItem || active === document.querySelector<HTMLElement>(".tv-nav [data-nav-primary][aria-current='page']");
+}
+
 export function focusFirstContentCard() {
-  const activeElement = document.activeElement;
-  const activeNavItem = document.querySelector<HTMLElement>(".tv-nav [data-nav-primary][aria-current='page']");
-  if (
-    activeElement instanceof HTMLElement
-    && activeElement !== document.body
-    && !activeElement.closest(".tv-nav")
-    && activeElement.isConnected
-  ) return;
-  if (activeElement instanceof HTMLElement && activeElement.closest(".tv-nav") && activeElement !== activeNavItem) return;
-  attemptFirstContentFocus(1);
+  if (contentMayTakeFocus()) attemptFirstContentFocus(1);
+}
+
+/** Back to a grid: focus on its card at `index`, centred at once, else on the screen's first card or control. */
+export function focusReturnedCard(index: number) {
+  if (!contentMayTakeFocus()) return;
+  const card = document.querySelectorAll<HTMLElement>(".content-screen .library-grid .media-card")[index];
+  if (!card) { attemptFirstContentFocus(1); return; }
+  pendingFirstFocus = null;
+  const view = scrollerOf(card);
+  const rect = card.getBoundingClientRect();
+  if (view) slideScrollTop(view.scroller, rect.top + rect.height / 2 - view.top - view.height / 2, true);
+  focusElement(card);
 }
 
 let pendingFirstFocus: symbol | null = null;
@@ -775,6 +801,7 @@ export function heroEntry(scope: ParentNode | null | undefined) {
 export function installSpatialNavigation() {
   const pendingPress: { current: { element: HTMLElement; timer: number } | null } = { current: null };
   const onKeyDown = (event: KeyboardEvent) => {
+    waitingNavItem = null;
     // The player owns the remote end to end (its key map is the Android TV
     // player's); spatial navigation would double-drive its scrubber and
     // transport focus. The Watch Party lobby over the player is an ordinary screen (#329).
@@ -1255,7 +1282,11 @@ export function installSpatialNavigation() {
     }
   };
 
-  const onFocusIn = (event: FocusEvent) => rememberHeroButton(event.target);
+  const onFocusIn = (event: FocusEvent) => {
+    // The pointer moving to another control is the viewer choosing, as a key is.
+    if (focusFromPointer()) waitingNavItem = null;
+    rememberHeroButton(event.target);
+  };
   window.addEventListener("keydown", onKeyDown);
   window.addEventListener("keyup", onKeyUp);
   document.addEventListener("focusin", onFocusIn);
@@ -1266,6 +1297,7 @@ export function installSpatialNavigation() {
       ?? focusables(".tv-nav [data-nav-primary][aria-current='page']")[0]
       ?? focusables("[data-tv-focusable='true']")[0];
     target?.focus({ preventScroll: true });
+    if (target?.closest(".tv-nav")) waitingNavItem = target;
   });
   return () => {
     window.removeEventListener("keydown", onKeyDown);
