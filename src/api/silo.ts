@@ -6,6 +6,7 @@ import { serverRegistry } from "../core/serverRegistry";
 import { pickerCategories, type AvatarCategory } from "../core/profileAvatars";
 import { getDeviceId } from "../platform/device";
 import { publishSessionExpired, serverFetch } from "./connection";
+import { answeredWith, apiError, authExpired, PlainError, refusalText, responseError } from "./errors";
 
 function normalizeServerUrl(input: string): string {
   return input.trim().replace(/\/+$/, "");
@@ -44,16 +45,13 @@ async function requestApi<T>(
     expireSession(session);
   }
 
-  if (response.status === 401) throw new Error("AUTH_EXPIRED");
-  if (!response.ok) {
-    const body = await response.text().catch(() => "");
-    throw new Error(`${path}: ${response.status} ${response.statusText}${body ? `: ${body}` : ""}`);
-  }
+  if (response.status === 401) throw authExpired(path);
+  if (!response.ok) throw await responseError(path, response);
   if (response.status === 204) return undefined as T;
 
   const contentType = response.headers.get("content-type") ?? "";
   if (!contentType.includes("application/json")) {
-    throw new Error(`${path}: Silo returned ${contentType || "a non-JSON response"}`);
+    throw apiError(path, 0, contentType || "no content type", { code: "not_json" });
   }
   return response.json() as Promise<T>;
 }
@@ -129,7 +127,7 @@ const temporaryRefreshes = new WeakMap<TemporaryLane, Promise<void>>();
  * only, never to the server registry. A refusal ends the borrowed sign-in, not the TV's.
  */
 async function refreshTemporary(session: Session, lane: TemporaryLane): Promise<void> {
-  if (lane.ended) throw new Error("AUTH_EXPIRED");
+  if (lane.ended) throw authExpired("/auth/refresh");
   const existing = temporaryRefreshes.get(lane);
   if (existing) {
     await existing;
@@ -147,18 +145,18 @@ async function refreshTemporary(session: Session, lane: TemporaryLane): Promise<
     if (!response.ok) {
       if (response.status === 400 || response.status === 401 || response.status === 403) {
         endTemporary(lane);
-        throw new Error("AUTH_EXPIRED");
+        throw authExpired("/auth/refresh");
       }
-      throw new Error(`/auth/refresh: ${response.status} ${response.statusText}`);
+      throw await responseError("/auth/refresh", response);
     }
     const tokens = await response.json() as RefreshResponse;
-    if (!tokens.access_token || !tokens.refresh_token) throw new Error(`/auth/refresh: the server sent no tokens`);
+    if (!tokens.access_token || !tokens.refresh_token) throw apiError("/auth/refresh", 0, "", { code: "no_tokens" });
     // Ended while the request was out: the old refresh token is spent, so the lane keeps the new
     // pair for the logout, which waits for this (settleTemporaryRefresh). Nothing else gets them.
     // A lane already cleared after its logout keeps nothing.
     if (lane.ended) {
       if (lane.refreshToken === spent) { lane.accessToken = tokens.access_token; lane.refreshToken = tokens.refresh_token; }
-      throw new Error("AUTH_EXPIRED");
+      throw authExpired("/auth/refresh");
     }
     lane.accessToken = tokens.access_token;
     lane.refreshToken = tokens.refresh_token;
@@ -200,18 +198,18 @@ export async function refreshSession(session: Session): Promise<void> {
       // A proxy or server failure keeps the sign-in, so an outage does not sign anyone out.
       if (response.status === 400 || response.status === 401 || response.status === 403) {
         expireSession(session);
-        throw new Error("AUTH_EXPIRED");
+        throw authExpired("/auth/refresh");
       }
-      throw new Error(`/auth/refresh: ${response.status} ${response.statusText}`);
+      throw await responseError("/auth/refresh", response);
     }
     const tokens = await response.json() as RefreshResponse;
-    if (!tokens.access_token || !tokens.refresh_token) throw new Error(`/auth/refresh: the server sent no tokens`);
+    if (!tokens.access_token || !tokens.refresh_token) throw apiError("/auth/refresh", 0, "", { code: "no_tokens" });
     // The sign-in may have changed while the request was out. Signed out: drop the new tokens,
     // or saving them would sign the TV back in. Signed in again: keep the newer sign-in.
     const saved = savedSession(session);
     if (!saved || saved.refreshToken !== spent) {
       if (adoptRenewedTokens(session)) return;
-      throw new Error("AUTH_EXPIRED");
+      throw authExpired("/auth/refresh");
     }
     session.accessToken = tokens.access_token;
     session.refreshToken = tokens.refresh_token;
@@ -269,6 +267,9 @@ type NativeItem = Record<string, unknown> & {
   episode_count?: number;
   season_count?: number;
   air_date?: string;
+  air_time?: string | null;
+  air_timezone?: string | null;
+  upcoming_event?: { air_date?: string; air_time?: string | null } | null;
   episode_labels?: string;
   runtime?: number;
   runtime_minutes?: number;
@@ -576,6 +577,9 @@ function toItem(item: NativeItem): SiloItem {
     DateAdded: item.added_at ?? item.date_added,
     ReleaseDate: item.sort_metrics?.release_date ?? item.release_date,
     AirDate: item.air_date,
+    AirTime: item.air_time || undefined,
+    AirTimezone: item.air_timezone || undefined,
+    UpcomingEvent: item.upcoming_event?.air_date ? { AirDate: item.upcoming_event.air_date, AirTime: item.upcoming_event.air_time || undefined } : undefined,
     EpisodeLabels: item.episode_labels,
     SeasonCount: item.season_count,
     EpisodeCount: item.episode_count,
@@ -718,7 +722,7 @@ export async function verifyProfilePin(session: Session, profileId: string, pin:
     "v2",
     false
   );
-  if (!result.valid || !result.profile_token) throw new Error("The PIN was not accepted.");
+  if (!result.valid || !result.profile_token) throw new PlainError("The PIN was not accepted.");
   return result.profile_token;
 }
 
@@ -822,16 +826,7 @@ export async function deleteProfile(session: Session, manager: HouseholdManager,
 
 /** Server error text for a failed profile mutation, else the fallback (Android surfaces the server's message). */
 export function profileErrorMessage(cause: unknown, fallback: string): string {
-  if (!(cause instanceof Error)) return fallback;
-  const match = cause.message.match(/: \d{3} [^:]*: (.*)$/s);
-  if (!match) return cause.message === "AUTH_EXPIRED" ? "Your session expired. Sign in again." : fallback;
-  try {
-    const parsed = JSON.parse(match[1]) as { message?: string; error?: string | { message?: string } };
-    const text = parsed.message ?? (typeof parsed.error === "string" ? parsed.error : parsed.error?.message);
-    return text?.trim() || fallback;
-  } catch {
-    return match[1].trim() || fallback;
-  }
+  return refusalText(cause, fallback);
 }
 
 export async function restoreDefaultProfile(session: Session): Promise<Session> {
@@ -839,8 +834,8 @@ export async function restoreDefaultProfile(session: Session): Promise<Session> 
   const profile = profiles.find((candidate) => candidate.id === session.profileId)
     ?? profiles.find((candidate) => candidate.isPrimary)
     ?? (profiles.length === 1 ? profiles[0] : profiles.find((candidate) => !candidate.hasPin));
-  if (!profile) throw new Error("Choose a Silo profile before opening the dashboard.");
-  if (profile.hasPin) throw new Error(`The profile ${profile.name} requires a PIN.`);
+  if (!profile) throw new PlainError("Choose a Silo profile before opening the dashboard.");
+  if (profile.hasPin) throw new PlainError(`The profile ${profile.name} requires a PIN.`);
   return {
     ...session,
     profileId: profile.id,
@@ -856,7 +851,7 @@ export async function authenticate(serverUrl: string, username: string, password
     headers: { Accept: "application/json", "Content-Type": "application/json" },
     body: JSON.stringify({ username, password })
   });
-  if (!response.ok) throw new Error(`${response.status} ${response.statusText}`);
+  if (!response.ok) throw await responseError("/auth/login", response, { 401: "Wrong username or password.", 403: "This account isn't allowed to sign in here." }[response.status]);
   return sessionFromAuth(serverUrl, await response.json() as NativeAuth, username);
 }
 
@@ -877,7 +872,7 @@ function sessionFromAuth(serverUrl: string, data: NativeAuth, username: string):
 /** Public `GET /api/v2/system/setup`: true on a fresh server with no accounts yet. */
 export async function getSetupStatus(serverUrl: string): Promise<boolean> {
   const response = await fetch(apiUrl(serverUrl, "/system/setup", "v2"), { headers: { Accept: "application/json" } });
-  if (!response.ok) throw new Error(`Could not reach server: ${response.status} ${response.statusText}`);
+  if (!response.ok) throw await responseError("/system/setup", response);
   const data = await response.json() as { needs_setup?: boolean };
   return data.needs_setup === true;
 }
@@ -905,36 +900,24 @@ export async function isJellyfinAddress(serverUrl: string): Promise<boolean> {
   }
 }
 
-/** Message from a failed account-creation response (setup or sign-up), or "" when it carries none. */
-async function accountErrorMessage(response: Response): Promise<string> {
-  const body = await response.text().catch(() => "");
-  try {
-    // Silo's v2 errors are problem documents: the reason is in `detail` (e.g. 422 "Invalid invite code").
-    const parsed = JSON.parse(body) as { message?: string; error?: string | { message?: string }; detail?: string; errors?: Array<{ detail?: string }> };
-    return (parsed.message ?? (typeof parsed.error === "string" ? parsed.error : parsed.error?.message) ?? parsed.detail ?? parsed.errors?.[0]?.detail ?? "").trim();
-  } catch {
-    return body.trim();
-  }
-}
-
 /**
  * First-run `POST /api/v2/auth/setup` (201): creates the admin account and
  * signs in (Android TvSetupViewModel). Single attempt, never retried.
  */
 export async function setupServer(serverUrl: string, username: string, email: string, password: string): Promise<Session> {
-  const response = await fetch(apiUrl(serverUrl, "/auth/setup", "v2"), {
+  const response = await serverFetch(serverUrl, apiUrl(serverUrl, "/auth/setup", "v2"), {
     method: "POST",
     headers: { Accept: "application/json", "Content-Type": "application/json" },
     body: JSON.stringify({ username, email, password })
   });
-  if (response.status !== 201) throw new Error(await accountErrorMessage(response) || "Setup failed");
+  if (response.status !== 201) throw await responseError("/auth/setup", response);
   return sessionFromAuth(serverUrl, await response.json() as NativeAuth, username);
 }
 
 /** Public `GET /api/v2/auth/signup`: true when the server accepts invite-code sign-ups. */
 export async function getSignupStatus(serverUrl: string): Promise<boolean> {
   const response = await fetch(apiUrl(serverUrl, "/auth/signup", "v2"), { headers: { Accept: "application/json" } });
-  if (!response.ok) throw new Error(`Could not reach server: ${response.status} ${response.statusText}`);
+  if (!response.ok) throw await responseError("/auth/signup", response);
   const data = await response.json() as { enabled?: boolean };
   return data.enabled === true;
 }
@@ -944,15 +927,15 @@ export async function getSignupStatus(serverUrl: string): Promise<boolean> {
  * Single attempt, never retried. Error wording follows Android TvSignupViewModel.
  */
 export async function signUp(serverUrl: string, username: string, email: string, password: string, inviteCode: string): Promise<Session> {
-  const response = await fetch(apiUrl(serverUrl, "/auth/signup", "v2"), {
+  const response = await serverFetch(serverUrl, apiUrl(serverUrl, "/auth/signup", "v2"), {
     method: "POST",
     headers: { Accept: "application/json", "Content-Type": "application/json" },
     body: JSON.stringify({ username, email, password, invite_code: inviteCode })
   });
   if (response.status !== 201) {
-    if (response.status === 409) throw new Error("Username or email already in use");
-    if (response.status === 403) throw new Error("Invalid invite code");
-    throw new Error(await accountErrorMessage(response) || "Signup failed");
+    if (response.status === 409) throw new PlainError("Username or email already in use");
+    if (response.status === 403) throw new PlainError("Invalid invite code");
+    throw await responseError("/auth/signup", response);
   }
   return sessionFromAuth(serverUrl, await response.json() as NativeAuth, username);
 }
@@ -1034,6 +1017,15 @@ export function shuffled<T>(items: T[], random = Math.random): T[] {
   return copy;
 }
 
+/**
+ * With no rows to show, a page is empty only if every read said so: one that failed makes it a
+ * failed load, never "nothing here yet" (#435).
+ */
+function throwIfFailed(results: PromiseSettledResult<unknown>[]) {
+  const failed = results.find((result): result is PromiseRejectedResult => result.status === "rejected");
+  if (failed) throw failed.reason;
+}
+
 export async function getHomeRails(session: Session): Promise<HomeRail[]> {
   const [layout, artwork] = await Promise.all([
     requestV2<NativeHomeLayout>(session, "/home/layout"),
@@ -1042,7 +1034,7 @@ export async function getHomeRails(session: Session): Promise<HomeRail[]> {
   const sections = layout.sections ?? [];
   const cardArtwork = await wideCardArtworkQuery(session);
 
-  const results = await Promise.allSettled(
+  const sectionResults = Promise.allSettled(
     sections.map((section) =>
       requestV2<NativeHomeSectionResponse>(
         session,
@@ -1051,8 +1043,9 @@ export async function getHomeRails(session: Session): Promise<HomeRail[]> {
     )
   );
   // Wide rails draw 410px cards but share a URL sized for the 1230px hero: ask for a second,
-  // card-sized copy so each card decodes a fraction of the pixels. Best effort.
-  const cardResults = await Promise.allSettled(
+  // card-sized copy so each card decodes a fraction of the pixels. Best effort. Asked for with the
+  // rows, not after them, because Home waits for both (#424).
+  const cardSectionResults = Promise.allSettled(
     sections.map((section) => cardArtwork && isWideSection(section)
       ? requestV2<NativeHomeSectionResponse>(
         session,
@@ -1060,16 +1053,10 @@ export async function getHomeRails(session: Session): Promise<HomeRail[]> {
       )
       : Promise.resolve<NativeHomeSectionResponse | null>(null))
   );
+  const results = await sectionResults;
+  const cardResults = await cardSectionResults;
 
-  const failed = results.filter((result) => result.status === "rejected");
-  if (sections.length > 0 && failed.length === sections.length) {
-    const first = failed[0] as PromiseRejectedResult;
-    throw first.reason instanceof Error
-      ? first.reason
-      : new Error("Silo could not load the profile home sections.");
-  }
-
-  return sections.map((section, index) => {
+  const rails = sections.map((section, index) => {
     const result = results[index];
     const cards = result.status === "fulfilled" ? sectionCards(result.value) : [];
     const cardResult = cardResults[index];
@@ -1090,6 +1077,8 @@ export async function getHomeRails(session: Session): Promise<HomeRail[]> {
       items: inLibrary(cards.map((item) => small.has(item.Id) ? { ...item, CardBackdropUrl: small.get(item.Id) } : item), section.library_id)
     };
   }).filter((rail) => rail.items.length > 0);
+  if (!rails.length) throwIfFailed(results);
+  return rails;
 }
 
 /**
@@ -1255,12 +1244,8 @@ export async function removeFailedRequest(session: Session, requestId: string): 
     await requestApi<void>(session, `/requests/${encodeURIComponent(requestId)}`, { method: "DELETE" }, "v2");
     return "removed";
   } catch (cause) {
-    // requestApi's errors read "<path>: <status> <text>". Only this DELETE's own answer counts:
-    // a failed token refresh on the way reads "/auth/refresh: 404 …" and is not a removal.
-    const path = `/requests/${encodeURIComponent(requestId)}: `;
-    const status = cause instanceof Error && cause.message.startsWith(path) ? /^(\d{3}) /.exec(cause.message.slice(path.length))?.[1] : undefined;
-    if (status === "404") return "removed";
-    if (status === "409") return "conflict";
+    if (answeredWith(cause, 404)) return "removed";
+    if (answeredWith(cause, 409)) return "conflict";
     throw cause;
   }
 }
@@ -1382,7 +1367,7 @@ export async function getLibraryRails(session: Session, library: SiloLibrary): P
     )
   ));
 
-  return sections.map((section, index) => {
+  const rails = sections.map((section, index) => {
     const result = results[index];
     const items = result.status === "fulfilled" ? sectionCards(result.value) : [];
     return {
@@ -1394,14 +1379,16 @@ export async function getLibraryRails(session: Session, library: SiloLibrary): P
       items: inLibrary(items, library.id)
     };
   }).filter((rail) => rail.items.length > 0);
+  if (!rails.length) throwIfFailed(results);
+  return rails;
 }
 
 export async function getLibrariesRails(session: Session, libraries: SiloLibrary[]): Promise<HomeRail[]> {
   const results = await Promise.allSettled(libraries.map((library) => getLibraryRails(session, library)));
-  // One library failing leaves the others' rows. All of them failing is a failed load, not an empty one.
-  const failed = results.find((result): result is PromiseRejectedResult => result.status === "rejected");
-  if (failed && results.every(result => result.status === "rejected")) throw failed.reason;
-  return results.flatMap((result) => result.status === "fulfilled" ? result.value : []);
+  // One library failing leaves the others' rows.
+  const rails = results.flatMap((result) => result.status === "fulfilled" ? result.value : []);
+  if (!rails.length) throwIfFailed(results);
+  return rails;
 }
 
 export async function getCollections(session: Session): Promise<SiloCollection[]> {
@@ -1781,7 +1768,7 @@ async function personalItemExists(session: Session, kind: "favorites" | "watchli
     await requestV2<unknown>(session, `/${kind}/${encodeURIComponent(contentId)}`);
     return true;
   } catch (error) {
-    if (error instanceof Error && error.message.startsWith(`/${kind}/${encodeURIComponent(contentId)}: 404 `)) return false;
+    if (answeredWith(error, 404)) return false;
     throw error;
   }
 }
@@ -1893,7 +1880,7 @@ export function parseItemCollections(response: { items?: NativeSectionCollection
 export async function getBoxSet(session: Session, boxSetId: string, libraryId: string): Promise<SiloBoxSet> {
   const response = await requestV2<NativeBoxSet>(session, `/catalog/box-sets/${encodeURIComponent(boxSetId)}?library_id=${encodeURIComponent(libraryId)}`);
   const boxSet = toBoxSet(response);
-  if (!boxSet) throw new Error("This box set isn't available.");
+  if (!boxSet) throw new PlainError("This box set isn't available.");
   return boxSet;
 }
 
@@ -2094,7 +2081,7 @@ export async function getUnavailableEpisodesCapability(session: Session): Promis
     const capability = await requestV2<{ state?: string; allowed?: boolean }>(session, "/capabilities/unavailable-episodes");
     return capability.state === "available" && capability.allowed !== false;
   } catch (reason) {
-    if (reason instanceof Error && / 404 /.test(reason.message)) return false;
+    if (answeredWith(reason, 404)) return false;
     throw reason;
   }
 }

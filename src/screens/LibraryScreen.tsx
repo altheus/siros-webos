@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { getCatalogFilterOptions, getLibraryItemsPage, getRatingsCapability, getShuffleCapability, imageUrl, libraryHasItems } from "../api/silo";
+import { errorText } from "../api/errors";
 import type { CatalogFilterOptions, CatalogQueryGroup, CatalogScope } from "../api/silo";
 import { MediaCard } from "../components/MediaCard";
 import { browsePrefsKey, readBrowsePrefs, readPreserve, writeBrowsePrefs, writePreserve } from "../core/browsePrefs";
@@ -9,6 +10,8 @@ import type { BrowseSortKey, BrowseSortOption } from "./LibraryBrowsePanels";
 import { attemptFirstContentFocus, focusFirstContentCard, focusNavigationTarget } from "../navigation/spatial";
 import type { Session, SiloItem, SiloLibrary } from "../types";
 import { LoadingState } from "../components/LoadingState";
+import { LoadError } from "../components/LoadError";
+import { TvButton } from "../components/TvButton";
 import { isTvDevice } from "../core/artwork";
 import { applyGridPaintWindow } from "../navigation/gridWindow";
 import { SORT_FIELDS, sortDirectionLabel, sortOptions, sortRelevance } from "../core/catalogSort";
@@ -222,6 +225,8 @@ export function LibraryScreen({
   const [browseItems, setBrowseItems] = useState<SiloItem[]>([]);
   const [browseCursors, setBrowseCursors] = useState<Record<string, string | null>>({});
   const [error, setError] = useState("");
+  /** Why there is nothing to show; `error` is a later page failing under titles already here. */
+  const [loadError, setLoadError] = useState<unknown>(null);
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
   const [initialPrefs] = useState(() => persistsPrefs ? restoreBrowsePrefs(
@@ -262,7 +267,6 @@ export function LibraryScreen({
   const mountedRef = useRef("");
   const [selectedLibraryIds, setSelectedLibraryIds] = useState<number[]>(libraries.map(library => library.id));
   const resultsRef = useRef<HTMLDivElement>(null);
-  const retryRef = useRef<HTMLButtonElement>(null);
   const activeLibraries = selectableLibraries ? libraries.filter(library => selectedLibraryIds.includes(library.id)) : libraries;
   const accepts = (item: SiloItem) => !itemTypes?.length || itemTypes.includes(item.Type ?? "");
   const [shownRatingSources, setShownRatingSources] = useState<ReadonlySet<string> | null>(null);
@@ -387,10 +391,11 @@ export function LibraryScreen({
       })
       .catch(cause => {
         if (alive) setFilterOptionsLoaded(true);
-        if (alive) setFilterOptionsError(cause instanceof Error ? cause.message : "Could not load catalog filter options.");
+        if (alive) setFilterOptionsError(errorText(cause, "Couldn't load catalog filter options."));
       });
     return () => { alive = false; };
-  }, [browseLibraryKey, session, catalogScope]);
+    // reloadNonce: Try Again on the library asks for the filters again too.
+  }, [browseLibraryKey, session, catalogScope, reloadNonce]);
 
   useEffect(() => {
     let alive = true;
@@ -421,6 +426,7 @@ export function LibraryScreen({
         browseCursorsRef.current = cursors;
         setBrowseItems(items);
         setBrowseCursors(cursors);
+        setLoadError(null);
         if (items.length || Object.values(cursors).some(Boolean)) {
           setLibraryEmpty(false);
         } else if (!requestGroups.length && !namePrefix) {
@@ -431,7 +437,7 @@ export function LibraryScreen({
           });
         }
       })
-      .catch((err) => { if (alive) { setError(err instanceof Error ? err.message : "Library failed"); pendingLetterFocusRef.current = false; } })
+      .catch((err) => { if (alive) { setLoadError(err); pendingLetterFocusRef.current = false; } })
       .finally(() => alive && setLoading(false));
     return () => { alive = false; };
   }, [session, browseLibraryKey, browseTypeKey, itemTypesKey, sort, order, filterGroupsKey, matchAll, namePrefix, reloadNonce]);
@@ -486,7 +492,8 @@ export function LibraryScreen({
     } catch (err) {
       if (currentBrowseRequest.current === browseRequestKey) {
         failedBrowsePage.current = true;
-        setError(err instanceof Error ? err.message : "Could not load more library items");
+        if (browseItemsRef.current.length) setError(errorText(err, "Couldn't load more titles."));
+        else setLoadError(err);
       }
     } finally {
       loadingMoreRef.current = false;
@@ -508,7 +515,7 @@ export function LibraryScreen({
   }, [browseItems, visibleItems, loadingMore, hasMoreBrowseItems]);
 
   useEffect(() => {
-    if (!pendingLetterFocusRef.current || loading || error) return;
+    if (!pendingLetterFocusRef.current || loading || loadError) return;
     if (!browseItems.length) {
       pendingLetterFocusRef.current = false;
       return;
@@ -516,7 +523,7 @@ export function LibraryScreen({
     if (returnTargetRef.current) return;
     pendingLetterFocusRef.current = false;
     focusFirstContentCard();
-  }, [browseItems, loading, error]);
+  }, [browseItems, loading, loadError]);
 
   useEffect(() => {
     const onBack = (event: Event) => {
@@ -623,7 +630,7 @@ export function LibraryScreen({
     try {
       await onShuffle(shuffleTarget.kind, shuffleTarget.id);
     } catch (cause) {
-      setShuffleError(cause instanceof Error ? cause.message : "Could not start shuffle playback.");
+      setShuffleError(errorText(cause, "Couldn't start shuffle playback."));
     }
   }
 
@@ -632,13 +639,6 @@ export function LibraryScreen({
     setMatchAll(true);
     setNamePrefix(null);
   }
-
-  useEffect(() => {
-    if (!loading && error && !browseItems.length) {
-      const frame = requestAnimationFrame(() => retryRef.current?.focus({ preventScroll: true }));
-      return () => cancelAnimationFrame(frame);
-    }
-  }, [loading, error, browseItems.length]);
 
   const closeBrowsePanel = useCallback(() => {
     const closingPanel = openPanel;
@@ -726,7 +726,7 @@ export function LibraryScreen({
                 <span className="browse-item-count">{visibleItems.length === 1 ? "1 item" : `${visibleItems.length} items`}</span>
               ) : null}
             </div>}
-            {filterOptionsError ? <div className="error">{filterOptionsError}</div> : null}
+            {filterOptionsError && !loadError ? <div className="error">{filterOptionsError}</div> : null}
             {shuffleError ? <div className="error">{shuffleError}</div> : null}
             {genreRow ? (
               <div className="library-genres">
@@ -771,21 +771,11 @@ export function LibraryScreen({
             ) : null}
           </div>
           {error && browseItems.length ? <div className="error">{error}</div> : null}
-          {loading ? <LoadingState label="Loading" /> : !browseItems.length && error ? (
-            <div className="screen-state browse-error-state">
-              <div>{error}</div>
-              <div className="browse-error-actions">
-                <button ref={retryRef} type="button" data-tv-focusable="true" className="browse-dropdown-trigger" onClick={() => setReloadNonce(nonce => nonce + 1)}>
-                  <span>Retry</span>
-                </button>
-                {catalogGroups.length || !matchAll || namePrefix ? (
-                  <button type="button" data-tv-focusable="true" className="browse-dropdown-trigger" onClick={clearFilters}>
-                    <span>Clear filters</span>
-                  </button>
-                ) : null}
-              </div>
-            </div>
-          ) : (
+          {loadError ? (
+            <LoadError title="Couldn't load this library" cause={loadError} busy={loading || loadingMore} onRetry={() => setReloadNonce(nonce => nonce + 1)}>
+              {catalogGroups.length || !matchAll || namePrefix ? <TvButton type="button" className="secondary" onClick={clearFilters}>Clear filters</TvButton> : null}
+            </LoadError>
+          ) : loading ? <LoadingState label="Loading" /> : (
             <>
               {visibleItems.length ? (
                 <div className="library-grid">

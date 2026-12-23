@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { classifyPlaybackFailure } from "./playbackFailure";
+import { classifyPlaybackFailure, recoveryStep } from "./playbackFailure";
 
 describe("classifyPlaybackFailure", () => {
   it("treats media errors 3 and 4 as decoder failures", () => {
@@ -21,5 +21,20 @@ describe("classifyPlaybackFailure", () => {
   it("falls back to player_failure", () => {
     expect(classifyPlaybackFailure({ hlsDetails: "internalException" }).classification).toBe("player_failure");
     expect(classifyPlaybackFailure({}).classification).toBe("player_failure");
+  });
+});
+
+describe("recoveryStep", () => {
+  it("leaves direct play once, then ends even if Silo keeps sending the file", () => {
+    expect(recoveryStep({ direct: true, directGivenUp: false, attempt: 1, dolby: false })).toBe("without_direct");
+    expect(recoveryStep({ direct: true, directGivenUp: true, attempt: 1, dolby: false })).toBe("replan");
+    expect(recoveryStep({ direct: true, directGivenUp: true, attempt: 2, dolby: false })).toBe("give_up");
+  });
+
+  it("tries a converted stream again once, and once more without Dolby", () => {
+    expect(recoveryStep({ direct: false, directGivenUp: false, attempt: 1, dolby: false })).toBe("replan");
+    expect(recoveryStep({ direct: false, directGivenUp: false, attempt: 2, dolby: false })).toBe("give_up");
+    expect(recoveryStep({ direct: false, directGivenUp: false, attempt: 2, dolby: true })).toBe("without_dolby");
+    expect(recoveryStep({ direct: false, directGivenUp: false, attempt: 3, dolby: true })).toBe("give_up");
   });
 });

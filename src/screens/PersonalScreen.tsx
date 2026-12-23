@@ -6,6 +6,7 @@ import { forgetPlace, rememberedPlace, rememberPlace, type CardPlace } from "../
 import { useGridEntryFocus } from "../navigation/entryFocus";
 import type { Session, SiloItem } from "../types";
 import { LoadingState } from "../components/LoadingState";
+import { LoadError } from "../components/LoadError";
 
 type PersonalSort = "added" | "title" | "movies" | "series";
 type PersonalFilter = "all" | "movies" | "series" | "episodes" | "unwatched" | "in-progress" | "watched";
@@ -37,7 +38,8 @@ export function PersonalScreen({
   const [returned] = useState(() => rememberedPlace<PersonalPlace>(session, kind));
   const [items, setItems] = useState<SiloItem[]>([]);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
+  const [error, setError] = useState<unknown>(null);
+  const [attempt, setAttempt] = useState(0);
   const [sort, setSort] = useState<PersonalSort>(returned?.sort ?? "added");
   const [filter, setFilter] = useState<PersonalFilter>(returned?.filter ?? "all");
   const [openDropdown, setOpenDropdown] = useState<"sort" | "filter" | null>(null);
@@ -60,16 +62,15 @@ export function PersonalScreen({
   useEffect(() => {
     let alive = true;
     setLoading(true);
-    setError("");
     (kind === "favorites" ? getFavorites(session) : getWatchlist(session))
-      .then((next) => { if (alive) setItems(next); })
-      .catch((err) => { if (alive) setError(err instanceof Error ? err.message : `Could not load ${title}`); })
+      .then((next) => { if (alive) { setItems(next); setError(null); } })
+      .catch((err) => { if (alive) setError(err); })
       .finally(() => { if (alive) setLoading(false); });
     return () => { alive = false; };
-  }, [session, kind]);
+  }, [session, kind, attempt]);
 
   const cardIds = useMemo(() => filteredItems.map(item => item.Id), [filteredItems]);
-  useGridEntryFocus(loading, cardIds, returned, () => forgetPlace(kind));
+  useGridEntryFocus(loading || Boolean(error), cardIds, returned, () => forgetPlace(kind));
 
   return (
     <main className="content-screen personal-screen">
@@ -110,8 +111,9 @@ export function PersonalScreen({
           onSelect={value => { setFilter(value); setOpenDropdown(null); }}
         />
       </div>
-      {error ? <div className="error">{error}</div> : null}
-      {loading ? <LoadingState label="Loading" /> : items.length ? (
+      {error ? (
+        <LoadError title={`Couldn't load your ${title.toLowerCase()}`} cause={error} busy={loading} placesFocus onRetry={() => setAttempt(value => value + 1)} />
+      ) : loading ? <LoadingState label="Loading" /> : items.length ? (
         <div className="library-grid">
           {filteredItems.map((item, index) => (
             <MediaCard key={item.Id} session={session} item={item} image={imageUrl(session, item)} onOpen={() => { rememberPlace<PersonalPlace>(session, kind, { id: item.Id, index, sort, filter }); onOpen(item); }} />

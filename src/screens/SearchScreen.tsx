@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { imageUrl, searchBoxSets, searchItems } from "../api/silo";
+import { holdBlipReload } from "../api/connection";
+import { LoadError } from "../components/LoadError";
 import { MediaCard } from "../components/MediaCard";
 import { SEARCH_SETTLED_MS, forgetRecentSearches, recentSearches, rememberSearch, removeRecentSearch } from "../core/recentSearches";
 import { forgetPlace, rememberedPlace, rememberPlace } from "../core/returnPlace";
@@ -28,7 +30,8 @@ export function SearchScreen({
   // The results shown on return are the ones already fetched; only a changed query searches again.
   const skipSearch = useRef(returned !== null);
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState("");
+  const [error, setError] = useState<unknown>(null);
+  const [attempt, setAttempt] = useState(0);
   // This profile's recent searches (#456), listed while the field is empty.
   const [recent, setRecent] = useState(() => recentSearches(session));
   /** What a pause has added while this search was being typed; the finished search replaces it. */
@@ -63,6 +66,12 @@ export function SearchScreen({
     const card = document.querySelector<HTMLElement>(".search-screen .library-grid .media-card");
     if (card && document.activeElement === clearButton.current) focusNavigationTarget(card);
   }, [items, loading, query]);
+
+  // The chosen search failed: nobody is typing, so focus goes on from Clear to Try Again.
+  useEffect(() => {
+    if (!error || !chosen.current || document.activeElement !== clearButton.current) return;
+    document.querySelector<HTMLElement>(".search-screen .load-error button")?.focus({ preventScroll: true });
+  }, [error]);
 
   /** Clear and Remove go away under the focus: it moves to the next Remove, else to the field. */
   function removeRecent(text: string, index: number) {
@@ -100,6 +109,9 @@ export function SearchScreen({
     field.current?.focus({ preventScroll: true });
   }
 
+  // A failed search tries again here (LoadError). Loading the screen again would lose what was typed.
+  useEffect(() => holdBlipReload(), []);
+
   useEffect(() => {
     if (!returned) return;
     const frame = requestAnimationFrame(() => {
@@ -120,22 +132,21 @@ export function SearchScreen({
     if (!trimmed) {
       setItems([]);
       setLoading(false);
-      setError("");
+      setError(null);
       return () => { alive = false; };
     }
 
     const timer = window.setTimeout(async () => {
       setLoading(true);
-      setError("");
       try {
         // Box sets come first (#171, Android TV #646). Asked for beside the titles; if they take
         // more than 1.5 s once the titles are in, this search shows none rather than wait.
         const boxSets = searchBoxSets(session, trimmed);
         const results = await searchItems(session, trimmed);
         const sets = await Promise.race([boxSets, new Promise<SiloItem[]>(resolve => window.setTimeout(() => resolve([]), 1500))]);
-        if (alive) { resultsQuery.current = trimmed; setItems([...sets, ...results]); }
+        if (alive) { resultsQuery.current = trimmed; setItems([...sets, ...results]); setError(null); }
       } catch (cause) {
-        if (alive) setError(cause instanceof Error ? cause.message : "Search failed.");
+        if (alive) setError(cause);
       } finally {
         if (alive) setLoading(false);
       }
@@ -145,7 +156,7 @@ export function SearchScreen({
       alive = false;
       window.clearTimeout(timer);
     };
-  }, [query, session]);
+  }, [query, session, attempt]);
 
   return (
     <main className="content-screen search-screen">
@@ -177,8 +188,9 @@ export function SearchScreen({
           </button>
         ) : null}
       </div>
-      {loading ? <div className="screen-state compact-state">Searching…</div> : null}
-      {error ? <div className="error">{error}</div> : null}
+      {error ? (
+        <LoadError title="Couldn't search" cause={error} busy={loading} onRetry={() => setAttempt(value => value + 1)} />
+      ) : loading ? <div className="screen-state compact-state">Searching…</div> : null}
       {!query.trim() && !recent.length ? <p className="search-hint">Start typing to see matching titles.</p> : null}
       {!query.trim() && recent.length ? (
         <section className="search-recent" aria-label="Recent searches" onKeyDown={moveInRecent}>
@@ -201,7 +213,7 @@ export function SearchScreen({
           <p>Try a different title, series, episode, or person.</p>
         </div>
       ) : null}
-      {items.length ? <div className="library-grid">
+      {items.length && !error ? <div className="library-grid">
         {items.map((item, index) => (
           <MediaCard
             key={item.Id}

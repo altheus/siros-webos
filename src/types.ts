@@ -46,6 +46,11 @@ export type SiloItem = {
   DateAdded?: string;
   ReleaseDate?: string;
   AirDate?: string;
+  /** A series' broadcast time (HH:MM) and its network's IANA time zone, on item detail (#455). */
+  AirTime?: string;
+  AirTimezone?: string;
+  /** The next airing the server announces for the title, where it sends one (#455). */
+  UpcomingEvent?: { AirDate: string; AirTime?: string };
   /** "air_date" when the series labels its episodes by air date (#231); see core/episodeLabel. */
   EpisodeLabels?: string;
   /** The library the title is being viewed in (#230): set by library pages and by Home rows the
