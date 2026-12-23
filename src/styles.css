@@ -1423,6 +1423,8 @@ textarea:hover:not(:focus) {
 }
 .player-chrome.visible { opacity: 1; }
 .player-chrome.visible * { pointer-events: auto; }
+/* The gradient is part of the picture: a click on it plays or pauses (#437). The block over it stays dead. */
+.player-chrome.visible .player-scrim { pointer-events: none; }
 
 /* Bottom scrim + overlay column (TvPlayerIdleOverlay): 270dp gradient, then
    eyebrow / title / scrubber / transport at the 48dp side + 26dp bottom insets. */
@@ -1779,7 +1781,7 @@ textarea:hover:not(:focus) {
 }
 .skip-pill-capsule:focus .skip-pill-fill { background: rgba(255,255,255,.40); }
 .skip-pill-capsule span { position: relative; }
-.skip-pill-caption { margin: 0 24px 12px 0; color: rgba(255,255,255,.7); font-size: 24.08px; font-weight: 500; }
+.skip-pill-caption { pointer-events: auto; margin: 0 24px 12px 0; color: rgba(255,255,255,.7); font-size: 24.08px; font-weight: 500; }
 /* Watch Party quality offer (Android TV): bottom left, opposite the skip pill; OK takes it, Back dismisses it. */
 .party-quality-offer {
   position: absolute;
@@ -1792,7 +1794,6 @@ textarea:hover:not(:focus) {
   color: #FFFFFF;
   font-size: 24.08px;
   font-weight: 500;
-  pointer-events: none;
 }
 
 /* TvSkipSeekIndicator / TvHoldSeekIndicator at 2x geometry, 1.72x text. */

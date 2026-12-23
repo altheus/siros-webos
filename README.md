@@ -83,8 +83,8 @@ Hopper is an independent, community-built client. It is not affiliated with or e
 
 **Built for the TV**
 - Phone remote: the Silo phone app on the same network finds the TV and controls what's playing (play, pause, seek, audio and subtitles, quality, mute, next episode), and can start a title on the TV. A title started from a phone on another profile plays as that profile, once the phone approves it, and the TV shows "Playing as <profile> · From <phone>". If another profile's title is playing, the phone asks before replacing it. The TV has to be showing Hopper, with a profile open. The first time a phone connects, the TV asks whether to allow it; Settings → Account & Server lists the allowed phones, and you can forget one there.
-- Every screen works with arrows, OK and Back on the LG remote, and the remote's media keys control playback.
-- The Magic Remote pointer works too: point at a control to select it, use the arrows at the ends of a row to see more of it, scroll with the wheel, and click the timeline to seek.
+- Every screen works with arrows, OK and Back on the LG remote, and the remote's media keys control playback. While a video plays, Back hides the player's controls first, then leaves.
+- The Magic Remote pointer works too: point at a control to select it, use the arrows at the ends of a row to see more of it, scroll with the wheel, click the timeline to seek, and click the picture (or an album or book cover) to play or pause.
 - Press Home during a video and Hopper stops it with its position saved; when you come back you're on its page, ready to resume.
 - Text sized to be read from the sofa: at least 20 px at the default size, as LG recommends, with larger descriptions. A larger text size chosen in the profile's appearance settings on the server is followed.
 - An animated startup splash, and performance tuning for older webOS TVs.
