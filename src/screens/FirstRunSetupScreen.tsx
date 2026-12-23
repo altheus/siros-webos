@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { setupServer } from "../api/silo";
+import { refusalText } from "../api/errors";
 import { TvButton } from "../components/TvButton";
 import type { Session } from "../types";
 
@@ -40,7 +41,7 @@ export function FirstRunSetupScreen({ serverUrl, onComplete, onChangeServer }: {
     try {
       onComplete(await setupServer(serverUrl, username, email, password));
     } catch (cause) {
-      setError(cause instanceof TypeError ? "Network error. Please check your connection." : cause instanceof Error ? cause.message : "Setup failed");
+      setError(refusalText(cause, "Couldn't set up the server."));
       setBusy(false);
     }
   }
@@ -82,7 +83,7 @@ export function FirstRunSetupScreen({ serverUrl, onComplete, onChangeServer }: {
         <small className="profile-form-caption">It runs the server. Add more accounts later from the web admin.</small>
 
         <div className="pair-actions">
-          <TvButton onClick={() => void submit()} disabled={busy}>
+          <TvButton onClick={() => void submit()} aria-disabled={busy}>
             {busy ? "Creating account…" : "Create account"}
           </TvButton>
           <TvButton className="secondary" onClick={onChangeServer}>

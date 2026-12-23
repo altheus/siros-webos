@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { searchCatalogFacet } from "../api/silo";
+import { errorText } from "../api/errors";
 import type { CatalogFilterOptions, CatalogScope } from "../api/silo";
 import type { Session } from "../types";
 import { sortDirectionLabel } from "../core/catalogSort";
@@ -150,7 +151,7 @@ export function LibraryBrowsePanels({
         setFacetMatches(result.matches);
         setFacetHasMore(result.hasMore);
       }).catch(cause => {
-        if (alive) setFacetSearchError(cause instanceof Error ? cause.message : "Could not search filter values.");
+        if (alive) setFacetSearchError(errorText(cause, "Couldn't search filter values."));
       }).finally(() => {
         if (alive) setFacetSearching(false);
       });

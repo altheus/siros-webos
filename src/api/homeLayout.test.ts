@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { RowOverride } from "../core/homeSections";
 import type { Session } from "../types";
+import { apiError } from "./errors";
 
 /** A server's Home rows and the profile's overrides, answering as Silo does. */
 const server = {
@@ -22,7 +23,7 @@ const server = {
 vi.mock("./silo", () => ({
   requestV2: async (_session: Session, path: string, init?: RequestInit) => {
     server.paths.push(`${init?.method ?? "GET"} ${path}`);
-    if (!server.routes) throw new Error(`${path}: 404 Not Found`);
+    if (!server.routes) throw apiError(path, 404);
     if (path.startsWith("/profile/sections/flags")) return { scoped_override_replace: server.scoped };
     if (path.startsWith("/profile/sections/settings")) return { items: server.rows() };
     if (init?.method !== "PUT") return { items: server.overrides.map(entry => ({ ...entry, created_at: "2026-01-01T00:00:00Z", updated_at: null })) };
@@ -105,7 +106,7 @@ describe("a library's Recommended rows (#396)", () => {
 
   it("doesn't take a missing library for a server that can't keep layouts", async () => {
     server.routes = false;
-    await expect(loadHomeLayout(session, 7)).rejects.toThrow("404");
+    await expect(loadHomeLayout(session, 7)).rejects.toMatchObject({ status: 404 });
     server.routes = true;
     expect(await loadHomeLayout(session)).not.toBeNull();
   });

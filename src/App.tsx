@@ -1,4 +1,5 @@
 import { getEffectiveSettings } from "./api/settings";
+import { errorText, mayPass, PlainError } from "./api/errors";
 import { showAppNotice } from "./core/appNotice";
 import { hydrateTitleArt } from "./core/titleArt";
 import { hydrateAdvisoryAge } from "./core/advisoryAge";
@@ -23,7 +24,8 @@ import { AudiobookGroupsScreen, groupSubtitle } from "./screens/AudiobookGroupsS
 import type { GroupKind } from "./screens/AudiobookGroupsScreen";
 import { LibraryRecommendationsScreen } from "./screens/LibraryRecommendationsScreen";
 import { nextInChain, pageBehind } from "./navigation/similarChain";
-import { forgetPlaces, type CardPlace } from "./core/returnPlace";
+import type { FilmographyPlace } from "./core/personPage";
+import { forgetPlaces } from "./core/returnPlace";
 import { clearBackgrounded, markBackgrounded, requiresSelectionAfterBackground, requiresSelectionAtLaunch } from "./core/profileLaunch";
 import { ProfileSelectionScreen } from "./screens/ProfileSelectionScreen";
 import { PhoneSetupScreen } from "./screens/PhoneSetupScreen";
@@ -40,13 +42,14 @@ import { RowReturn } from "./navigation/rowReturn";
 import { CardPlayStarting } from "./components/CardPlayStarting";
 import { firstEpisodeOfSeason, nextEpisodeAfter } from "./core/episodeNavigation";
 import { publishRailsChanged } from "./core/watchState";
+import { leftForOnDeck, onDeckStart } from "./core/onDeckPick";
 import { loadCardOverlays } from "./core/cardOverlayStore";
 import { connectEventsSocket } from "./api/events";
 import { configureRemoteControl, startRemoteControl, type BorrowedPlayback } from "./control/hub";
 import type { LaunchIntent } from "./control/protocol";
 import { showRemoteNotice } from "./components/remoteNotice";
 import { scheduleBandwidthProbe } from "./core/bandwidthProbe";
-import { subscribeReload, subscribeSessionExpired, watchServer } from "./api/connection";
+import { holdBlipReload, subscribeReload, subscribeSessionExpired, takeMissedExpiry, watchServer } from "./api/connection";
 import { ConnectionLost } from "./components/ConnectionLost";
 import { PhoneApproval } from "./components/PhoneApproval";
 import type { Account, HomeRail, OpenOptions, RowPlace, ServerEntry, Session, SiloCollection, SiloItem, SiloLibrary, SiloProfile } from "./types";
@@ -102,6 +105,8 @@ function preloadScreens(signedIn: boolean) {
 
 /** How long after launch, or after signing in, the preload waits before it starts. */
 const PRELOAD_DELAY_MS = 4000;
+/** How soon the library list is asked for again after the server had trouble. */
+const LIBRARIES_RETRY_MS = 10_000;
 
 /** How long after a profile opens the server is asked whether it can pick something (#448): after Home and the preload. */
 const PICKS_CHECK_DELAY_MS = 6000;
@@ -117,13 +122,13 @@ type DetailRoute =
   /** A movie box set's page (#171); Back returns to `back`. */
   | { name: "boxset"; boxSetId: string; libraryId: string; title?: string; rowPlace?: RowPlace; back: DetailRoute }
   | { name: "series"; item: SiloItem; selectedEpisode?: SiloItem; castIndex?: number; rowPlace?: RowPlace; chainStart?: TitleRoute; back?: DetailRoute }
-  /** `place`: the title last opened from the filmography, which Back returns to. */
-  | { name: "person"; personId?: string; personName: string; place?: CardPlace; back: DetailRoute }
+  /** `place`: the title last opened from the filmography, as it was sorted and split, which Back returns to. */
+  | { name: "person"; personId?: string; personName: string; place?: FilmographyPlace; back: DetailRoute }
   /** Watch Party (#329): the hub, or the lobby of the party this TV is in. */
   | { name: "watch-party"; back: DetailRoute }
   /** Pick Something for Us (#448). Its answers and title are kept in core/pickForUs.ts. */
   | { name: "pick"; back: DetailRoute }
-  | { name: "player"; item: SiloItem; startPosition?: number; autoAdvanceCount?: number; choices?: PlaybackChoices; returnTo?: { series: SiloItem; selectedEpisode: SiloItem; chainStart?: TitleRoute; back?: DetailRoute }; back?: DetailRoute; shuffleId?: string; shuffleNext?: SiloItem; shuffleScope?: string; remoteLaunch?: number; borrowed?: BorrowedPlayback; party?: PartyPlayback };
+  | { name: "player"; item: SiloItem; startPosition?: number; resumeSaved?: boolean; autoAdvanceCount?: number; choices?: PlaybackChoices; returnTo?: { series: SiloItem; selectedEpisode: SiloItem; chainStart?: TitleRoute; back?: DetailRoute }; back?: DetailRoute; shuffleId?: string; shuffleNext?: SiloItem; shuffleScope?: string; remoteLaunch?: number; borrowed?: BorrowedPlayback; party?: PartyPlayback };
 
 /** A title's page. `chainStart`: the page a More Like This chain started from (#177). */
 type TitleRoute = Extract<DetailRoute, { name: "details" | "series" }>;
@@ -231,6 +236,7 @@ export default function App() {
   const [sectionBrowse, setSectionBrowse] = useState<SectionBrowseArgs | null>(null);
   const [libraries, setLibraries] = useState<SiloLibrary[]>([]);
   const [librariesLoaded, setLibrariesLoaded] = useState(false);
+  const [librariesAttempt, setLibrariesAttempt] = useState(0);
   const [requestsAvailable, setRequestsAvailable] = useState<boolean | undefined>();
   /** The profiles screen was opened from the profile menu's Add Profile (#176). */
   const [addingProfile, setAddingProfile] = useState(false);
@@ -261,16 +267,24 @@ export default function App() {
   useEffect(() => subscribeReload(() => setConnectionEpoch(epoch => epoch + 1)), []);
   // Android TvAppNavigation: when the server refuses the sign-in for good, go back to sign-in
   // for the same server and say why. The saved server stays.
-  useEffect(() => subscribeSessionExpired((serverUrl, userId) => {
-    const current = sessionRef.current;
-    // Another account on the server (#181) ending leaves this one signed in.
-    if (!current || current.serverUrl.trim().replace(/\/+$/, "") !== serverUrl || current.userId !== userId) return;
-    setSignedOutOf(serverRegistry.active()?.name ?? "the server");
-    setSession(null);
-    setNavigationRestored(false);
-    setRoute({ name: "main" });
-    setAuthRoute(signedOutEntry());
-  }), []);
+  useEffect(() => {
+    const onExpired = (serverUrl: string, userId: string) => {
+      const current = sessionRef.current;
+      // Another account on the server (#181) ending leaves this one signed in.
+      if (!current || current.serverUrl.trim().replace(/\/+$/, "") !== serverUrl || current.userId !== userId) return;
+      setSignedOutOf(serverRegistry.active()?.name ?? "the server");
+      setSession(null);
+      setNavigationRestored(false);
+      setRoute({ name: "main" });
+      setAuthRoute(signedOutEntry());
+    };
+    // Refused before the app was listening. If it was before the app read the saved sign-in too,
+    // the sign-in screen is already showing and only the reason is missing.
+    const missed = takeMissedExpiry();
+    if (missed && sessionRef.current) onExpired(missed.serverUrl, missed.userId);
+    else if (missed) setSignedOutOf(serverRegistry.active()?.name ?? "the server");
+    return subscribeSessionExpired(onExpired);
+  }, []);
 
   // The automatic speed test (core/bandwidthProbe), so playback starts at the right quality.
   useEffect(() => { if (session?.profileId) scheduleBandwidthProbe(session); }, [session?.serverUrl, session?.profileId]);
@@ -292,18 +306,18 @@ export default function App() {
   remoteLaunchRef.current = async (intent, borrowed) => {
     const current = sessionRef.current;
     const profileId = remoteProfileRef.current?.id;
-    if (!current?.profileId || profileId !== current.profileId) throw new Error("Choose a profile on the TV first.");
+    if (!current?.profileId || profileId !== current.profileId) throw new PlainError("Choose a profile on the TV first.");
     if (borrowed) {
       // The phone's own profile (#156): the title is read, and played, as that profile.
       const item = await getCatalogItem(borrowed.session, intent.contentId);
-      if (borrowed.session.temporary?.ended) throw new Error("The phone profile session ended. Try again.");
-      if (sessionRef.current?.serverUrl !== current.serverUrl || sessionRef.current?.userId !== current.userId) throw new Error("The TV signed out. Try again.");
+      if (borrowed.session.temporary?.ended) throw new PlainError("The phone profile session ended. Try again.");
+      if (sessionRef.current?.serverUrl !== current.serverUrl || sessionRef.current?.userId !== current.userId) throw new PlainError("The TV signed out. Try again.");
       setRoute({ name: "player", item, startPosition: intent.startPosition, choices: intent.choices, remoteLaunch: Date.now(), borrowed });
       return;
     }
     const item = await getCatalogItem(current, intent.contentId);
     // The profile changed (or the picker opened) while the title loaded: it was for the old one.
-    if (remoteProfileRef.current?.id !== profileId || sessionRef.current?.profileId !== profileId) throw new Error("The profile on the TV changed. Try again.");
+    if (remoteProfileRef.current?.id !== profileId || sessionRef.current?.profileId !== profileId) throw new PlainError("The profile on the TV changed. Try again.");
     const returnTo = item.Type === "Episode" && item.SeriesId
       ? { series: { Id: item.SeriesId, Name: item.SeriesName ?? "Series", Type: "Series" }, selectedEpisode: item }
       : undefined;
@@ -337,7 +351,7 @@ export default function App() {
         setProfileHydrated(true);
       })
       .catch((error) => {
-        if (alive) setProfileError(error instanceof Error ? error.message : "Could not select profile.");
+        if (alive) setProfileError(errorText(error, "Couldn't select profile."));
       });
     return () => { alive = false; };
   }, [session, profileHydrated, connectionEpoch]);
@@ -350,6 +364,8 @@ export default function App() {
       return;
     }
     let alive = true;
+    let again: number | undefined;
+    let release: (() => void) | undefined;
     getLibraries(session)
       .then((next) => {
         if (!alive) return;
@@ -360,9 +376,17 @@ export default function App() {
           if (matches.length === 0) setSection("home");
         }
       })
-      .catch((error) => { console.error("[Hopper] libraries", error); if (alive) setLibrariesLoaded(true); });
-    return () => { alive = false; };
-  }, [session, connectionEpoch]);
+      .catch((error) => {
+        console.error("[Hopper] libraries", error);
+        if (!alive) return;
+        setLibrariesLoaded(true);
+        // Without the list, Movies and Series are missing from the top menu: ask until it comes (#435).
+        if (!mayPass(error)) return;
+        release = holdBlipReload();
+        again = window.setTimeout(() => setLibrariesAttempt(attempt => attempt + 1), LIBRARIES_RETRY_MS);
+      });
+    return () => { alive = false; window.clearTimeout(again); release?.(); };
+  }, [session, connectionEpoch, librariesAttempt]);
 
   // Poster badges (#175): read once per server and profile; cards share the result.
   useEffect(() => {
@@ -783,6 +807,36 @@ export default function App() {
     setRoute({ name: "main" });
   }, []);
 
+  /**
+   * A phone's setup session ended (#181). One account signs in as from any other sign-in
+   * screen. Several end on Change Account with the first one open, so Back leads to its
+   * profile picker (Android's pairedSessionDestination).
+   */
+  function finishPhoneSetup(accounts: Session[]) {
+    const [first] = accounts;
+    if (accounts.length < 2) {
+      login(first);
+      return;
+    }
+    accounts.forEach(account => resumeHomeRails(account.serverUrl, account.userId));
+    setSectionBrowse(null);
+    setBrowseDetail(null);
+    setPersonalCollection(null);
+    setCollectionReturn(null);
+    setSelectedLibraryId(null);
+    accountsReturn.current = first;
+    viaAccounts.current = false;
+    launchSelectionRequired = true;
+    setSignedOutOf("");
+    setServerUrl(first.serverUrl);
+    setProfileHydrated(false);
+    setNavigationRestored(false);
+    setLibrariesLoaded(false);
+    setSection("home");
+    setRoute({ name: "main" });
+    setAuthRoute("change-account");
+  }
+
   function chooseServer(url: string) {
     const entry = serverRegistry.upsert(effectiveServerUrl(url));
     setServerUrl(entry.url);
@@ -963,9 +1017,9 @@ export default function App() {
     const run = ++cardPlayRun.current;
     setCardStarting(true);
     let target: Awaited<ReturnType<typeof resolveCardPlay>> = null;
-    let failed = false;
+    let failed = "";
     try { target = await resolveCardPlay(session, item); }
-    catch (cause) { failed = true; console.warn("[Hopper] could not start a card's title", cause); }
+    catch (cause) { failed = errorText(cause, `Couldn't start ${item.Name}.`); }
     // Cancelled with Back, or the screen changed under it (a phone started something).
     if (run !== cardPlayRun.current) return;
     setCardStarting(false);
@@ -973,7 +1027,7 @@ export default function App() {
     if (document.hidden) return;
     const back: DetailRoute = from.name === "details" || from.name === "series" || from.name === "boxset" ? { ...from, rowPlace: place } : from;
     if (target) setRoute({ name: "player", item: target.item, startPosition: target.startPosition, back });
-    else showAppNotice(failed ? `Couldn't start ${item.Name}. Try again.` : `There's nothing to play for ${item.Name} yet.`);
+    else showAppNotice(failed || `There's nothing to play for ${item.Name} yet.`);
   }
 
   /** `from`: the page the title is opened from, as Back should show it again. */
@@ -1194,7 +1248,7 @@ export default function App() {
         <PhoneSetupScreen
           notice={signedOutNotice}
           manualLabel={savedServer ? "Sign in with a code" : "Enter server address"}
-          onPaired={login}
+          onPaired={finishPhoneSetup}
           onManual={() => setAuthRoute(savedServer ? "device-login" : "server-setup")}
         />
       );
@@ -1308,6 +1362,7 @@ export default function App() {
         session={borrowed?.session ?? session}
         item={route.item}
         startPosition={route.startPosition}
+        resumeSaved={route.resumeSaved}
         choices={route.choices}
         party={route.party}
         onPartySelection={room => {
@@ -1330,6 +1385,12 @@ export default function App() {
           publishOwn(applyWatchedState(route.item, true));
           const parentSeries = route.returnTo?.series ?? { Id: route.item.SeriesId ?? "", Name: route.item.SeriesName ?? "Series", Type: "Series" };
           setRoute({ name: "player", item: next, startPosition: 0, autoAdvanceCount, returnTo: { ...route.returnTo, series: parentSeries, selectedEpisode: next }, back: route.back, borrowed });
+        }}
+        onPlayOnDeck={(pick, position, ended, exit) => {
+          if (route.shuffleId && session) void deleteShuffle(session, route.shuffleId).catch(() => undefined);
+          publishOwn(leftForOnDeck(route.item, position, ended));
+          settleAfterPlayer(route, exit.stopped);
+          setRoute({ name: "player", ...onDeckStart(pick), borrowed });
         }}
         onBack={(position, exit) => {
           const shown = applyResumeState(route.item, position);
