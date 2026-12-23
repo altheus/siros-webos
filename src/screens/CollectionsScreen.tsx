@@ -148,7 +148,7 @@ export function CollectionsScreen({ session, onOpen, initialCollection, onLeave 
                   <ArtworkImage url={posterImage} thumbhash={poster.PosterThumbhash} kind="Video" width={400} height={600} />
                 </div>
                 <strong>{collection.name}</strong>
-                <small>{collection.itemCount ?? 0} titles{collection.groupName ? ` · ${collection.groupName}` : ""}</small>
+                <small>{collection.itemCount ?? 0} {collection.itemCount === 1 ? "title" : "titles"}{collection.groupName ? ` · ${collection.groupName}` : ""}</small>
               </button>
             );
           })}
