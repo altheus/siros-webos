@@ -24,7 +24,8 @@ import { AudiobookGroupsScreen, groupSubtitle } from "./screens/AudiobookGroupsS
 import type { GroupKind } from "./screens/AudiobookGroupsScreen";
 import { LibraryRecommendationsScreen } from "./screens/LibraryRecommendationsScreen";
 import { nextInChain, pageBehind } from "./navigation/similarChain";
-import { forgetPlaces, type CardPlace } from "./core/returnPlace";
+import type { FilmographyPlace } from "./core/personPage";
+import { forgetPlaces } from "./core/returnPlace";
 import { clearBackgrounded, markBackgrounded, requiresSelectionAfterBackground, requiresSelectionAtLaunch } from "./core/profileLaunch";
 import { ProfileSelectionScreen } from "./screens/ProfileSelectionScreen";
 import { PhoneSetupScreen } from "./screens/PhoneSetupScreen";
@@ -111,8 +112,8 @@ type DetailRoute =
   /** A movie box set's page (#171); Back returns to `back`. */
   | { name: "boxset"; boxSetId: string; libraryId: string; title?: string; back: DetailRoute }
   | { name: "series"; item: SiloItem; selectedEpisode?: SiloItem; castIndex?: number; chainStart?: TitleRoute; back?: DetailRoute }
-  /** `place`: the title last opened from the filmography, which Back returns to. */
-  | { name: "person"; personId?: string; personName: string; place?: CardPlace; back: DetailRoute }
+  /** `place`: the title last opened from the filmography, as it was sorted and split, which Back returns to. */
+  | { name: "person"; personId?: string; personName: string; place?: FilmographyPlace; back: DetailRoute }
   /** Watch Party (#329): the hub, or the lobby of the party this TV is in. */
   | { name: "watch-party"; back: DetailRoute }
   | { name: "player"; item: SiloItem; startPosition?: number; resumeSaved?: boolean; autoAdvanceCount?: number; choices?: PlaybackChoices; returnTo?: { series: SiloItem; selectedEpisode: SiloItem; chainStart?: TitleRoute; back?: DetailRoute }; back?: DetailRoute; shuffleId?: string; shuffleNext?: SiloItem; shuffleScope?: string; remoteLaunch?: number; borrowed?: BorrowedPlayback; party?: PartyPlayback };
