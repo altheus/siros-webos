@@ -5048,8 +5048,14 @@ body {
 .settings-privacy-dialog.is-wide { width: 1480px; max-width: 92vw; grid-template-columns: 580px 1fr; column-gap: 48px; justify-items: start; align-items: center; text-align: left; }
 .settings-privacy-dialog.is-wide .settings-privacy-qr { grid-column: 1; grid-row: 1 / span 6; }
 .settings-privacy-dialog.is-wide > :not(.settings-privacy-qr) { grid-column: 2; }
-.tv-button.destructive { color: #D22F3F; }
+.tv-button.destructive { background: rgba(255,69,58,.12); color: #FF6961; }
 .tv-button.destructive:focus { background: #D22F3F; color: #fff; }
+/* A question's buttons are Android's (TvDialogButton): only the focused one is filled, so the white
+   one is always the one OK presses (#441). */
+.settings-confirm-actions .tv-button:not(.destructive),
+.party-confirm-actions .tv-button:not(.destructive) { background: rgba(255,255,255,.08); color: var(--foreground); }
+.settings-confirm-actions .tv-button:not(.destructive):focus,
+.party-confirm-actions .tv-button:not(.destructive):focus { background: var(--primary); color: var(--primary-foreground); }
 
 .subtitle-settings-preview {
   margin-top: 14px;
