@@ -43,6 +43,8 @@ import { patientGapController } from "../platform/startGap";
 import { allowNativeHls, tvPlaysHls } from "../platform/nativeHls";
 import { BUFFERING_COPY, usePlayerBufferingQuality } from "./playerBufferingQuality";
 import { bufferingQualityModeFrom, DEFAULT_BUFFERING_QUALITY_MODE, PROMPT_SECONDS, type BufferingQualityReplan } from "../core/bufferingQuality";
+import { AudioHandlingRow, DeliveredLine, DeliveryReasons } from "../components/player/DeliveredLine";
+import { withSwitchedAudio } from "../core/deliveredFormat";
 import { SubtitleSearchDialog } from "../components/SubtitleSearchDialog";
 import { languageSearchCode } from "../core/languageNames";
 import { AiTranslateDialog, type AiSource } from "../components/AiTranslateDialog";
@@ -1935,7 +1937,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     const video = videoRef.current;
     const playerTracks = (video as (HTMLVideoElement & { audioTracks?: { length: number } }) | null)?.audioTracks?.length ?? 0;
     if (active && video && isDirectPlay(active.plan) && playerTracks > 1 && enableAudioTrack(video, index)) {
-      const nextPlan = { ...active.plan, selected_tracks: { ...active.plan.selected_tracks, audio } };
+      const nextPlan = withSwitchedAudio({ ...active.plan, selected_tracks: { ...active.plan.selected_tracks, audio } }, track);
       stateRef.current = { ...active, plan: nextPlan };
       setPlan(nextPlan);
       if (!session.temporary) notePlaybackEvent(`audio track ${index} chosen in the player (direct play)`);
@@ -3260,7 +3262,10 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
       {sleepRemaining != null ? <div className="player-sleep-chip" aria-label={`Sleep timer ${formatClock(sleepRemaining)}`}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.2A8 8 0 1 1 9.8 4a6.3 6.3 0 0 0 10.2 10.2z" fill="currentColor" /></svg><span>{formatClock(sleepRemaining)}</span></div> : null}
       <div className="player-overlay-block">
         {eyebrowText ? <div className="player-eyebrow">{eyebrowText}</div> : null}
-        <h2 className="player-title-text"><span>{detail?.title ?? item.Name}</span>{episodeCode ? <small>{episodeCode}</small> : null}</h2>
+        <div className="player-title-row">
+          <h2 className="player-title-text"><span>{detail?.title ?? item.Name}</span>{episodeCode ? <small>{episodeCode}</small> : null}</h2>
+          {audioOnly ? null : <DeliveredLine plan={plan} />}
+        </div>
 
         <div ref={scrubberRef} className="player-scrubber" tabIndex={-1} data-active={scrubberFocused || scrubPreview != null} data-focused={scrubberFocused}
           role="slider" aria-label="Playback position" aria-valuemin={0} aria-valuemax={Math.round(duration)} aria-valuenow={Math.round(labelSeconds)} aria-valuetext={`${formatClock(labelSeconds)} of ${formatClock(duration)}`}
@@ -3438,8 +3443,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
             <div className="player-hud-readonly"><span>Route</span><strong>{plan?.delivery || "—"}</strong></div>
             <div className="player-hud-readonly"><span>Protocol</span><strong>{plan?.stream.protocol?.toUpperCase() || "—"}</strong></div>
             {plan?.stream.container ? <div className="player-hud-readonly"><span>Container</span><strong>{plan.stream.container.toUpperCase()}</strong></div> : null}
-            {plan?.decision_reason ? <div className="player-hud-readonly"><span>Reason</span><strong>{plan.decision_reason.replace(/_/g, " ")}</strong></div> : null}
-            {degradationCodes(plan).map(code => <div key={code} className="player-hud-readonly"><span>Warning</span><strong>{code.replace(/_/g, " ")}</strong></div>)}
+            <DeliveryReasons plan={plan} />
           </div>
           <div><div className="player-hud-eyebrow">Playback</div>
             {playerStats.resolution ? <div className="player-hud-readonly"><span>Resolution</span><strong>{playerStats.resolution}</strong></div> : null}
@@ -3448,7 +3452,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
             {frameRateLabel(plan?.source?.frame_rate) ? <div className="player-hud-readonly"><span>Frame rate</span><strong>{frameRateLabel(plan?.source?.frame_rate)}</strong></div> : null}
             {playerStats.decodedFps != null ? <div className="player-hud-readonly"><span>Decoding at</span><strong>{`${playerStats.decodedFps.toFixed(2)} fps`}</strong></div> : null}
             <div className="player-hud-readonly"><span>Audio codec</span><strong>{deliveredAudioCodec || "—"}</strong></div>
-            <div className="player-hud-readonly"><span>Audio mode</span><strong>Browser managed</strong></div>
+            <AudioHandlingRow plan={plan} />
           </div>
         </div> : null}
         {hudTab === "Video" ? <div className="player-hud-video-grid">

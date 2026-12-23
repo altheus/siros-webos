@@ -1554,6 +1554,19 @@ textarea:hover:not(:focus) {
   color: rgba(237,237,237,.60);
   font-variant-numeric: tabular-nums;
 }
+/* What Silo delivers (#447), at the end of the title's line: "4K · Dolby Vision · Dolby 5.1". */
+.player-title-row { display: flex; align-items: baseline; }
+.player-title-row .player-title-text { flex: 1 1 auto; min-width: 0; }
+.player-delivered {
+  flex: 0 0 auto;
+  margin-left: 48px;
+  font-size: 24.08px;
+  line-height: 30.96px;
+  font-weight: 500;
+  white-space: nowrap;
+  color: rgba(237,237,237,.75);
+  text-shadow: 0 0 10px rgba(0,0,0,.55);
+}
 /* The sleep timer's countdown, top right while the controls show (#301). */
 .player-sleep-chip {
   position: absolute;
@@ -2009,6 +2022,9 @@ textarea:hover:not(:focus) {
 .player-hud-readonly { display: flex; min-height: 68px; align-items: center; justify-content: space-between; gap: 20px; padding: 0 20px; border-radius: 20px; }
 .player-hud-readonly span { color: rgba(237,237,237,.60); font-size: 24.08px; }
 .player-hud-readonly strong { max-width: 64%; overflow: hidden; font-size: 24.08px; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
+/* Stats: why the title plays this way (#447). */
+.player-delivery-why { margin: 20px 20px 0; padding-top: 20px; border-top: 2px solid rgba(255,255,255,.08); }
+.player-hud-columns .player-delivery-why p { margin: 0 0 10px; color: rgba(237,237,237,.75); line-height: 32px; }
 
 .player-hud-note { margin: 16px 20px; color: rgba(237,237,237,.60); font-size: 24.08px; line-height: 30.96px; }
 .option-row { width: 100%; display: flex; justify-content: space-between; align-items: center; gap: 16px; margin: 7px 0; padding: 15px 17px; border: 0; border-radius: 13px; color: white; background: rgba(255,255,255,.07); text-align: left; font: inherit; }
