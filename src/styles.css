@@ -4692,7 +4692,16 @@ body {
 
 .person-bio.open { -webkit-line-clamp: unset; }
 .person-bio:focus { outline: none; background: rgba(255,255,255,.08); }
-.person-filmography-title { margin: 0 0 6px; font-size: 1.4rem; }
+.person-filmography-title { margin: 0 0 14px; font-size: 1.4rem; }
+/* Room for the focused card to grow without covering the heading. */
+.person-filmography-title + .library-grid { margin-top: 38px; }
+/* The split and the sort, each one segmented capsule as on Calendar. Selected is grey, focused is white (#443). */
+/* The space below is what the focused card grows into; overlapping it would hide this row from Up. */
+.person-controls { display: flex; gap: 24px; margin: 0 0 30px; }
+.person-control-group { display: flex; gap: 6px; padding: 6px; border-radius: 999px; background: rgba(255,255,255,.06); }
+.person-controls .library-view-tab { background: transparent; }
+.person-controls .library-view-tab.active { color: var(--selected-foreground); background: var(--selected); }
+.person-controls .library-view-tab:focus { color: var(--primary-foreground); background: var(--primary); }
 
 .detail-cast-track,
 .detail-trailer-track,
