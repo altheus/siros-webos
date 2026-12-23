@@ -68,7 +68,7 @@ With **Direct Play Only** on, you get an error instead of a converted stream. Ex
 
 With it off, a file the TV refuses starts again over HLS. So does one sent because of a Force setting that hasn't started within 20 seconds.
 
-You may see "proxy" in Silo's stream details. That is one of Silo's own delivery nodes passing the file on, not a conversion. Which node sends it is a server setting (`playback.routing.direct_play_egress`), and a client can't choose it.
+You may see "proxy" in Silo's stream details. That is one of Silo's own delivery nodes passing the file on, not a conversion. Which node sends it is a server setting (`playback.routing.direct_play_egress`), and a client can't choose it. If the node can't be reached, Siros asks Silo once for the same file from the main server. That retry has unit tests but hasn't been seen working on a TV yet.
 
 ## What has been tested
 
@@ -84,7 +84,7 @@ On a rooted LG C1 with webOS 6 and DTS Enabler 2.112.2, December 2026.
 
 The film tests used Hopper 1.4.0 with the two Force settings added, before the rename.
 
-**Known problem:** a 65 Mbit/s film kept pausing to buffer on the C1. The TV's processor was close to its limit, and turning down LG's player logging (`GST_DEBUG`) didn't cure it. The cause isn't settled.
+**Not settled yet:** a 65 Mbit/s film kept pausing to buffer in our tests. At least some of those pauses came from our own monitoring: with nothing connected to the TV it started smoothly, and the pauses began when the monitor did. The TV's processor has little to spare at that bitrate, so avoid running anything else on it.
 
 ## Install
 

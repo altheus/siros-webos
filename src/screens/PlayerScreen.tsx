@@ -8,7 +8,7 @@ import { noteCadence, notePlan, notePlaybackEvent } from "../core/playbackSummar
 import { frameRateLabel, nextCadence, NO_CADENCE, type Cadence } from "../core/frameRate";
 import { nextSeekStep, type SeekStep } from "../core/seekLanding";
 import { decideSeek, mountedFileRange } from "../core/seekPolicy";
-import { allowDirectPlay, claimedAudioLeftOut, directPlayOnlyRefusal, pinMediaFile, PlaybackRefused, serverPlaybackFeatures, isAudioOnlyFile, pickedQualityCap, pickedQualityOf, startCapKbps, type PickedQuality, recoveryFeatureOn, planSummaryDiagnostics, reportPlanSummary, type ReportedPlan, degradationCodes, elementAudioTrack, playingFileId, playingVersion, playsProfile7, syncProgress, isDirectPlay, allowDolbyAudio, playbackServerEnd, playbackServerEndNotice, setBufferingQualityMode, selectPlaybackVersion, getMarkers, isDolbyAudio, getTrickplay, getWatchDetail, prefetchWatchDetail, playbackUrl, replanPlaybackV3, reportProgress, saveAudioPreference, saveSubtitlePreference, startPlaybackV3, startQuality, stopPlayback, stopPlaybackKeepalive, type AudioTrack, type FileMarkers, subtitleUnplayable, type PlaybackChoices, type PlaybackFailure, type PlaybackPlan, type Quality, type SubtitleInventory, type Trickplay, type WatchDetail } from "../api/playback";
+import { allowDirectPlay, claimedAudioLeftOut, directPlayOnlyRefusal, fromDeliveryNode, NODE_REFUSED, pinMediaFile, PlaybackRefused, serverPlaybackFeatures, isAudioOnlyFile, pickedQualityCap, pickedQualityOf, startCapKbps, type PickedQuality, recoveryFeatureOn, planSummaryDiagnostics, reportPlanSummary, type ReportedPlan, degradationCodes, elementAudioTrack, playingFileId, playingVersion, playsProfile7, syncProgress, isDirectPlay, allowDolbyAudio, playbackServerEnd, playbackServerEndNotice, setBufferingQualityMode, selectPlaybackVersion, getMarkers, isDolbyAudio, getTrickplay, getWatchDetail, prefetchWatchDetail, playbackUrl, replanPlaybackV3, reportProgress, saveAudioPreference, saveSubtitlePreference, startPlaybackV3, startQuality, stopPlayback, stopPlaybackKeepalive, type AudioTrack, type FileMarkers, subtitleUnplayable, type PlaybackChoices, type PlaybackFailure, type PlaybackPlan, type Quality, type SubtitleInventory, type Trickplay, type WatchDetail } from "../api/playback";
 import { lowerQualityOfferText, lowerQualityOption, ProgressWatch, RebufferWatch, usePartyBinding, type PartyExit, type PartyPlayback } from "./playerWatchParty";
 import { WatchPartyOverPlayer } from "./WatchPartyScreen";
 import { IDLE_OBSERVATION, roomTransportAuthorized, type RoomPlayerObservation } from "../core/roomPlaybackBinding";
@@ -587,6 +587,8 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
    * loadedmetadata, just before the first frame, so until then the video reads as paused.
    */
   const awaitingStart = useRef(false);
+  /** The playback attempt whose file was already asked for from the main server. */
+  const nodeRetried = useRef("");
   /** The viewer paused during that wait: the start stops on its first frame instead of playing. */
   const pausedBeforeStart = useRef(false);
   /** A seek in a direct-played file that may need stepping forward when it lands short (#351). */
@@ -2252,6 +2254,29 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     }
   }
 
+  // Direct Play Only: the same original file, sent by Silo's main server. Shows an error if it can't be had.
+  async function replanFromMainServer(active: PlaybackState, reason: string) {
+    const id = ++restartIdCounter.current;
+    restartId.current = id;
+    setBusy(true);
+    try {
+      const next = await replanPlaybackV3(session, active, "failure_recovery", sourcePosition(), qualityRef.current, active.plan.selected_tracks, null, { classification: NODE_REFUSED, message: reason });
+      if (unmounted.current || restartId.current !== id) return;
+      if (stateRef.current !== active) return;
+      clientDiagnostic("main server replan", { delivery: next.plan.delivery, deliveryNode: fromDeliveryNode(session, next.plan) });
+      installPlan(next);
+    } catch (failed) {
+      if (unmounted.current || restartId.current !== id) return;
+      if (serverEnded.current(failed)) return;
+      setError(failed instanceof PlaybackRefused ? failed.message : directPlayOnlyRefusal("the delivery node can't be reached"));
+    } finally {
+      if (restartId.current === id) {
+        restartId.current = 0;
+        if (!unmounted.current) setBusy(false);
+      }
+    }
+  }
+
   recoverStream.current = (failure: PlaybackFailure) => {
     const reason = failure.message ?? failure.classification;
     const active = stateRef.current;
@@ -2272,6 +2297,16 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
       // Direct Play Only: say so instead. The caller shows the TV's own error; a file that opened
       // without the right track, or never started, has none.
       if (localDirectPlayOnly()) {
+        // The TV reports a delivery node it can't reach just like a file it can't play. So ask once
+        // for the same file from Silo's main server before giving up.
+        if (fromDeliveryNode(session, active.plan) && nodeRetried.current !== active.playbackAttemptId) {
+          nodeRetried.current = active.playbackAttemptId;
+          clientDiagnostic("direct play from a delivery node failed; asking the main server for the file", { reason });
+          if (!session.temporary) notePlaybackEvent(`direct play from a delivery node failed, main server instead: ${String(reason)}`);
+          setError("");
+          void replanFromMainServer(active, String(reason));
+          return true;
+        }
         clientDiagnostic("direct play failed; Direct Play Only is on", { reason });
         if (!session.temporary) notePlaybackEvent(`direct play failed, Direct Play Only is on: ${String(reason)}`);
         videoRef.current?.pause();
