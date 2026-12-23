@@ -9,6 +9,7 @@ export function BrandMark({ className }: { className?: string }) {
       <rect x="352" y="170" width="320" height="64" rx="32" fill="#F4F1EA" />
       <path d="M430 306H594C594 436 796 506 796 676C796 786 716 822 620 822H404C308 822 228 786 228 676C228 506 430 436 430 306Z" fill="none" stroke="#F4F1EA" strokeWidth="60" strokeLinejoin="round" />
       <path d="M512 474C592 552 592 664 512 742C432 664 432 552 512 474Z" fill="#F0B429" />
+      <path d="M512 548V668" stroke="var(--background, #0B0C10)" strokeWidth="16" strokeLinecap="round" />
     </svg>
   );
 }

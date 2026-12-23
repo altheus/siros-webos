@@ -1,5 +1,7 @@
 # CLAUDE.md
 
+> **This branch is Siros, a fork of Hopper.** The rest of this file is Hopper's guide and still describes the code. The name, artwork and app ID (`io.github.altheus.siros`) are Siros's own: see `README.md`, `brand/icon.svg` and `src/components/BrandMark.tsx`. The parts about Hopper's brand files, store listing, releases and milestones don't apply here. Keep internal names such as storage keys and `[Hopper]` log tags, so merges from Hopper stay small.
+
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
 **Start every session with the open issues.** The work list is GitHub issues, grouped by milestone (see "What to work on"). There is no handoff or backlog file. Read `docs/DECISIONS.md` before changing behaviour: it lists what Hopper does differently on purpose.

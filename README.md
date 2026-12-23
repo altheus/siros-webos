@@ -1,127 +1,117 @@
-<p align="center">
-  <img src="brand/out/store/hopper-store-banner-1920x1080.png" alt="Hopper for LG webOS" width="100%">
-</p>
+<p align="center"><img src="brand/icon.svg" width="128" alt="Siros icon: a sealed storage pit with one grain in it"></p>
 
-<h1 align="center">Hopper</h1>
+<h1 align="center">Siros</h1>
 
-<p align="center">
-  A fast, remote-first client for your own <a href="https://siloserver.org/">Silo</a> media server, built for LG webOS TVs.
-</p>
+<p align="center">Plays the original files from your <a href="https://siloserver.org/">Silo</a> server on an LG webOS TV, and passes DTS, TrueHD and Dolby Vision through as they are.</p>
 
-Hopper is an independent, community-built client. It is not affiliated with or endorsed by the Silo project. "Silo" is a trademark of its owners and is used here only to describe compatibility.
+A *siros* (σιρός) was a pit the ancient Greeks dug to store grain. The Roman writer Varro said wheat kept for fifty years in one, as long as no air got in. "Silo" is traditionally traced back to the same word, though [that is disputed](https://www.etymonline.com/word/silo). Siros treats your films the same way: what comes out is what you put in.
 
-> [!NOTE]
-> Hopper 1.0 has been submitted to the LG Content Store and is waiting for LG's review. Until it's approved, you can install the [latest release](https://github.com/wjbeckett/hopper-webos/releases/latest) on a TV in Developer Mode. See [CONTRIBUTING.md](CONTRIBUTING.md).
+Siros is a fork of [Hopper](https://github.com/wjbeckett/hopper-webos) 1.4.0 with three added playback settings. Everything else, from browsing to phone pairing to the player, is Hopper's work. It is an independent project, not made or endorsed by Hopper, Silo or LG.
 
 ## How it works
 
-<p align="center">
-  <img src="brand/hopper-how-it-works.svg" width="100%" alt="Your phone signs Hopper in on your LG TV and works as a remote. Hopper browses your own Silo server through Silo's own API, and Silo plans each stream from what the TV can play.">
-</p>
+The aim is that nothing on the way from the server to the screen and the receiver converts the picture or sound. That takes four parts, and Siros is only one of them.
 
-1. **Sign in.** In the Silo phone app, choose "Sign in on TV" and pick your TV. You can also scan the code on screen with your phone, or type a username and password. Then pick a profile, with its PIN if it has one. Once you allow it on the TV, the phone app also works as a remote while Hopper is open.
-2. **Browse.** Hopper reads your libraries, search and watch progress from your Silo server through Silo's own API.
-3. **Play.** Silo plans each stream from what your TV can play. The TV plays the file as it is when it can; otherwise Silo repackages or converts it and the TV plays it over HLS.
+```mermaid
+flowchart LR
+  A["Silo server<br/>sends the file unchanged"] --> B["Siros<br/>asks for the original only"]
+  B --> C["LG's own player<br/>opens the file"]
+  C --> D["DTS Enabler (rooted TV)<br/>DTS, TrueHD, Profile 7"]
+  D --> E["Screen<br/>Dolby Vision"]
+  D --> F["eARC<br/>receiver decodes the sound"]
+```
 
-## Availability
+### 1. The server sends the file
 
-| Channel | Status | Version | Notes |
-| --- | --- | --- | --- |
-| LG Content Store | In review (resubmitted 23 November 2026) | 1.0.518 | Waiting for LG's QA. The first submission, 1.0.388, was returned by LG's pretest for how the file was registered |
-| GitHub Releases (IPK) | Available | 1.3.0 | [Latest release](https://github.com/wjbeckett/hopper-webos/releases/latest), sideload with LG Developer Mode |
-| Build from source | Available | 1.3.0 and later (every build has its own number) | Sideload with LG Developer Mode |
+Silo can deliver a title as the original file over HTTP (`original_http`), or as an HLS stream it makes while you watch. For a webOS client, HLS is where the losses come from: DTS and TrueHD become AAC, and a Dolby Vision Profile 7 file (most UHD Blu-ray remuxes) is rewritten. So Siros has to get `original_http`, and Silo only offers it for formats the client says it can play.
 
-## Screenshots
+### 2. Siros says what the TV can really play
 
-| Home | Details |
+A webOS app is a web page, and it normally asks the browser which formats play. On webOS 6 the browser's `canPlayType` returns nothing for DTS and TrueHD, even when the TV's player handles both. Hopper believes the browser, which is right for most TVs, so Silo converts the sound. Three settings change that. They are under **Settings → Playback → Advanced**, are saved on that TV only, and are all off until you turn them on.
+
+| Setting | What it tells Silo |
 | --- | --- |
-| ![Home](brand/store/screenshots/01-home.png) | ![Details](brand/store/screenshots/02-details.png) |
-| **Movies** | **Series** |
-| ![Movies](brand/store/screenshots/03-movies.png) | ![Series](brand/store/screenshots/04-series.png) |
+| **Force Audio Passthrough** (Off, DTS, DTS + TrueHD) | Adds `dts` and `truehd` to the formats this TV plays directly. The HLS list stays as it was. |
+| **Force Profile 7 Passthrough** (needs Dolby Vision on) | Silo sends a Profile 7 file as it is only to a client that says it converts the video itself. Siros claims `client_dv7_to_dv81` and `client_dv7_to_hdr10`, because the TV does that step (see 4). |
+| **Direct Play Only** | Offers Silo no HLS or other converted delivery. It asks for original quality, and leaves out the speed estimate, the learned limit and Maximum Bitrate, because each can make Silo convert. If Silo still answers with a converted stream, Siros refuses it and shows an error. |
 
-<sub>Captured on an LG TV against the public Silo demo server, using public-domain and Blender open-movie content.</sub>
+### 3. LG's own player opens the file
 
-## Features
+Siros gives the file's address to a plain `<video>` element. On webOS that isn't decoded by the browser: the TV hands it to its built-in media player, which is built on GStreamer and uses the TV's hardware decoders. The app never touches the video or audio data. This is also why the work belongs in the TV and not in the app: whatever LG's player learns to play, every app that direct plays gets.
 
-**Getting started**
-- Phone pairing: the TV advertises itself on your network over mDNS. In the Silo phone app, choose "Sign in on TV" and pick the TV. The phone sends the server and approves the sign-in, so there's nothing to type with the remote. This is the first screen whenever the TV is signed out; a button on it leads to code sign-in.
-- Sign in with a QR code or a code on another device, or with a username and password. If your server allows it, create an account on the TV with an invite code.
-- First-run setup for a brand-new Silo server.
-- Several accounts, on one server or several: Change Account in the profile menu switches between them, and Settings → Account & Server signs out of any of them. Signing out clears what the TV kept for that account's profiles and ends the session on the server; if the server can't be reached or doesn't accept the sign-out, the account still leaves the TV but its session may stay open on the server.
+### 4. DTS Enabler fills the gaps in LG's player
 
-**Profiles**
-- "Who's watching?" profile picker with PIN-protected profiles.
-- Create, edit and delete household profiles: avatars from your server's own set, PIN, child profiles, rating limits and library access.
+LG's player lacks DTS and TrueHD on many models, and plays Profile 7 files as HDR10. [DTS Enabler](https://github.com/josippapez/dts_restore_plus) adds GStreamer plugins to a **rooted** TV that fix both:
 
-**Browsing**
-- Home and per-library rows set by the server. Each row has a large hero backdrop, with the screen's corners tinted in the colours of the art, and an "Explore all" page.
-- Continue Watching with a time-left ring. It updates live when you watch on another device.
-- Movies, TV, music and audiobook libraries, each opened on its own from the top menu (pick the library, then Recommended, Browse, Collections and so on), with sorting, filters, an A–Z jump bar, collections and shuffle. Music libraries can also be browsed by genre.
-- Details pages with cast and crew, trailers and extras, facts, related titles and theme music. The line under the title gives the rating, year, runtime, IMDb and TMDB scores (and any other source your server shows), then the type and genres, in the official TV apps' order. Settings → Appearance → Show Advisory Age adds a suggested viewer age (such as "Common Sense 13+") beside the rating, where the server has one. When the server has AI translation set up, a description in another language can be translated, on Details and Series pages and, automatically, for episodes.
-- Series pages with season tabs, episode rails and spoiler protection for unwatched episodes. Where the server lists them, upcoming episodes show in the row too. Missing episodes can be added to the row in Settings → Playback; a long run of them folds into one card, and a missing episode can request its season (or follow someone else's request for it) when requests are on.
-- Audiobook pages with a Chapters list (a book's files, for a book of several), other narrations of the same book, the rest of its series, more by the author and similar books, when the server has that information.
-- Search, calendar, watchlist, favorites, history and media requests. Requests are in the profile menu, where you can also remove a request that failed; a household manager can turn requests off for one profile. Home and library pages show rows of collections when the server has them. Rate movies and series with stars, and mark titles Not Interested from the For You and Recommended pages to tune your recommendations. Movie box sets show on a movie's page and in search, with a page of their own, and a title's page lists the other collections it's in. Add a movie or series to one of your own collections, or take it out, from More → Add to Collection on its page.
-- Hold OK on a card for quick actions: mark watched, favorite and watchlist.
-- Poster badges for resolution, HDR, audio, ratings and more, and your server's own badges, following the card overlay settings on your Silo server. Settings → Appearance → Poster Badges turns them off for the profile.
-- An accent colour on progress bars and switches, with a soft glow of it behind the screens: your server's, set by its admin, or one each profile picks for itself in Settings → Appearance.
+- DTS and TrueHD are recognised, and can go out over eARC without being decoded. The receiver decodes them, so DTS-HD MA and Atmos arrive whole.
+- Profile 7 is turned into Profile 8.1 as it plays, so the screen gets Dolby Vision. The file on the server isn't changed. The second video layer of a FEL disc isn't used on webOS 6.
 
-**Playback**
-- Silo decides direct play, remux or transcode for each file, based on what the TV can play.
-- HLS playback with resume, seek previews (trickplay), chapter markers, and skip intro, recap and credits. Recaps can be skipped automatically (Settings → Playback → Auto-skip recaps).
-- Up Next with an auto-play countdown, "Still watching?" prompts and shuffle. Up Next can be turned off in Settings → Playback → Next episode, where the server supports it.
-- Audio, subtitle and quality switching while you watch. The version is picked on the title's page, in Playback Options, before you press Play. Settings → Playback → Audio Language can be set to Original language, so each title starts in the language it was made in when the file has that track.
-- Titles with several editions open on the cut Silo recommends (the one you last watched, else the standard cut), so every Silo app opens the same one; Playback Options switches between them.
-- Settings → Playback → Resolution is the quality a video starts at: a file larger than it is converted to fit, so a 4K file plays as 1080p with Resolution on 1080p. With several files of a title, Auto opens the best one up to that setting.
-- Settings → Playback → Maximum Bitrate limits what Silo sends: a file above it is converted to fit. A quality picked in the player plays at the rate its row lists, and Auto in the player goes back to the Maximum Bitrate limit with no resolution limit.
-- MP4 and MKV files the TV can open (H.264 or HEVC, HDR10 and HDR10+ included, with AAC, Dolby Digital or Dolby Digital Plus audio) play directly, so the server only sends the file. DTS audio plays directly too where the TV reports that it can play it. For a TV that plays DTS or TrueHD without reporting it, turn on Settings → Playback → Advanced → Force Audio Passthrough (off by default). Dolby Vision Profile 7 files (most UHD Blu-ray remuxes) play over HLS too, with DTS and TrueHD converted, unless you turn on Force Profile 7 Passthrough on the same page, for a TV that plays them itself. Other audio, or an image subtitle, plays over HLS. Choosing another audio track in a file that plays directly switches at once, with no new stream, when the TV can decode that track.
-- On a slow connection, quality lowers when playback keeps buffering (or asks first, per the "Lower quality when buffering" setting), with an option to restore it.
-- Subtitle appearance, sync and online search (when the server has a subtitle provider), plus AI subtitle translation where the server supports it. Subtitle brightness can be set separately for SDR, HDR and Dolby Vision on recent Silo servers. Secondary subtitles show a second text track under the main one, for example the original language with a translation.
-- Watch Party: watch a movie or episode together with other people on your Silo server, with play, pause and skips kept in step. Start one from the profile menu or from More on a title's page, share the code, and pick what to watch or let everyone vote. At the end of an episode the party moves on to the next one together. On a slow connection, the TV offers to lower its own quality. The server has to support Watch Party and allow it for your profile.
-- Sleep timer in the player. HDR and Dolby Vision are switched on or off in Settings → Playback → Advanced.
-- Dolby Digital and Dolby Digital Plus audio is sent to the TV untouched, so the TV can pass it to a soundbar or receiver. If the stream fails, playback starts again where it stopped, and the server converts the audio if it fails a second time.
+### 5. The receiver decodes the sound
 
-**Built for the TV**
-- Phone remote: the Silo phone app on the same network finds the TV and controls what's playing (play, pause, seek, audio and subtitles, quality, mute, next episode), and can start a title on the TV. A title started from a phone on another profile plays as that profile, once the phone approves it, and the TV shows "Playing as <profile> · From <phone>". If another profile's title is playing, the phone asks before replacing it. The TV has to be showing Hopper, with a profile open. The first time a phone connects, the TV asks whether to allow it; Settings → Account & Server lists the allowed phones, and you can forget one there.
-- Every screen works with arrows, OK and Back on the LG remote, and the remote's media keys control playback.
-- The Magic Remote pointer works too: point at a control to select it, use the arrows at the ends of a row to see more of it, scroll with the wheel, and click the timeline to seek.
-- Press Home during a video and Hopper stops it with its position saved; when you come back you're on its page, ready to resume.
-- Text sized to be read from the sofa: at least 20 px at the default size, as LG recommends, with larger descriptions. A larger text size chosen in the profile's appearance settings on the server is followed.
-- An animated startup splash, and performance tuning for older webOS TVs.
-- The time of day in the top bar, beside your profile.
-- A screensaver when the TV sits idle: artwork from your library, with each title's name revealed a few seconds later, so you can guess it first. Settings → General → Screensaver sets the delay or turns it off.
-- If the server can't be reached, Hopper says so, keeps trying, and carries on when it answers: screens load again and a video resumes where it stopped. If the server ends your sign-in, you return to the sign-in screen for the same server.
-- Settings for General, Playback, Subtitles, Diagnostics and Server, laid out like the official Android TV client.
-- Diagnostics stay on the TV. Logs can be viewed or exported, and are never uploaded. Report a Problem shows a QR code that opens the bug report form on your phone with the app version, TV model and a short summary of recent playback (no titles or server details) filled in.
-- Your sign-in is stored encrypted on the TV, and your password is never stored.
+The TV's Digital Sound Out has to be on Pass Through with eARC on. ARC and optical can carry DTS, but not DTS-HD MA or TrueHD.
 
-## Known limitations
+## What you need
 
-- **Music and audiobooks** play in the video player, with a now-playing view (cover art, title and progress) in place of a picture. There is no queue, artist or album view, because Silo doesn't offer that information to apps yet. A book made of several files plays its parts in order and resumes in the right part, but the progress bar and chapters cover only the part that is playing, and bookmarks are missing.
-- **TV models:** Hopper needs webOS 6 (2021 TVs) or later. It has been tested on two LG TVs: a 50UQ9000 (webOS 22) and an OLED C1 (webOS 6). Other webOS versions and codecs haven't been fully tested.
-- **Phone remote:** the phone can't open Hopper on the TV, and can't start a title while the TV shows the profile picker or uses a different Silo server. The connection between phone and TV isn't encrypted, as with Silo's other TV apps.
-- **Connection errors:** the connection-lost and signed-out screens have been tested in a desktop browser only, not yet on a TV.
-- **Audio delay** isn't available. The TV doesn't pass a video's sound to the app, so there is nothing to delay; use the TV's or the sound system's own audio sync setting.
-- **Playback speed** isn't available. The TV ignores speed changes on streamed video, so Hopper doesn't offer it.
-- **Watch Party** has been tested on one LG TV (webOS 22), alone and with a second device in the party. A party with two LG TVs, and webOS 6, haven't been tried yet.
+- An LG TV with webOS 6 or later, and a Silo server.
+- For DTS, TrueHD and Dolby Vision from Profile 7: a rooted TV with DTS Enabler, with its passthrough options turned on.
+- For DTS-HD MA and TrueHD: a receiver or soundbar that decodes them, connected over eARC.
 
-## Community
+On a TV without root, Direct Play Only still works for files the TV already plays (H.264 or HEVC in MP4 or MKV, with AAC, Dolby Digital or Dolby Digital Plus). Leave the two Force settings off there: the TV may play the picture with no sound.
 
-Join the [Hopper Discord server](https://discord.gg/fS8RGChzRk) for news, help and feature ideas. Every release is posted in #releases, and you can choose to be notified. Please report bugs as [GitHub issues](https://github.com/wjbeckett/hopper-webos/issues) so they don't get lost.
+## When a file can't play as it is
 
-## Contributing
+With **Direct Play Only** on, you get an error instead of a converted stream. Expect one for:
 
-Bug reports and focused pull requests are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) covers setup, running in a browser, deploying to an LG TV and project conventions.
+- image subtitles (PGS), which Silo burns into the picture
+- video or sound this TV can't play directly
+- a server that limits the bitrate for your account
 
-## Brand
+With it off, a file the TV refuses starts again over HLS. So does one sent because of a Force setting that hasn't started within 20 seconds.
 
-The Hopper icon, splash and store artwork are made from SVG sources in [`brand/`](brand/README.md).
+You may see "proxy" in Silo's stream details. That is one of Silo's own delivery nodes passing the file on, not a conversion. Which node sends it is a server setting (`playback.routing.direct_play_egress`), and a client can't choose it.
 
-## License and trademarks
+## What has been tested
 
-Hopper is free software, licensed under the [GNU Affero General Public License v3.0 or later](LICENSE) (`AGPL-3.0-or-later`), the same licence as Silo. You can use, study, change and share it. If you distribute a changed version, or run one as a network service, you must make its source available under the same licence.
+On a rooted LG C1 with webOS 6 and DTS Enabler 2.112.2, December 2026.
 
-The licence covers the code, not the brand. The Hopper™ name, mark and artwork are reserved. Forks you distribute need their own name and icon, and publishing to an app store as Hopper needs permission. See [TRADEMARK.md](TRADEMARK.md).
+| Test | Result |
+| --- | --- |
+| TrueHD Atmos in a Profile 7 film | The receiver showed Dolby Atmos over Dolby TrueHD, and the TV reported 4K Dolby Vision. |
+| DTS film | Played well by ear. The receiver's display wasn't checked. |
+| DTS-HD MA | Reached the receiver as DTS-HD Master Audio from a test web page and LG's Media Player. Not tried in this app. |
+| Direct Play Only | Unit tests only. Not tried on a TV yet. |
+| The Siros name, icon and app ID | Builds and passes the tests. Not installed on a TV yet. |
 
-The bundled Inter fonts are under the SIL Open Font License (`public/fonts/OFL.txt`). Each build lists the licences of the third-party code in it: in the app under Settings → Support & About → Acknowledgements, and in the package's `licenses.txt`.
+The film tests used Hopper 1.4.0 with the two Force settings added, before the rename.
 
-The Silo name and logo are trademarks of Silo Media L.L.C. They are not part of this project.
+**Known problem:** a 65 Mbit/s film kept pausing to buffer on the C1. The TV's processor was close to its limit, and turning down LG's player logging (`GST_DEBUG`) didn't cure it. The cause isn't settled.
+
+## Install
+
+There are no ready-made packages yet. You need Node.js and LG's webOS CLI; [CONTRIBUTING.md](CONTRIBUTING.md) covers the setup.
+
+```bash
+git clone https://github.com/altheus/siros-webos.git
+cd siros-webos
+npm install
+WEBOS_DEVICE=livingroom npm run webos:deploy
+```
+
+Siros has its own app ID (`io.github.altheus.siros`), so it installs beside Hopper and needs its own sign-in.
+
+## Branches
+
+- `siros` is this app: Hopper 1.4.0 plus the changes above.
+- `main` is Hopper's `main`, unchanged, for pulling in updates.
+
+Several files in `docs/`, and `CLAUDE.md`, are Hopper's and still use its name.
+
+## Credits and licence
+
+- [Hopper](https://github.com/wjbeckett/hopper-webos) by wjbeckett and contributors: the app itself.
+- [DTS Enabler](https://github.com/josippapez/dts_restore_plus) by josippapez: DTS, TrueHD and Dolby Vision Profile 7 in LG's player.
+- [Silo](https://siloserver.org/): the server. "Silo" is a trademark of Silo Media L.L.C., used here only to say what Siros works with.
+
+Siros is a modified version of Hopper, changed in December 2026. Like Hopper it is under the [GNU Affero General Public License v3.0 or later](LICENSE), including the Siros icon. The Hopper name and artwork belong to its maintainer and are not used as this app's identity. The bundled Inter fonts are under the SIL Open Font License (`public/fonts/OFL.txt`).
+
+Please report problems [here](https://github.com/altheus/siros-webos/issues), not to Hopper, unless they also happen in an official Hopper build.
