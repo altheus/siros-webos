@@ -50,6 +50,11 @@ export function resumeSeason(seasons: SiloItem[]): SiloItem | undefined {
     ?? byNumber[0];
 }
 
+/** Whether the profile has watched, or is part way through, any of these episodes. */
+export function seriesStarted(episodes: SiloItem[]) {
+  return episodes.some(episode => isWatched(episode) || isInProgress(episode));
+}
+
 /** The episode Play starts in a season (see resumeSeason): the first in progress, else the first unwatched, else the first. */
 export function resolveNextUp(episodes: SiloItem[]) {
   return episodes.find(isInProgress) ?? episodes.find(episode => !isWatched(episode)) ?? episodes[0];

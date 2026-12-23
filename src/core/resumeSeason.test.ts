@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { SiloItem } from "../types";
-import { resolveNextUp, resumeSeason } from "./episodeNavigation";
+import { resolveNextUp, resumeSeason, seriesStarted } from "./episodeNavigation";
 
 type State = { played?: boolean; watched?: number; inProgress?: number };
 const season = (number: number, state: State = {}, extra: Partial<SiloItem> = {}): SiloItem => ({
@@ -56,5 +56,11 @@ describe("the episode Play starts in a season", () => {
     expect(resolveNextUp([episode(1, seen), episode(2), episode(3)])?.Id).toBe("e2");
     expect(resolveNextUp([episode(1, seen), episode(2, seen)])?.Id).toBe("e1");
     expect(resolveNextUp([])).toBeUndefined();
+  });
+  it("knows a show nobody has started, which keeps its own facts", () => {
+    expect(seriesStarted([episode(1), episode(2, { Played: false, PlaybackPositionTicks: 0, PlayedPercentage: 0 })])).toBe(false);
+    expect(seriesStarted([])).toBe(false);
+    expect(seriesStarted([episode(1), episode(2, seen)])).toBe(true);
+    expect(seriesStarted([episode(1, { PlaybackPositionTicks: 600 * 10_000_000 })])).toBe(true);
   });
 });

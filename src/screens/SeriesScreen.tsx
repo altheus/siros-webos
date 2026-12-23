@@ -24,7 +24,7 @@ import type { PlaybackChoices, WatchDetail } from "../api/playback";
 import type { DetailPerson, DetailTrailer, SeasonRequestState } from "../api/silo";
 import { localToday, seasonRail, type EpisodeGap, type RailEntry } from "../core/episodeGaps";
 import { showMissingEpisodes } from "../core/missingEpisodes";
-import { isWatched, resolveNextUp, resumePosition, resumeSeason } from "../core/episodeNavigation";
+import { isWatched, resolveNextUp, resumePosition, resumeSeason, seriesStarted } from "../core/episodeNavigation";
 import { WatchPartyMoreRow } from "../components/WatchPartyMoreRow";
 import type { OpenItem, Session, SiloItem } from "../types";
 import { applyWatchedState, publishWatchState } from "../core/watchState";
@@ -448,9 +448,12 @@ export function SeriesScreen({ session, series, initialEpisode, onPlayEpisode, o
     : hasMachineTranslatedOverview(show.MachineTranslatedFields) && translation !== "translating");
   const showTranslateButton = !focusedEpisode && Boolean(show.PendingTranslationLanguage) && (onView === "button" || translation !== "idle");
   const advisory = advisoryAgeShown() ? advisoryBadge(show.AdvisoryAge, show.AdvisorySource) : undefined;
-  // The facts are those of the episode Play starts, as on tvOS. The description stays the show's until
+  // The facts are those of the episode Play starts, as on tvOS; a show nobody on this profile has
+  // started keeps its own (year, seasons, genres) until an episode has focus. The description stays the show's until
   // an episode has focus, as on Android TV: this is the only place that shows it.
-  const heroFacts = target ? seriesEpisodeFacts(target, titleRatings(show)) : titleFacts(show, seasonCount);
+  const started = useMemo(() => seriesStarted(allEpisodes), [allEpisodes]);
+  const factsEpisode = focusedEpisode ?? (started ? target : undefined);
+  const heroFacts = factsEpisode ? seriesEpisodeFacts(factsEpisode, titleRatings(show)) : titleFacts(show, seasonCount);
   const heroBackdrop = backdropUrl(session, show);
 
   function selectMode(next: string) {
