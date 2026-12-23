@@ -2756,7 +2756,10 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
         }
         if (event.key === "Enter" || event.key === "OK" || event.key === " ") {
           event.preventDefault(); event.stopPropagation();
-          if (!event.repeat) (document.activeElement as HTMLElement | null)?.click();
+          if (event.repeat) return;
+          // The press ends here: a row that closes the menu (a chapter) would leave its release to pause the film.
+          pressBegan.current = null;
+          (document.activeElement as HTMLElement | null)?.click();
           return;
         }
         if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
