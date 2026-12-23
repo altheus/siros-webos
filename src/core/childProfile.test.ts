@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { childFacts, childsApp, hiddenFromChild, posterSizeFor, withoutScores } from "./childProfile";
+import { childFacts, childsApp, childTrailers, hiddenFromChild, posterSizeFor, withoutScores } from "./childProfile";
 
 describe("a child's app (#450)", () => {
   it("is for a profile known to be a child's", () => {
@@ -19,6 +19,11 @@ describe("a child's app (#450)", () => {
     expect(childFacts({ Type: "Series", SeasonCount: 1 }).facts).toEqual(["1 Season"]);
     expect(childFacts({ Type: "Series", SeasonCount: 1 }, 3).facts).toEqual(["3 Seasons"]);
     expect(childFacts({ Type: "Episode" }).facts).toEqual([]);
+  });
+
+  it("offers only the trailers Silo plays", () => {
+    const local = { key: "a", title: "A", kind: "local" as const, contentId: "x1" };
+    expect(childTrailers([local, { key: "b", title: "B", kind: "youtube", youtubeKey: "yt" }])).toEqual([local]);
   });
 
   it("takes the external scores off posters, and nothing else", () => {

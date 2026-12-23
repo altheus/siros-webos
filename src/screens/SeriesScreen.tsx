@@ -656,7 +656,7 @@ export function SeriesScreen({ session, series, initialEpisode, onPlayEpisode, o
         </div></div>}
         <div className="series-related">
           {extras ? <CastSection cast={extras.cast} restoreIndex={restoreCastIndex} onOpen={onOpenPerson} /> : null}
-          {extras ? <TrailersSection trailers={extras.trailers} onPlayLocal={onPlayExtra} /> : null}
+          {extras ? <TrailersSection trailers={extras.trailers} child={child} onPlayLocal={onPlayExtra} /> : null}
           <AlsoInSection session={session} itemId={series.Id} libraryId={series.LibraryId} onOpen={onOpenCollection} />
           {similar.length ? <MediaRail rail={{ id: "similar", title: "Recommended Series", items: similar }} session={session} onOpen={onOpenSimilar} slide /> : null}
           {child ? null : <FactsSection facts={factsFor(extras)} />}

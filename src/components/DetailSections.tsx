@@ -5,6 +5,7 @@ import { placeRailItem } from "../navigation/spatial";
 import { getDetailExtras } from "../api/silo";
 import type { DetailExtras, DetailPerson, DetailTrailer } from "../api/silo";
 import { openYoutube } from "../platform/youtube";
+import { childTrailers } from "../core/childProfile";
 import type { Session } from "../types";
 
 export type DetailFact = { label: string; value: string };
@@ -68,10 +69,13 @@ export function CastSection({ cast, restoreIndex, onOpen }: {
   );
 }
 
-export function TrailersSection({ trailers, onPlayLocal }: {
+export function TrailersSection({ trailers: all, child, onPlayLocal }: {
   trailers: DetailTrailer[];
+  /** A child's profile (#450) gets no YouTube trailers. */
+  child: boolean;
   onPlayLocal: (trailer: DetailTrailer) => void;
 }) {
+  const trailers = child ? childTrailers(all) : all;
   if (!trailers.length) return null;
   return (
     <section className="detail-section">

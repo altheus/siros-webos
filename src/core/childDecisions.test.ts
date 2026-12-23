@@ -61,6 +61,17 @@ describe("what a child's profile may reach (#450)", () => {
   });
 });
 
+describe("YouTube, which no limit reaches", () => {
+  it("opens only from the Trailers row, which leaves its trailers out for a child", () => {
+    const sources = import.meta.glob<string>(["../**/*.ts", "../**/*.tsx", "!../**/*.test.ts"], { query: "?raw", import: "default", eager: true });
+    const opens = Object.keys(sources).filter(file => /openYoutube|youtube\.com|applicationManager\/launch|window\.open\(/.test(sources[file]));
+    expect(opens.sort()).toEqual(["../components/DetailSections.tsx", "../platform/youtube.ts"]);
+    const row = sources["../components/DetailSections.tsx"];
+    expect(all(row, /(openYoutube)\(/g)).toHaveLength(1);
+    expect(row).toContain("const trailers = child ? childTrailers(all) : all;");
+  });
+});
+
 describe("what is behind the children's PIN", () => {
   it("goes through leaveChild from the profile menu", () => {
     const handlers: Record<string, string> = { settings: "onProfile", "switch-profile": "onProfiles", "add-profile": "onAddProfile", "change-account": "onChangeAccount", "sign-out": "onSignOut" };

@@ -8,6 +8,7 @@
 import type { Session, SiloItem } from "../types";
 import { runtimeText, type HeroFacts } from "./heroMetadata";
 import type { OverlayData } from "./cardOverlays";
+import type { DetailTrailer } from "../api/silo";
 import type { AppSection } from "../components/TopNav";
 
 export function childsApp(session: Session | null | undefined): boolean {
@@ -59,6 +60,14 @@ export function childFacts(item: Pick<SiloItem, "Type" | "RuntimeMinutes" | "Sea
   const seasons = seasonCount ?? item.SeasonCount;
   const length = item.Type === "Series" ? (seasons && seasons > 0 ? `${seasons} ${seasons === 1 ? "Season" : "Seasons"}` : "") : runtimeText(item.RuntimeMinutes);
   return { facts: length ? [length] : [], ratings: [], sources: [] };
+}
+
+/**
+ * The trailers a child's page offers: only those Silo plays itself. The others open the YouTube app,
+ * where nothing the household set applies.
+ */
+export function childTrailers(trailers: DetailTrailer[]): DetailTrailer[] {
+  return trailers.filter(trailer => trailer.kind === "local" && Boolean(trailer.contentId));
 }
 
 /** Poster badges without the external scores. */
