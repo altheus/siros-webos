@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { imageUrl, searchBoxSets, searchItems } from "../api/silo";
+import { LoadError } from "../components/LoadError";
 import { MediaCard } from "../components/MediaCard";
 import { homeRailsKey } from "../core/homeRailsCache";
 import type { Session, SiloItem } from "../types";
@@ -31,7 +32,8 @@ export function SearchScreen({
   // The results shown on return are the ones already fetched; only a changed query searches again.
   const skipSearch = useRef(returned !== null);
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState("");
+  const [error, setError] = useState<unknown>(null);
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     if (!returned) return;
@@ -52,22 +54,21 @@ export function SearchScreen({
     if (!trimmed) {
       setItems([]);
       setLoading(false);
-      setError("");
+      setError(null);
       return () => { alive = false; };
     }
 
     const timer = window.setTimeout(async () => {
       setLoading(true);
-      setError("");
       try {
         // Box sets come first (#171, Android TV #646). Asked for beside the titles; if they take
         // more than 1.5 s once the titles are in, this search shows none rather than wait.
         const boxSets = searchBoxSets(session, trimmed);
         const results = await searchItems(session, trimmed);
         const sets = await Promise.race([boxSets, new Promise<SiloItem[]>(resolve => window.setTimeout(() => resolve([]), 1500))]);
-        if (alive) { resultsQuery.current = trimmed; setItems([...sets, ...results]); }
+        if (alive) { resultsQuery.current = trimmed; setItems([...sets, ...results]); setError(null); }
       } catch (cause) {
-        if (alive) setError(cause instanceof Error ? cause.message : "Search failed.");
+        if (alive) setError(cause);
       } finally {
         if (alive) setLoading(false);
       }
@@ -77,7 +78,7 @@ export function SearchScreen({
       alive = false;
       window.clearTimeout(timer);
     };
-  }, [query, session]);
+  }, [query, session, attempt]);
 
   return (
     <main className="content-screen search-screen">
@@ -108,8 +109,9 @@ export function SearchScreen({
           </button>
         ) : null}
       </div>
-      {loading ? <div className="screen-state compact-state">Searching…</div> : null}
-      {error ? <div className="error">{error}</div> : null}
+      {error ? (
+        <LoadError title="Couldn't search" cause={error} busy={loading} onRetry={() => setAttempt(value => value + 1)} />
+      ) : loading ? <div className="screen-state compact-state">Searching…</div> : null}
       {!query.trim() ? <p className="search-hint">Start typing to see matching titles.</p> : null}
       {query.trim() && !loading && !error ? <h2 className="search-results-heading">Results <span>{items.length}</span></h2> : null}
       {query.trim() && !loading && !error && !items.length ? (
@@ -118,7 +120,7 @@ export function SearchScreen({
           <p>Try a different title, series, episode, or person.</p>
         </div>
       ) : null}
-      {items.length ? <div className="library-grid">
+      {items.length && !error ? <div className="library-grid">
         {items.map((item, index) => (
           <MediaCard
             key={item.Id}

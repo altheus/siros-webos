@@ -3,6 +3,7 @@ import { interruptThemeMusic } from "../core/themeMusic";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { connectionStatus, holdConnectionDialog, NetworkError, onceReachable, reportNetworkFailure, subscribeConnection } from "../api/connection";
 import type Hls from "hls.js";
+import { answeredWith } from "../api/errors";
 import { pinFocusedRailItem } from "../navigation/spatial";
 import { noteCadence, notePlan, notePlaybackEvent } from "../core/playbackSummary";
 import { frameRateLabel, nextCadence, NO_CADENCE, type Cadence } from "../core/frameRate";
@@ -1030,7 +1031,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
         setUpNextCountdown(current => current ? { seconds: NEXT_UP_COUNTDOWN_SECONDS, total: NEXT_UP_COUNTDOWN_SECONDS } : current);
       }
     }).catch(error => {
-      if (String(error).includes(": 409")) { setUpNext(null); setUpNextCountdown(null); }
+      if (answeredWith(error, 409)) { setUpNext(null); setUpNextCountdown(null); }
       else showShuffleMessage("Couldn't pick another.");
     }).finally(() => setShufflePicking(false));
   }, [shuffle, upNext, shufflePicking, session, applyShuffleNext, showShuffleMessage]);

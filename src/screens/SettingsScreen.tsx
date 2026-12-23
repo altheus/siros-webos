@@ -10,6 +10,7 @@ import QRCode from "qrcode";
 import { serverRegistry } from "../core/serverRegistry";
 import { setCardOverlaysEnabled, useCardOverlays } from "../core/cardOverlayStore";
 import { clearDeviceSubtitleAppearance, clearDeviceSubtitleBrightness, clearScopedSetting, clearSetting, getSubtitleBrightness, putSubtitleBrightness, DEFAULT_SUBTITLE_APPEARANCE, getAccountRole, getEffectiveSettings, getMetadataAiAvailable, getSettingsContract, supportsTextOpacity, putProfileSubtitleAppearance, isClientLocal, putDeviceSubtitleAppearance, putScopedSetting, putSetting } from "../api/settings";
+import { errorText } from "../api/errors";
 import { SUBTITLE_APPEARANCE_CHOICES, settingsAppearanceChoices, subtitleChoiceLabel } from "../core/subtitleStyle";
 import type { SettingDefinition, SettingOption, SettingsContract, SubtitleAppearance } from "../api/settings";
 import { brightnessChoices, dimmedRgba, isDefaultBrightness, DEFAULT_SUBTITLE_BRIGHTNESS, SUBTITLE_BRIGHTNESS_KEY, SUBTITLE_RANGE_LABELS, SUBTITLE_RANGES, type SubtitleBrightness, type SubtitleRange } from "../core/subtitleBrightness";
@@ -20,7 +21,6 @@ import { getPlaybackConnection, resetLearnedLimit, runSpeedTest } from "../api/p
 import type { PlaybackConnection } from "../api/playbackConnection";
 import { getDeviceId } from "../platform/device";
 import { requestV2 } from "../api/silo";
-import { NetworkError } from "../api/connection";
 import { profileLaunchChoices, readProfileLaunchBehavior, writeProfileLaunchBehavior } from "../core/profileLaunch";
 import type { ProfileLaunchBehavior } from "../core/profileLaunch";
 import { HomeSectionsEditor } from "../components/HomeSectionsEditor";
@@ -588,9 +588,8 @@ export function SettingsScreen({
       .catch(reason => {
         if (!alive) return;
         // Once the contract is in, a later step failing is an ordinary error above the pane.
-        if (loaded) { setError(reason instanceof Error ? reason.message : "Could not load settings."); return; }
-        console.warn("[Hopper] settings load failed", reason);
-        setLoadError(reason instanceof NetworkError ? reason.message : "Silo couldn't load these settings.");
+        if (loaded) { setError(errorText(reason, "Couldn't load settings.")); return; }
+        setLoadError(errorText(reason, "Silo couldn't load these settings."));
         setRetrying(false);
       });
     return () => { alive = false; };
@@ -685,7 +684,7 @@ export function SettingsScreen({
       return true;
     } catch (reason) {
       setValues(current => new Map(current).set(definition.key, previous));
-      setError(reason instanceof Error ? reason.message : "Could not save this setting.");
+      setError(errorText(reason, "Couldn't save this setting."));
       return false;
     }
   }
@@ -789,7 +788,7 @@ export function SettingsScreen({
       } catch (reason) {
         setValues(current => new Map(current).set(key, previous));
         setSources(current => new Map(current).set(key, previousSource ?? ""));
-        setError(reason instanceof Error ? reason.message : "Could not save this setting.");
+        setError(errorText(reason, "Couldn't save this setting."));
         return false;
       }
       return true;
@@ -813,7 +812,7 @@ export function SettingsScreen({
       await refreshPlaybackValue(key);
       return true;
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "Could not reset this setting.");
+      setError(errorText(reason, "Couldn't reset this setting."));
       return false;
     }
   }
@@ -1166,7 +1165,7 @@ export function SettingsScreen({
       setPosterSize(previousSize);
       setPosterSource(previousSource);
       document.documentElement.dataset.posterSize = previousSize;
-      setError(reason instanceof Error ? reason.message : "Could not save poster size.");
+      setError(errorText(reason, "Couldn't save poster size."));
     }
   }
 
@@ -1182,7 +1181,7 @@ export function SettingsScreen({
       if (["compact", "standard", "large"].includes(size)) { setPosterSize(size); document.documentElement.dataset.posterSize = size; }
       setPosterSource(entry?.source ?? "");
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "Could not change poster size scope.");
+      setError(errorText(reason, "Couldn't change poster size scope."));
     }
   }
 
@@ -1198,7 +1197,7 @@ export function SettingsScreen({
       setPosterSource(entry?.source ?? "");
       requestAnimationFrame(() => document.querySelector<HTMLElement>("[data-setting-key='poster-size']")?.focus());
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "Could not reset poster size.");
+      setError(errorText(reason, "Couldn't reset poster size."));
     }
   }
 
@@ -1211,7 +1210,7 @@ export function SettingsScreen({
       await putSetting(session, definition, next);
     } catch (reason) {
       setCardOverlaysEnabled(session, !next);
-      setError(reason instanceof Error ? reason.message : "Could not change poster badges.");
+      setError(errorText(reason, "Couldn't change poster badges."));
     }
   }
 
@@ -1313,7 +1312,7 @@ export function SettingsScreen({
       setValues(current => new Map(current).set(key, previous));
       setTitleArtEnabled(previous !== false);
       setSources(current => new Map(current).set(key, previousSource ?? ""));
-      setError(reason instanceof Error ? reason.message : "Could not save title art.");
+      setError(errorText(reason, "Couldn't save title art."));
     }
   }
 
@@ -1386,7 +1385,7 @@ export function SettingsScreen({
       if (subtitleDeviceOnly) await putDeviceSubtitleAppearance(session, next);
       else await putProfileSubtitleAppearance(session, next);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "Could not save subtitle appearance.");
+      setError(errorText(reason, "Couldn't save subtitle appearance."));
     }
     requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-setting-key='subtitle-appearance-${key}']`)?.focus());
   }
@@ -1396,7 +1395,7 @@ export function SettingsScreen({
     try {
       if (subtitleDeviceOnly) await putDeviceSubtitleAppearance(session, DEFAULT_SUBTITLE_APPEARANCE);
       else await putProfileSubtitleAppearance(session, DEFAULT_SUBTITLE_APPEARANCE);
-    } catch (reason) { setError(reason instanceof Error ? reason.message : "Could not reset subtitle appearance."); return; }
+    } catch (reason) { setError(errorText(reason, "Couldn't reset subtitle appearance.")); return; }
     if (brightness && !isDefaultBrightness(brightness.value)) await saveBrightness(DEFAULT_SUBTITLE_BRIGHTNESS, "subtitle-appearance-reset");
   }
 
@@ -1444,7 +1443,7 @@ export function SettingsScreen({
         }
       } catch (reason) {
         setSubtitleDeviceOnly(!next);
-        setError(reason instanceof Error ? reason.message : "Could not change subtitle scope.");
+        setError(errorText(reason, "Couldn't change subtitle scope."));
         return;
       }
     }

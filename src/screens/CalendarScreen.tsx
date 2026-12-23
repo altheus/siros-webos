@@ -4,6 +4,7 @@ import { MediaCard } from "../components/MediaCard";
 import { focusFirstContentCard } from "../navigation/spatial";
 import type { Session, SiloCalendarItem, SiloItem } from "../types";
 import { LoadingState } from "../components/LoadingState";
+import { LoadError } from "../components/LoadError";
 
 type CalendarFilter = "all" | "following" | "trending";
 
@@ -52,7 +53,8 @@ export function CalendarScreen({ session, onOpen }: {
   const [filter, setFilter] = useState<CalendarFilter>("all");
   const [days, setDays] = useState<Awaited<ReturnType<typeof getCalendar>>>([]);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
+  const [error, setError] = useState<unknown>(null);
+  const [attempt, setAttempt] = useState(0);
 
   const dates = useMemo(() => Array.from({ length: 7 }, (_, index) => {
     const date = new Date(week);
@@ -71,16 +73,15 @@ export function CalendarScreen({ session, onOpen }: {
     const end = new Date(week);
     end.setDate(week.getDate() + 6);
     setLoading(true);
-    setError("");
     getCalendar(session, dateKey(week), dateKey(end), filter)
-      .then(result => { if (alive) setDays(result); })
-      .catch(cause => { if (alive) setError(cause instanceof Error ? cause.message : "Could not load the release calendar."); })
+      .then(result => { if (alive) { setDays(result); setError(null); } })
+      .catch(cause => { if (alive) setError(cause); })
       .finally(() => { if (alive) setLoading(false); });
     return () => { alive = false; };
-  }, [session, week, filter]);
+  }, [session, week, filter, attempt]);
 
   useEffect(() => {
-    if (loading) return;
+    if (loading || error) return;
     const frame = requestAnimationFrame(focusFirstContentCard);
     return () => cancelAnimationFrame(frame);
   }, [loading, selectedItems]);
@@ -146,8 +147,9 @@ export function CalendarScreen({ session, onOpen }: {
         )}
         <span className="calendar-month">{monthLabel}</span>
       </div>
-      {error ? <div className="error">{error}</div> : null}
-      {loading ? <LoadingState label="Loading release calendar" /> : selectedItems.length ? (
+      {error ? (
+        <LoadError title="Couldn't load the release calendar" cause={error} busy={loading} onRetry={() => setAttempt(value => value + 1)} />
+      ) : loading ? <LoadingState label="Loading release calendar" /> : selectedItems.length ? (
         <section className="calendar-releases" aria-label={`Releases for ${selectedDate}`}>
           <h2>{new Date(`${selectedDate}T12:00:00`).toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" })}</h2>
           <div className="library-grid">
@@ -165,7 +167,7 @@ export function CalendarScreen({ session, onOpen }: {
             })}
           </div>
         </section>
-      ) : !error ? <div className="empty-state compact-empty-state"><h2>No releases for this day</h2><p>Choose another day or calendar filter.</p></div> : null}
+      ) : <div className="empty-state compact-empty-state"><h2>No releases for this day</h2><p>Choose another day or calendar filter.</p></div>}
     </main>
   );
 }

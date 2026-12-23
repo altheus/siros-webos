@@ -7,6 +7,7 @@ import {
   sessionFromApprovedDeviceLogin,
   type DeviceLoginStart
 } from "../api/deviceLogin";
+import { errorText } from "../api/errors";
 import { TvButton } from "../components/TvButton";
 import type { Session } from "../types";
 
@@ -118,7 +119,7 @@ export function DeviceLoginScreen({
             timer = window.setTimeout(poll, intervalSeconds * 1000);
           } catch (err) {
             if (stopped.current) return;
-            setError(err instanceof Error ? err.message : "Could not check sign-in status.");
+            setError(errorText(err, "Couldn't check the sign-in."));
             timer = window.setTimeout(poll, Math.max(5, intervalSeconds) * 1000);
           }
         };
@@ -127,7 +128,7 @@ export function DeviceLoginScreen({
       } catch (err) {
         if (stopped.current) return;
         setStatus("Could not create code");
-        setError(err instanceof Error ? err.message : "Device sign-in is unavailable.");
+        setError(errorText(err, "Couldn't create a sign-in code."));
       }
     }
 
