@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Session } from "../types";
+import { apiError, authExpired, NetworkError } from "./errors";
 
 const calls: Array<{ path: string; init: RequestInit }> = [];
 let answer: unknown;
@@ -244,13 +245,13 @@ describe("member state and the picker", () => {
 
 describe("errors", () => {
   it("reads the status from requestV2's error", () => {
-    expect(wp.errorStatus(new Error("/watch-together/rooms/r1/ws-ticket: 409 Conflict: {}"))).toBe(409);
-    expect(wp.errorStatus(new Error("AUTH_EXPIRED"))).toBe(401);
-    expect(wp.errorStatus(new Error("NetworkError"))).toBeUndefined();
+    expect(wp.errorStatus(apiError("/watch-together/rooms/r1/ws-ticket", 409, "{}"))).toBe(409);
+    expect(wp.errorStatus(authExpired("/watch-together/rooms"))).toBe(401);
+    expect(wp.errorStatus(new NetworkError())).toBeUndefined();
   });
 
   it("treats 403, 404, 409 and 422 as the end of the room", () => {
-    for (const status of [403, 404, 409, 422]) expect(wp.isTerminalRoomRefusal(new Error(`/x: ${status} X`))).toBe(true);
-    for (const status of [401, 429, 500, 503]) expect(wp.isTerminalRoomRefusal(new Error(`/x: ${status} X`))).toBe(false);
+    for (const status of [403, 404, 409, 422]) expect(wp.isTerminalRoomRefusal(apiError("/x", status))).toBe(true);
+    for (const status of [401, 429, 500, 503]) expect(wp.isTerminalRoomRefusal(apiError("/x", status))).toBe(false);
   });
 });

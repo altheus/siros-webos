@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { getSectionBrowsePage, imageUrl } from "../api/silo";
+import { answeredWith, errorText } from "../api/errors";
 import { MediaCard } from "../components/MediaCard";
 import { LoadingState } from "../components/LoadingState";
+import { LoadError } from "../components/LoadError";
 import { focusFirstContentCard } from "../navigation/spatial";
 import { filterTvVisibleTypes, matchesLibraryMediaScope } from "../core/tvMediaTypes";
 import type { OpenItem, Session, SiloItem } from "../types";
@@ -52,7 +54,7 @@ async function loadSectionPage(
 }
 
 function isUnavailable(error: unknown) {
-  return error instanceof Error && error.message.includes(": 404 ");
+  return answeredWith(error, 404);
 }
 
 function sectionBrowseKey(args: SectionBrowseArgs) {
@@ -68,7 +70,7 @@ export function SectionBrowseScreen({ session, args, onOpen }: {
   const [nextCursor, setNextCursor] = useState<string | undefined>();
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
-  const [error, setError] = useState("");
+  const [error, setError] = useState<unknown>(null);
   const [loadMoreError, setLoadMoreError] = useState("");
   const [unavailable, setUnavailable] = useState(false);
   const [reloadToken, setReloadToken] = useState(0);
@@ -81,7 +83,6 @@ export function SectionBrowseScreen({ session, args, onOpen }: {
     setItems([]);
     setNextCursor(undefined);
     setLoading(true);
-    setError("");
     setLoadMoreError("");
     setUnavailable(false);
     loadSectionPage(session, args, undefined)
@@ -89,12 +90,13 @@ export function SectionBrowseScreen({ session, args, onOpen }: {
         if (!alive) return;
         setItems(page.added);
         setNextCursor(page.nextCursor);
+        setError(null);
         setLoading(false);
       })
       .catch((cause: unknown) => {
         if (!alive) return;
-        if (isUnavailable(cause)) setUnavailable(true);
-        else setError(cause instanceof Error ? cause.message : "Couldn't load this row.");
+        if (isUnavailable(cause)) { setUnavailable(true); setError(null); }
+        else setError(cause);
         setLoading(false);
       });
     return () => { alive = false; };
@@ -113,7 +115,7 @@ export function SectionBrowseScreen({ session, args, onOpen }: {
       });
       setNextCursor(page.nextCursor === nextCursor ? undefined : page.nextCursor);
     } catch (cause: unknown) {
-      setLoadMoreError(cause instanceof Error ? cause.message : "Could not load more.");
+      setLoadMoreError(errorText(cause, "Couldn't load more."));
     } finally {
       loadingRef.current = false;
       setLoadingMore(false);
@@ -131,7 +133,7 @@ export function SectionBrowseScreen({ session, args, onOpen }: {
   }, [loadMore, nextCursor, items.length]);
 
   useEffect(() => {
-    if (loading) return;
+    if (loading || error) return;
     const target = sectionReturnTargets.get(argsKey);
     const frame = requestAnimationFrame(() => {
       if (!target) {
@@ -147,7 +149,7 @@ export function SectionBrowseScreen({ session, args, onOpen }: {
       }
     });
     return () => cancelAnimationFrame(frame);
-  }, [loading, argsKey]);
+  }, [loading, error, argsKey]);
 
   if (unavailable) {
     return (
@@ -160,21 +162,14 @@ export function SectionBrowseScreen({ session, args, onOpen }: {
     );
   }
 
-  if (loading && !items.length) return <LoadingState label="Loading" />;
+  if (loading && !items.length && !error) return <LoadingState label="Loading" />;
   if (error && !items.length) {
     return (
       <main className="content-screen">
         <div className="screen-title">
           <h1>{args.title}</h1>
         </div>
-        <div className="screen-state browse-error-state">
-          <div>{error}</div>
-          <div className="browse-error-actions">
-            <button type="button" data-tv-focusable="true" className="browse-dropdown-trigger" onClick={() => setReloadToken(value => value + 1)}>
-              <span>Retry</span>
-            </button>
-          </div>
-        </div>
+        <LoadError title="Couldn't load this row" cause={error} busy={loading} onRetry={() => setReloadToken(value => value + 1)} />
       </main>
     );
   }
@@ -199,7 +194,7 @@ export function SectionBrowseScreen({ session, args, onOpen }: {
             ))}
           </div>
           <div ref={sentinelRef} className="browse-load-more" aria-hidden="true">
-            {loadingMore ? "Loading more…" : loadMoreError ? <button type="button" data-tv-focusable="true" className="browse-dropdown-trigger" onClick={() => void loadMore()}><span>Retry</span></button> : null}
+            {loadingMore ? "Loading more…" : loadMoreError ? <button type="button" data-tv-focusable="true" className="browse-dropdown-trigger" onClick={() => void loadMore()}><span>Try Again</span></button> : null}
           </div>
         </>
       ) : (

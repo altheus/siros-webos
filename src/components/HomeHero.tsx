@@ -322,7 +322,7 @@ export const HomeHero = forwardRef<HomeHeroHandle, Props>(function HomeHero({ ra
   );
 });
 
-type TvBackdropHandle = {
+export type TvBackdropHandle = {
   /** Load `url` (if it is not the one showing) and fade it in. */
   show: (url: string) => void;
   /** Fade the backdrop out while focus is moving. */
@@ -348,7 +348,7 @@ const WASH_HEIGHT = 54;
 /** Where the art sits in that bitmap (it covers 64% of the width from the right, and 58% of the height), with its soft edges. */
 const WASH_HOLE = { left: 34.5, fadeX: 19.5, top: 18, bottom: 31.5 };
 
-const TvBackdrop = forwardRef<TvBackdropHandle>(function TvBackdrop(_props, ref) {
+export const TvBackdrop = forwardRef<TvBackdropHandle>(function TvBackdrop(_props, ref) {
   const first = useRef<HTMLImageElement>(null);
   const second = useRef<HTMLImageElement>(null);
   /** Which element holds the current image. */
