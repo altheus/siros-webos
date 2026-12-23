@@ -4,6 +4,7 @@ import type { ThemeSelection } from "../core/themeMusic";
 import type { DisplayRating, HomeRail, ItemsResponse, Session, TemporaryLane, SiloCalendarDay, SiloBoxSet, SiloCalendarItem, SiloCollection, SiloItem, SiloLibrary, SiloMediaRequest, SiloProfile, SiloRequestResult } from "../types";
 import { serverRegistry } from "../core/serverRegistry";
 import { pickerCategories, type AvatarCategory } from "../core/profileAvatars";
+import { FILMOGRAPHY_SORTS, type FilmographyCounts, type FilmographyType, type FilmographyView } from "../core/personPage";
 import { getDeviceId } from "../platform/device";
 import { publishSessionExpired, serverFetch } from "./connection";
 
@@ -2035,14 +2036,27 @@ export async function findPersonId(session: Session, name: string): Promise<stri
   return match ? String(match.id) : undefined;
 }
 
-export async function getPersonFilmographyPage(session: Session, personId: string, cursor?: string): Promise<{ items: SiloItem[]; nextCursor?: string }> {
-  const params = new URLSearchParams({ source: "person", person_id: personId, limit: "60" });
+/** A page of a person's titles, sorted and split by the server. Catalog cards carry no role. */
+export async function getPersonFilmographyPage(session: Session, personId: string, view: FilmographyView, cursor?: string): Promise<{ items: SiloItem[]; nextCursor?: string }> {
+  const params = new URLSearchParams({ source: "person", person_id: personId, sort: FILMOGRAPHY_SORTS[view.sort], limit: "60" });
+  if (view.type) params.set("type", view.type);
   if (cursor) params.set("cursor", cursor);
   const page = await requestV2<NativeCatalogPage>(session, `/catalog?${params}`);
   return {
     items: (page.items ?? []).map(toItem).filter(item => item.Id),
     nextCursor: page.page?.has_more ? page.page.next_cursor : undefined
   };
+}
+
+/** How many titles a person has, for a filmography longer than one page: a one-title read of each kind, as Android TV's filters do. */
+export async function getPersonFilmographyCounts(session: Session, personId: string): Promise<FilmographyCounts> {
+  const count = async (type?: FilmographyType) => {
+    const params = new URLSearchParams({ source: "person", person_id: personId, limit: "1" });
+    if (type) params.set("type", type);
+    return (await requestV2<{ total?: number }>(session, `/catalog?${params}`)).total ?? 0;
+  };
+  const [all, movie, series] = await Promise.all([count(), count("movie"), count("series")]);
+  return { all, movie, series };
 }
 
 /** The server's accent colour from its public branding (#201): the admin's "#rrggbb", or null when unset. */
