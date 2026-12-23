@@ -5,6 +5,8 @@ import { AppNoticeHost } from "./components/AppNotice";
 import "./styles.css";
 import { afterBootSplashStarts, releaseBootSplashWhenDone } from "./core/bootSplash";
 import { migrateSignIns, serverRegistry } from "./core/serverRegistry";
+import { startLaunchHome } from "./core/launchHome";
+import { requiresSelectionAtLaunch } from "./core/profileLaunch";
 import { loadSecrets } from "./core/secureStore";
 import { probeDisplayHdr } from "./platform/displayHdr";
 import { probeDtsAudio } from "./platform/dtsAudio";
@@ -29,7 +31,11 @@ void loadSecrets()
   .catch(error => console.warn("[Hopper] secure storage", error))
   .finally(() => {
     console.info(`[Hopper] sign-in storage ready in ${Math.round(performance.now() - secretsStartedAt)} ms`);
-    releaseBootSplashWhenDone(Boolean(serverRegistry.active()?.session));
+    const session = serverRegistry.active()?.session;
+    releaseBootSplashWhenDone(Boolean(session));
+    // Home's rows, asked for before the app renders (#424). Not when a profile is chosen first, nor
+    // on the dev server, whose requests go through its proxy.
+    if (session && !import.meta.env.DEV && !requiresSelectionAtLaunch()) startLaunchHome(session);
     afterBootSplashStarts(() => {
       ReactDOM.createRoot(document.getElementById("root")!).render(
         <React.StrictMode>
