@@ -12,7 +12,7 @@ import { playerBack } from "../core/playerBack";
 import { nextSeekStep, type SeekStep } from "../core/seekLanding";
 import { decideSeek, mountedFileRange, mountedStreamRange } from "../core/seekPolicy";
 import { bufferedEndAt, IN_PLACE_RULES, NEW_STREAM_RULE, skipLanded, SkipWatch } from "../core/skipWatch";
-import { type Chapter, allowDirectPlay, invalidateWatchDetail, pinMediaFile, PlaybackRefused, serverPlaybackFeatures, isAudioOnlyFile, pickedQualityCap, pickedQualityOf, startCapKbps, type PickedQuality, recoveryFeatureOn, planSummaryDiagnostics, reportPlanSummary, type ReportedPlan, degradationCodes, elementAudioTrack, playingFileId, playingVersion, syncProgress, isDirectPlay, allowDolbyAudio, playbackServerEnd, playbackServerEndNotice, setBufferingQualityMode, selectPlaybackVersion, getMarkers, isDolbyAudio, getTrickplay, getWatchDetail, prefetchWatchDetail, playbackUrl, replanPlaybackV3, reportProgress, saveAudioPreference, startPlaybackV3, startQuality, stopPlayback, stopPlaybackKeepalive, type AudioTrack, type FileMarkers, subtitleUnplayable, type PlaybackChoices, type PlaybackFailure, type PlaybackPlan, type Quality, type SubtitleInventory, type Trickplay, type WatchDetail } from "../api/playback";
+import { type Chapter, allowDirectPlay, fromDeliveryNode, NODE_REFUSED, invalidateWatchDetail, pinMediaFile, PlaybackRefused, serverPlaybackFeatures, isAudioOnlyFile, pickedQualityCap, pickedQualityOf, startCapKbps, type PickedQuality, recoveryFeatureOn, planSummaryDiagnostics, reportPlanSummary, type ReportedPlan, degradationCodes, elementAudioTrack, playingFileId, playingVersion, syncProgress, isDirectPlay, allowDolbyAudio, playbackServerEnd, playbackServerEndNotice, setBufferingQualityMode, selectPlaybackVersion, getMarkers, isDolbyAudio, getTrickplay, getWatchDetail, prefetchWatchDetail, playbackUrl, replanPlaybackV3, reportProgress, saveAudioPreference, startPlaybackV3, startQuality, stopPlayback, stopPlaybackKeepalive, type AudioTrack, type FileMarkers, subtitleUnplayable, type PlaybackChoices, type PlaybackFailure, type PlaybackPlan, type Quality, type SubtitleInventory, type Trickplay, type WatchDetail } from "../api/playback";
 import { autoSubtitleIndex, profileSubtitleLanguage, saveSubtitlePreference, subtitlePreferencesReady } from "../api/subtitlePreference";
 import { refusedForSubtitle } from "../core/autoSubtitle";
 import { lowerQualityOfferText, lowerQualityOption, ProgressWatch, RebufferWatch, usePartyBinding, type PartyExit, type PartyPlayback } from "./playerWatchParty";
@@ -707,6 +707,8 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
    * loadedmetadata, just before the first frame, so until then the video reads as paused.
    */
   const awaitingStart = useRef(false);
+  /** The playback attempt whose file was already asked for from the main server. */
+  const nodeRetried = useRef("");
   /** The viewer paused during that wait: the start stops on its first frame instead of playing. */
   const pausedBeforeStart = useRef(false);
   /** A seek in a direct-played file that may need stepping forward when it lands short (#351). */
@@ -2618,6 +2620,35 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     }
   }
 
+  // A file the TV would not play as it is: play it again over HLS.
+  function restartOverHls(reason: string) {
+    clientDiagnostic("direct play failed; starting again over HLS", { reason });
+    if (!session.temporary) notePlaybackEvent(`direct play failed, HLS instead: ${reason}`);
+    allowDirectPlay(false);
+    directGivenUp.current = true;
+    clearError();
+    void resumeAfterOutage(sourcePosition());
+  }
+
+  // Asks for the same file from Silo's main server. If that can't be had, plays it over HLS.
+  async function replanFromMainServer(active: PlaybackState, reason: string) {
+    const id = ++restartIdCounter.current;
+    restartId.current = id;
+    try {
+      const next = await replanPlaybackV3(session, active, "failure_recovery", sourcePosition(), qualityRef.current, active.plan.selected_tracks, null, { classification: NODE_REFUSED, message: reason });
+      if (unmounted.current || restartId.current !== id) return;
+      restartId.current = 0;
+      if (stateRef.current !== active) return;
+      clientDiagnostic("main server replan", { delivery: next.plan.delivery, deliveryNode: fromDeliveryNode(session, next.plan) });
+      installPlan(next);
+    } catch (failed) {
+      if (unmounted.current || restartId.current !== id) return;
+      restartId.current = 0;
+      if (serverEnded.current(failed)) return;
+      restartOverHls(failed instanceof Error ? failed.message : String(failed));
+    }
+  }
+
   recoverStream.current = (failure: PlaybackFailure) => {
     const reason = failure.message ?? failure.classification;
     const active = stateRef.current;
@@ -2637,12 +2668,17 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     // A file the TV would not play as it is: play it again over HLS, before any other recovery. Once:
     // if Silo sends the file again all the same, that failure counts like any other below.
     if (recoveryStep({ direct: isDirectPlay(active.plan), directGivenUp: directGivenUp.current, attempt: 1, dolby: false }) === "without_direct") {
-      clientDiagnostic("direct play failed; starting again over HLS", { reason });
-      if (!session.temporary) notePlaybackEvent(`direct play failed, HLS instead: ${String(reason)}`);
-      allowDirectPlay(false);
-      directGivenUp.current = true;
-      clearError();
-      void resumeAfterOutage(sourcePosition());
+      // The TV reports a delivery node it can't reach just like a file it can't play. So ask once
+      // for the same file from Silo's main server before converting it.
+      if (fromDeliveryNode(session, active.plan) && nodeRetried.current !== active.playbackAttemptId) {
+        nodeRetried.current = active.playbackAttemptId;
+        clientDiagnostic("direct play from a delivery node failed; asking the main server for the file", { reason });
+        if (!session.temporary) notePlaybackEvent(`direct play from a delivery node failed, main server instead: ${reason}`);
+        clearError();
+        void replanFromMainServer(active, reason);
+        return true;
+      }
+      restartOverHls(reason);
       return true;
     }
     const failures = streamFailures.current;
