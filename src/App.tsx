@@ -1511,7 +1511,9 @@ export default function App() {
           const shown = leftForOnDeck(route.item, position, ended);
           publishOwn(shown);
           settleAfterPlayer(route, exit.stopped);
-          openSimilar({ name: "details", item: shown, back: route.back }, pick);
+          // Played from the film's own page: that page is the one to chain from, not a second copy of it.
+          const own = route.back?.name === "details" && route.back.item.Id === shown.Id ? route.back : undefined;
+          openSimilar(own ? { ...own, item: shown } : { name: "details", item: shown, back: route.back }, pick);
         }}
         onBack={(position, exit) => {
           const shown = applyResumeState(route.item, position);

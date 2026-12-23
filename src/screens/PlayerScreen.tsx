@@ -762,6 +762,8 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
    * `detail` for the log and Report a Problem. The first report of a failure is the one kept.
    */
   const failPlayback = useCallback((message: string, code: string, detail: Record<string, unknown> = {}, at?: number) => {
+    // The film has ended: nothing that happens to its stream now is the viewer's concern (#446).
+    if (filmEndingRef.current.hasEnded()) return;
     clientDiagnostic("playback failed", { code, shown: message, ...detail });
     if (!session.temporary) notePlaybackEvent(`playback failed: ${code}`);
     if (failedAt.current == null) failedAt.current = at ?? sourcePosition();
@@ -775,6 +777,8 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
   }, [session, sourcePosition]);
 
   const installPlan = useCallback((next: PlaybackState, playThroughSeconds = PLAY_THROUGH_SEEK_SECONDS) => {
+    // A seek, quality pick or restart answered after the film ended (#446): stop it, don't play it.
+    if (filmEndingRef.current.hasEnded()) { void stopPlayback(session, next.plan.session_id).catch(() => undefined); return; }
     const replacesPlaying = stateRef.current?.playbackAttemptId === next.playbackAttemptId;
     stateRef.current = next;
     failedAt.current = null;
@@ -2447,6 +2451,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
 
   /** Starts the stream again where it stopped, once the server answers. */
   async function resumeAfterOutage(at: number) {
+    if (filmEndingRef.current.hasEnded()) return;
     const active = stateRef.current;
     if (!active || !detail || !version) {
       // Nothing had started: run the start-up again.
@@ -2554,6 +2559,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
   recoverStream.current = (failure: PlaybackFailure) => {
     const reason = failure.message ?? failure.classification;
     const active = stateRef.current;
+    if (filmEndingRef.current.hasEnded()) return true;
     if (!active || !detail || !version || outageWait.current) return false;
     // Already starting again: the same fault reported twice, not a second failure.
     if (restartId.current) return true;
@@ -3350,7 +3356,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     audioOnly,
     controls: hud,
     menu: Boolean(panel || hudPicker || subtitleSearch || aiDialog || partyLobby),
-    upNext: upNextCard != null,
+    upNext: upNextCard != null || filmEnding.page != null,
     trouble: Boolean(error) || connectionLost || busy || buffering,
     pill: pill?.secondsRemaining != null || bufferQuality.notice != null || bufferQuality.pill.kind !== "hidden" || offeredQuality != null,
     seeking: cleanSeek != null || scrubPreview != null || tapPreview != null || skipFeedback != null
@@ -3583,7 +3589,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     </section> : null}
 
     {filmEnding.offered && filmEnding.content ? <FilmEndingOffer session={session} content={filmEnding.content} controls={hud} onTake={openFilmEnding} /> : null}
-    {filmEnding.page && filmEnding.content ? <FilmEnding session={session} film={item} content={filmEnding.content} ended={filmEnding.page === "ended"} pane={upNextPane} onPlay={playOnDeck} onOpen={openTitle} onKeepWatching={keepWatching} onExit={() => exitPlayer()} /> : null}
+    {filmEnding.page && filmEnding.content ? <FilmEnding session={session} film={item} content={filmEnding.content} ended={filmEnding.page === "ended"} pane={upNextPane} onPlay={playOnDeck} onOpen={openTitle} onKeepWatching={keepWatching} onExit={() => exitPlayer()} onRated={filmEnding.rated} /> : null}
 
     {subtitleSearch ? <SubtitleSearchDialog session={session} mediaFileId={subtitleSearch.fileId} defaultLanguage={subtitleSearch.language} onClose={closeSubtitleSearch} onDownloaded={refreshAfterSubtitleDownload} /> : null}
     {aiDialog && aiStatus && aiStore.current ? <AiTranslateDialog store={aiStore.current.store} status={aiStatus} defaultTargetLanguage={aiDialog.language} onClose={closeAiTranslate}

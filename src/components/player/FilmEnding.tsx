@@ -19,13 +19,14 @@ type PageProps = {
   onOpen: (title: SiloItem) => void;
   onKeepWatching: () => void;
   onExit: () => void;
+  onRated: (rating: number) => void;
 };
 
 /**
  * The page a film ends on (#446), in the Up Next card's layout and grid: the next film in its box
  * set, "How was it?", then similar titles. Each part is left out when it has nothing to show.
  */
-export function FilmEnding({ session, film, content, ended, pane, onPlay, onOpen, onKeepWatching, onExit }: PageProps) {
+export function FilmEnding({ session, film, content, ended, pane, onPlay, onOpen, onKeepWatching, onExit, onRated }: PageProps) {
   const { next, similar } = content;
   const page = useRef<HTMLElement>(null);
   const [fadesIn] = useState(ended);
@@ -36,7 +37,7 @@ export function FilmEnding({ session, film, content, ended, pane, onPlay, onOpen
   }, [ended]);
   const [rated] = useState(content.rating);
   const asks = content.rate && !rated;
-  const rating = content.rate ? <RatingStars session={session} itemId={film.Id} rating={content.rating} /> : null;
+  const rating = content.rate ? <RatingStars session={session} itemId={film.Id} rating={content.rating} onRated={onRated} /> : null;
   const shown = next ?? film;
   const art = artUrl(session, shown);
   return (

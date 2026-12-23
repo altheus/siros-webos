@@ -6621,3 +6621,8 @@ html[data-poster-size="large"] .wide-rail .media-card:focus { transform: scale(1
 .player-hdr .buffering-pill-button:focus { border-color: #BDBDBD; background: #BDBDBD; color: #000; }
 .player-hdr .player-cast .detail-cast-card:focus .detail-cast-photo { box-shadow: 0 0 0 4px #BDBDBD; }
 .player-hdr .player-on-deck-card:focus .player-on-deck-art { box-shadow: 0 0 0 3px #BDBDBD, 0 10px 24px rgba(0,0,0,.46); }
+/* The page a film ends on and its offer in the credits (#446). */
+.player-hdr .player-ending h3,
+.player-hdr .player-ending-offer { color: #BDBDBD; }
+.player-hdr .player-ending-offer:focus { border-color: #BDBDBD; }
+.player-hdr .player-ending .rating-stars:focus { border-color: #BDBDBD; color: #BDBDBD; }
