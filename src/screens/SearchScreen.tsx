@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { imageUrl, searchBoxSets, searchItems } from "../api/silo";
+import { holdBlipReload } from "../api/connection";
 import { LoadError } from "../components/LoadError";
 import { MediaCard } from "../components/MediaCard";
 import { SEARCH_SETTLED_MS, forgetRecentSearches, recentSearches, rememberSearch, removeRecentSearch } from "../core/recentSearches";
@@ -107,6 +108,9 @@ export function SearchScreen({
     setRecent([]);
     field.current?.focus({ preventScroll: true });
   }
+
+  // A failed search tries again here (LoadError). Loading the screen again would lose what was typed.
+  useEffect(() => holdBlipReload(), []);
 
   useEffect(() => {
     if (!returned) return;
