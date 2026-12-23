@@ -24,6 +24,7 @@ export function TopNav({
   onRequests,
   onHistory,
   onWatchParty,
+  onPickForUs,
   onProfiles,
   onAddProfile,
   onSignOut,
@@ -40,6 +41,8 @@ export function TopNav({
   onHistory: () => void;
   /** Watch Party (#329), after Requests as on Android TV; absent where it isn't offered. */
   onWatchParty?: () => void;
+  /** Pick Something for Us (#448), last under For You; shown only where the server has it. */
+  onPickForUs: () => void;
   onProfiles: () => void;
   onAddProfile: () => void;
   onSignOut: () => void;
@@ -163,6 +166,10 @@ export function TopNav({
     requestAnimationFrame(() => document.querySelector<HTMLElement>("[data-profile-menu-item='sign-out']")?.focus());
   }
 
+  const picksOffered = usePicksOffered(session);
+  // Normally known since soon after the launch (App.tsx); this asks again if that got no answer.
+  useEffect(() => { if (openMenu === "forYou") void checkPicksOffered(session); }, [openMenu, session]);
+
   function showMenu(id: PrimaryNavId) {
     setOpenMenu(["movies", "series", "music", "audiobooks", "forYou"].includes(id) ? id : null);
     setOpenLibrary(null);
@@ -277,6 +284,7 @@ export function TopNav({
                     <CalloutButton icon="sparkles" onClick={() => selectSection("forYou")}>Recommendations</CalloutButton>
                     <CalloutButton icon="heart" onClick={() => selectSection("favorites")}>Favorites</CalloutButton>
                     <CalloutButton icon="bookmark" onClick={() => selectSection("watchlist")}>Watchlist</CalloutButton>
+                    {picksOffered ? <CalloutButton icon="film" onClick={() => { setOpenMenu(null); onPickForUs(); }}>Pick Something for Us</CalloutButton> : null}
                   </div>
                 </div>
               ) : null}
@@ -466,5 +474,6 @@ function isSiloAsset(value: string) {
 import { useEffect, useState } from "react";
 import { ensureAccessToken, getLibraryCollectionSections, getProfileLimits } from "../api/silo";
 import { profileAvatarText, profileAvatarUrl } from "../core/profileAvatars";
+import { checkPicksOffered, usePicksOffered } from "../core/picksOffered";
 import { serverRegistry } from "../core/serverRegistry";
 import type { Session, SiloLibrary } from "../types";
