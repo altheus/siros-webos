@@ -1423,6 +1423,8 @@ textarea:hover:not(:focus) {
 }
 .player-chrome.visible { opacity: 1; }
 .player-chrome.visible * { pointer-events: auto; }
+/* The gradient is part of the picture: a click on it plays or pauses (#437). The block over it stays dead. */
+.player-chrome.visible .player-scrim { pointer-events: none; }
 
 /* Bottom scrim + overlay column (TvPlayerIdleOverlay): 270dp gradient, then
    eyebrow / title / scrubber / transport at the 48dp side + 26dp bottom insets. */
