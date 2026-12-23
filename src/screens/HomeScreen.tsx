@@ -5,6 +5,7 @@ import { focusFirstContentCard } from "../navigation/spatial";
 import { loadHomeLayout } from "../api/homeLayout";
 import { arrangeHomeRails, hasLocalHomeLayout, readHomeSectionLayout } from "../core/homeSections";
 import { cachedHomeRails, homeRailsKey, storeHomeRails } from "../core/homeRailsCache";
+import { useHomeRemovals, withoutRemovedSince } from "../core/homeDismissal";
 import { useWatchStateRefresh } from "../core/watchState";
 import type { HomeRail, OpenItem, Session } from "../types";
 import { LoadingState } from "../components/LoadingState";
@@ -28,9 +29,10 @@ export function HomeScreen({
     const cached = cachedHomeRails(session);
     if (cached) setRails(cached);
     setLoading(!cached);
+    const startedAt = performance.now();
     getHomeRails(session)
       .then((next) => {
-        const merged = storeHomeRails(session, next);
+        const merged = storeHomeRails(session, withoutRemovedSince(session, next, startedAt));
         if (alive) { setRails(merged); setError(""); }
       })
       // A failed refresh keeps the rows already on screen.
@@ -40,9 +42,13 @@ export function HomeScreen({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key]);
 
-  const refreshRails = useCallback(() => getHomeRails(session)
-    .then(next => setRails(storeHomeRails(session, next)))
-    .catch(() => undefined), [session]);
+  const refreshRails = useCallback(() => {
+    const startedAt = performance.now();
+    return getHomeRails(session)
+      .then(next => setRails(storeHomeRails(session, withoutRemovedSince(session, next, startedAt))))
+      .catch(() => undefined);
+  }, [session]);
+  const { visible, remove } = useHomeRemovals(session, rails, setRails);
 
   useWatchStateRefresh(refreshRails, 300, 20_000);
 
@@ -65,7 +71,7 @@ export function HomeScreen({
 
   // The server sends the rows in the profile's order without the hidden ones. Only a layout still
   // kept on this TV has to be applied here.
-  const arranged = useMemo(() => arrangeHomeRails(rails, readHomeSectionLayout(session)), [rails, session]);
+  const arranged = useMemo(() => arrangeHomeRails(visible, readHomeSectionLayout(session)), [visible, session]);
 
   if (loading) return <LoadingState label="Loading your Silo" />;
 
@@ -75,6 +81,7 @@ export function HomeScreen({
       session={session}
       onOpen={onOpen}
       onExplore={onExplore}
+      onRemove={remove}
       error={error}
       emptyTitle="Your library will show up here"
       emptyDescription="Connect a library on your Silo server to get started."

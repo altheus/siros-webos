@@ -303,6 +303,7 @@ type NativeItem = Record<string, unknown> & {
   /** A title page's ratings, chosen and formatted by the server (CatalogRating). */
   ratings?: unknown;
   logo_url?: string;
+  progress_updated_at?: string;
   still_url?: string;
   /** Episode lists (seasons/{n}/episodes) send the still's thumbhash and flag under these names. */
   still_thumbhash?: string;
@@ -626,6 +627,7 @@ function toItem(item: NativeItem): SiloItem {
     PosterIsEpisodeStill: item.poster_is_episode_still ?? (item.poster_url ? undefined : item.still_is_episode_still),
     BackdropIsEpisodeStill: item.backdrop_is_episode_still,
     LogoUrl: item.logo_url,
+    ProgressUpdatedAt: item.progress_updated_at,
     UserRating: typeof item.user_rating === "number" ? item.user_rating : undefined,
     NotInterested: typeof item.user_state?.not_interested === "boolean" ? item.user_state.not_interested : undefined,
     UserData: hasUserState ? userState : undefined
@@ -640,6 +642,18 @@ export async function setUserRating(session: Session, itemId: string, rating: nu
   const path = `/ratings/${encodeURIComponent(itemId)}`;
   if (rating <= 0) await requestV2<void>(session, path, { method: "DELETE" });
   else await requestV2<void>(session, path, { method: "PUT", body: JSON.stringify({ rating: Math.min(10, Math.round(rating)) }) });
+}
+
+/**
+ * Takes a card off the profile's Continue Watching or Next Up (#440). `anchor` is the card's
+ * `progress_updated_at` for the first and its series for the second. An episode takes its whole
+ * show with it, on both lists, until the profile plays one of its episodes again.
+ */
+export async function dismissHomeItem(session: Session, surface: "continue_watching" | "next_up", itemId: string, anchor: string): Promise<void> {
+  await requestV2<void>(session, `/home/dismissals/${surface}/${encodeURIComponent(itemId)}`, {
+    method: "PUT",
+    body: JSON.stringify(surface === "continue_watching" ? { progress_updated_at: anchor } : { series_id: anchor })
+  });
 }
 
 /**
@@ -1084,6 +1098,7 @@ export async function getHomeRails(session: Session): Promise<HomeRail[]> {
       id: String(section.id),
       title: section.title ?? section.section_type ?? "Silo",
       featured: section.featured,
+      sectionType: section.section_type,
       sectionId: String(section.id),
       libraryId: null,
       cardLibraryId: section.library_id == null ? undefined : String(section.library_id),
@@ -1389,6 +1404,7 @@ export async function getLibraryRails(session: Session, library: SiloLibrary): P
       id: `${library.id}-${section.id}`,
       title: section.title ?? section.section_type ?? library.name,
       featured: section.featured,
+      sectionType: section.section_type,
       sectionId: String(section.id),
       libraryId: library.id,
       items: inLibrary(items, library.id)

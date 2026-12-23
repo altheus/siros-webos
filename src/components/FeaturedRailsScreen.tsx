@@ -4,6 +4,7 @@ import { endKeyRepeat, focusFirstContentCard, focusNavigationTarget, keyRepeatin
 import { focusFromPointer } from "../navigation/pointer";
 import { forgetPlace, rememberedPlace, rememberPlace } from "../core/returnPlace";
 import { subscribeWatchState } from "../core/watchState";
+import { isProgressRow } from "../core/homeDismissal";
 import { noteLaunchStep } from "../core/bootSplash";
 import { HomeHero, warmBackdrop, type HomeHeroHandle } from "./HomeHero";
 import { MediaRail } from "./MediaRail";
@@ -15,6 +16,8 @@ type Props = {
   onOpen: OpenItem;
   /** Opens a row's full page; enables the trailing "Explore all" card. */
   onExplore?: (rail: HomeRail) => void;
+  /** Removes a card from Continue Watching or Next Up (#440); offered on those rows only. */
+  onRemove?: (item: SiloItem, row: string) => void;
   error?: string;
   emptyTitle: string;
   emptyDescription: string;
@@ -76,6 +79,7 @@ export function FeaturedRailsScreen({
   session,
   onOpen,
   onExplore,
+  onRemove,
   error,
   emptyTitle,
   emptyDescription,
@@ -413,6 +417,7 @@ export function FeaturedRailsScreen({
             session={session}
             onOpen={openFromRow}
             onExplore={onExplore ? exploreRail : undefined}
+            onRemove={isProgressRow(rail) ? onRemove : undefined}
             live={live.has(index)}
             initialAnchor={restore && restore.railIndex === index ? restore.index : 0}
             slide
