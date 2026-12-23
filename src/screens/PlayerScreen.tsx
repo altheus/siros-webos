@@ -10,7 +10,7 @@ import { frameRateLabel, nextCadence, NO_CADENCE, type Cadence } from "../core/f
 import { playerBack } from "../core/playerBack";
 import { nextSeekStep, type SeekStep } from "../core/seekLanding";
 import { decideSeek, mountedFileRange, mountedStreamRange } from "../core/seekPolicy";
-import { IN_PLACE_RULES, NEW_STREAM_RULE, skipLanded, SkipWatch } from "../core/skipWatch";
+import { bufferedEndAt, IN_PLACE_RULES, NEW_STREAM_RULE, skipLanded, SkipWatch } from "../core/skipWatch";
 import { allowDirectPlay, invalidateWatchDetail, pinMediaFile, PlaybackRefused, serverPlaybackFeatures, isAudioOnlyFile, pickedQualityCap, pickedQualityOf, startCapKbps, type PickedQuality, recoveryFeatureOn, planSummaryDiagnostics, reportPlanSummary, type ReportedPlan, degradationCodes, elementAudioTrack, playingFileId, playingVersion, syncProgress, isDirectPlay, allowDolbyAudio, playbackServerEnd, playbackServerEndNotice, setBufferingQualityMode, selectPlaybackVersion, getMarkers, isDolbyAudio, getTrickplay, getWatchDetail, prefetchWatchDetail, playbackUrl, replanPlaybackV3, reportProgress, saveAudioPreference, startPlaybackV3, startQuality, stopPlayback, stopPlaybackKeepalive, type AudioTrack, type FileMarkers, subtitleUnplayable, type PlaybackChoices, type PlaybackFailure, type PlaybackPlan, type Quality, type SubtitleInventory, type Trickplay, type WatchDetail } from "../api/playback";
 import { autoSubtitleIndex, saveSubtitlePreference, subtitlePreferencesReady } from "../api/subtitlePreference";
 import { refusedForSubtitle } from "../core/autoSubtitle";
@@ -33,6 +33,7 @@ import { displayHdrEvidence, displaySupportsHdr } from "../platform/displayHdr";
 import { detectedDolbyVisionProfiles } from "../platform/dolbyVision";
 import { artUrl, getHomeRails, getShuffle, skipShuffle } from "../api/silo";
 import { cachedHomeRails, storeHomeRails } from "../core/homeRailsCache";
+import { withoutRemovedSince } from "../core/homeDismissal";
 import { stripPlaylistToken, withPlaylistToken } from "../core/hlsPlaylistToken";
 import type { HlsConfig, Loader, LoaderCallbacks, LoaderConfiguration, PlaylistLoaderContext } from "hls.js";
 import { parseSubtitleAppearance, SUBTITLE_APPEARANCE_CHOICES, SUBTITLE_APPEARANCE_FIELDS, subtitleChoiceLabel, subtitleCueCss } from "../core/subtitleStyle";
@@ -726,8 +727,6 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     if (!session.temporary) notePlaybackEvent(`playback failed: ${code}`);
     if (failedAt.current == null) failedAt.current = at ?? sourcePosition();
     retryInstead.current = null;
-    // A skip still being watched must not start the stream again behind the dialog.
-    skipWatch.current = null;
     // Whatever is still buffered would play on behind the dialog. In a party the room holds the player.
     if (!partyRef.current) videoRef.current?.pause();
     setPassing("");
@@ -1092,7 +1091,11 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     };
     const cached = cachedHomeRails(session);
     if (cached) fill(cached);
-    else if (playing) void getHomeRails(session).then(rails => fill(storeHomeRails(session, rails))).catch(() => { if (alive) setOnDeckItems([]); });
+    else if (playing) {
+      // Without the cards removed from Home while this was being read (#440).
+      const startedAt = performance.now();
+      void getHomeRails(session).then(rails => fill(storeHomeRails(session, withoutRemovedSince(session, rails, startedAt)))).catch(() => { if (alive) setOnDeckItems([]); });
+    }
     return () => { alive = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [item.Id, session, needsOnDeckFetch && playing]);
@@ -1510,7 +1513,11 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
           onFailed?.();
           if (serverEnded.current(reason)) return;
           // After a skip in place the old stream stands still: start it again, rather than leave it.
-          if (afterInPlace && generation === seekGeneration.current) { restartSkipRef.current(target, "no new stream"); return; }
+          // Not once the viewer has left, or another plan (a track or quality pick) has replaced it.
+          if (afterInPlace && generation === seekGeneration.current) {
+            if (!unmounted.current && stateRef.current === active) restartSkipRef.current(target, "no new stream");
+            return;
+          }
           if (generation === seekGeneration.current) {
             clientDiagnostic("seek failed", { code: playerErrorCode(reason), reason: String(reason) });
             setPassingError(playerErrorText("seek", reason));
@@ -2514,7 +2521,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     if (skip.metadataAt == null && !awaitingStart.current) skip.metadataAt = now;
     const room = partyRef.current ? currentParty()?.room : null;
     const partyHolds = partyRef.current != null && !(room?.playbackState === "playing" && !room.isPaused);
-    const bufferedEnd = video.buffered.length ? video.buffered.end(video.buffered.length - 1) : null;
+    const bufferedEnd = bufferedEndAt(video.buffered, video.currentTime);
     const outcome = skip.watch.sample({
       nowMs: now,
       currentTime: video.currentTime,
@@ -2756,10 +2763,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
         }
         if (event.key === "Enter" || event.key === "OK" || event.key === " ") {
           event.preventDefault(); event.stopPropagation();
-          if (event.repeat) return;
-          // The press ends here: a row that closes the menu (a chapter) would leave its release to pause the film.
-          pressBegan.current = null;
-          (document.activeElement as HTMLElement | null)?.click();
+          if (!event.repeat) (document.activeElement as HTMLElement | null)?.click();
           return;
         }
         if (event.key === "ArrowLeft" || event.key === "ArrowRight") {

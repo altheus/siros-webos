@@ -9,19 +9,23 @@ type Body = {
   client_playback_context: { output: { audio_passthrough?: unknown }; deliveries: Record<string, Delivery> };
 };
 const requests: Array<{ path: string; raw: string; body: Body }> = [];
-const server = { features: [] as string[], decision: undefined as string | undefined };
+const server = { features: [] as string[], decision: undefined as string | undefined, hold: null as Promise<void> | null };
 vi.mock("./silo", () => ({
   requestV2: vi.fn(async (_session: unknown, path: string, init?: { body?: string }) => {
     if (path === "/playback/capabilities") return { installation_id: "installation", features: server.features };
     requests.push({ path, raw: init?.body ?? "", body: JSON.parse(init?.body ?? "{}") });
-    return { outcome: "playable", server_features: server.features, playback_plan: { plan_id: "plan", session_id: "session", plan_attempt_key: "key", selected_tracks: {}, available_qualities: [] } };
+    const features = server.features;
+    const hold = server.hold;
+    server.hold = null;
+    await hold;
+    return { outcome: "playable", server_features: features, playback_plan: { plan_id: "plan", session_id: "session", plan_attempt_key: "key", selected_tracks: {}, available_qualities: [] } };
   })
 }));
 vi.mock("../platform/displayHdr", async importOriginal => ({ ...(await importOriginal<object>()), displayHdrReady: async () => undefined }));
-const tv = { dts: false, codecs: {} as Record<string, boolean>, output: [] as SoundbarCodec[] };
+const tv = { dts: false, codecs: {} as Record<string, boolean>, output: [] as SoundbarCodec[], ready: async (): Promise<void> => undefined };
 vi.mock("../platform/dtsAudio", async importOriginal => ({ ...(await importOriginal<object>()), dtsAudioReady: async () => undefined, dtsDirectPlay: () => tv.dts }));
 vi.mock("../platform/capabilities", async importOriginal => ({ ...(await importOriginal<object>()), probePlaybackCapabilities: () => ({ codecs: tv.codecs }), probeAudioFileCodecs: () => ["flac", "aac"] }));
-vi.mock("../platform/soundOutput", () => ({ soundOutput: () => ({ dolby: tv.output, label: "", detail: "" }), soundOutputReady: async () => undefined }));
+vi.mock("../platform/soundOutput", () => ({ soundOutput: () => ({ dolby: tv.output, label: "", detail: "" }), soundOutputReady: () => tv.ready() }));
 
 const { allowDirectPlay, allowDolbyAudio, replanPlaybackV3, soundbarClaim, startAudioTrack, startPlaybackV3 } = await import("./playback");
 type AudioTrack = import("./playback").AudioTrack;
@@ -75,7 +79,15 @@ beforeEach(() => {
   tv.output = both;
   allowDolbyAudio(true);
   allowDirectPlay(true);
+  server.hold = null;
+  tv.ready = async () => undefined;
 });
+
+function gate() {
+  let open = () => {};
+  const closed = new Promise<void>(resolve => { open = resolve; });
+  return { closed, open };
+}
 
 describe("a start with a soundbar that takes Dolby (#464)", () => {
   it("claims the soundbar's codecs for a DTS track, as checked on webOS 6", async () => {
@@ -210,6 +222,38 @@ describe("restarts and replans (#464)", () => {
     const { body } = await start(file([dts]));
     expectClaim(body, "dts", ["eac3", "ac3"]);
     expect(body.client_playback_context.deliveries.original_http.enabled).toBe(false);
+  });
+});
+
+describe("overlapping requests (#464)", () => {
+  it("keeps the versions of the newest start when an older one finishes after it", async () => {
+    const slow = gate();
+    tv.ready = () => slow.closed;
+    const older = start(file([ac3], { file_id: 8 }));
+    await new Promise(resolve => setTimeout(resolve));
+    tv.ready = async () => undefined;
+    await start(file([ac3, dts]));
+    slow.open();
+    await older;
+    // The second track of the file playing is only known from that file's versions.
+    expectClaim(await replan(planOf(ac3, 0), "track_change", { id: "file:7:audio:1", index: 1 }), "dts", ["eac3", "ac3"]);
+  });
+
+  it("keeps a late decision's features with the server that sent it", async () => {
+    const first = { ...session, serverUrl: "https://first.test" };
+    const second = { ...session, serverUrl: "https://second.test" };
+    const version = file([dts]);
+    const detail = { content_id: "c", title: "", versions: [version] };
+    const slow = gate();
+    server.hold = slow.closed;
+    const late = startPlaybackV3(first, detail, version, "auto");
+    await vi.waitFor(() => expect(requests).toHaveLength(1));
+    server.features = [];
+    await startPlaybackV3(second, detail, version, "auto");
+    slow.open();
+    await late;
+    await startPlaybackV3(second, detail, version, "auto");
+    expectNoClaim(requests[requests.length - 1].body);
   });
 });
 

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { contentReady, createLiftCheck } from "./bootSplash";
+import { afterBootSplashStarts, contentReady, createLiftCheck } from "./bootSplash";
 
 const HOLD_END = 250;
 
@@ -74,5 +74,20 @@ describe("contentReady", () => {
   it("is true once the pictures have loaded", () => {
     root(picture);
     expect(contentReady()).toBe(true);
+  });
+});
+
+describe("afterBootSplashStarts", () => {
+  const splashWindow = window as unknown as { __bootSplashStart?: number; __bootSplashLog?: [string, number][] };
+  afterEach(() => { document.body.innerHTML = ""; delete splashWindow.__bootSplashStart; delete splashWindow.__bootSplashLog; });
+
+  it("notes the render step when the animation has already started", () => {
+    document.body.innerHTML = '<div id="boot-splash"></div>';
+    splashWindow.__bootSplashStart = 1;
+    splashWindow.__bootSplashLog = [];
+    let ran = 0;
+    afterBootSplashStarts(() => { ran += 1; });
+    expect(ran).toBe(1);
+    expect(splashWindow.__bootSplashLog.map(([name]) => name)).toEqual(["render"]);
   });
 });

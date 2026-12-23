@@ -1,7 +1,7 @@
 import type { PickPage } from "../core/pickForUs";
 import type { Session } from "../types";
 import { artworkWidthParams, catalogCard, requestV2 } from "./silo";
-import { errorStatus } from "./watchParty";
+import { errorStatus } from "./errors";
 
 const PATH = "/recommendations/watch-tonight/cards";
 /** The server's largest page. */

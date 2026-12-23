@@ -31,6 +31,12 @@ const home = [
 const ids = (rails: HomeRail[] | undefined) => Object.fromEntries((rails ?? []).map(row => [row.id, row.items.map(item => item.Id)]));
 
 describe("which list a card is removed from (#440)", () => {
+  it("keeps a card that was played again after the one dismissed", () => {
+    const played = { ...movie, ProgressUpdatedAt: "2026-10-18T02:00:00Z" };
+    const rows = [rail("cw", "continue_watching", [played])];
+    expect(withoutRemoved(rows, [movie])).toBe(rows);
+  });
+
   it("prefers its progress, then its series, as Android does", () => {
     expect(homeDismissal(b1)).toMatchObject({ surface: "continue_watching", anchor: STAMP });
     expect(homeDismissal(b2)).toMatchObject({ surface: "next_up", anchor: "series-b" });

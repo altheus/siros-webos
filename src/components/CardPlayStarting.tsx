@@ -9,6 +9,8 @@ export function CardPlayStarting({ onCancel }: { onCancel: () => void }) {
   cancel.current = onCancel;
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
+      // A phone asking to be allowed is drawn over this and takes the keys.
+      if (document.querySelector(".phone-approval-scrim")) return;
       event.preventDefault();
       event.stopImmediatePropagation();
       if (["Escape", "Backspace", "Back", "GoBack", "BrowserBack"].includes(event.key) || event.keyCode === 461 || event.keyCode === 10009) cancel.current();

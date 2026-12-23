@@ -34,6 +34,17 @@ export const IN_PLACE_RULES: Record<"buffered" | "seekable" | "plan", SkipRule> 
   plan: NEW_STREAM_RULE
 };
 
+/**
+ * The end of the buffered range that holds `at`, or null when none does. A seek back can leave an
+ * older range further on, and its end says nothing about what is loading where playback is.
+ */
+export function bufferedEndAt(ranges: Pick<TimeRanges, "length" | "start" | "end">, at: number): number | null {
+  for (let i = 0; i < ranges.length; i++) {
+    if (ranges.start(i) <= at + 0.05 && ranges.end(i) >= at) return ranges.end(i);
+  }
+  return null;
+}
+
 /** Seeks shorter than this aren't judged by where they landed: a keyframe can be as far away. */
 const JUDGED_SECONDS = 5;
 
@@ -55,7 +66,7 @@ const MAX_STEP_MS = 1_000;
 export type SkipSample = {
   nowMs: number;
   currentTime: number;
-  /** The end of the last buffered range, or null when nothing is buffered. */
+  /** The end of the buffered range at the position (`bufferedEndAt`), or null when nothing is buffered there. */
   bufferedEnd: number | null;
   /** Playback should be moving: not paused, not in an outage, not held by a party. */
   expected: boolean;
