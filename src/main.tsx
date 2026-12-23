@@ -2,6 +2,8 @@ import React from "react";
 import ReactDOM from "react-dom/client";
 import App from "./App";
 import { AppNoticeHost } from "./components/AppNotice";
+import { HouseholdPinHost } from "./components/HouseholdPin";
+import { loadHouseholdPin } from "./core/childLock";
 import "./styles.css";
 import { afterBootSplashStarts, releaseBootSplashWhenDone } from "./core/bootSplash";
 import { migrateSignIns, serverRegistry } from "./core/serverRegistry";
@@ -29,6 +31,7 @@ void refreshSoundOutput();
 // a session; the static splash in index.html is already on screen meanwhile.
 const secretsStartedAt = performance.now();
 void loadSecrets()
+  .then(loadHouseholdPin)
   .then(migrateSignIns)
   .catch(error => console.warn("[Hopper] secure storage", error))
   .finally(() => {
@@ -43,6 +46,7 @@ void loadSecrets()
         <React.StrictMode>
           <App />
           <AppNoticeHost />
+          <HouseholdPinHost />
         </React.StrictMode>
       );
     });

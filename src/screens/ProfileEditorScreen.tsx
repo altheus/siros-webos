@@ -33,7 +33,7 @@ export function ProfileEditorScreen({ session, manager, profileId, onDone, onCan
   session: Session;
   manager: HouseholdManager;
   profileId?: string;
-  onDone: () => void;
+  onDone: (savedChild: boolean) => void;
   onCancel: () => void;
 }) {
   const editing = profileId !== undefined;
@@ -135,7 +135,7 @@ export function ProfileEditorScreen({ session, manager, profileId, onDone, onCan
       } else {
         await createProfile(session, manager, { name, avatar: selectedAvatar, pin: pinEnabled ? pin : null, ...createAccessFields(access, requestsSupported) });
       }
-      onDone();
+      onDone(access.isChild);
     } catch (cause) {
       setError(profileErrorMessage(cause, editing ? "Couldn't update the profile." : "Couldn't create the profile."));
       setSubmitting(false);

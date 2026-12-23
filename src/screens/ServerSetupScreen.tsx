@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { isJellyfinAddress } from "../api/silo";
 import { serverRegistry } from "../core/serverRegistry";
 import { TvButton } from "../components/TvButton";
+import { clearPinWithoutAccounts } from "../core/childLock";
 
 export function ServerSetupScreen({
   onContinue,
@@ -56,6 +57,7 @@ export function ServerSetupScreen({
 
   function remove(id: string) {
     serverRegistry.remove(id);
+    clearPinWithoutAccounts(serverRegistry.all());
     setServers(serverRegistry.all());
     setConfirmRemove(null);
   }

@@ -31,6 +31,8 @@ import { versionLabel } from "../core/appVersion";
 import { SettingsGlyph } from "../components/icons";
 import { isChildProfile } from "../api/diagnostics";
 import { clearClientLogs, exportClientLogs, getClientLogCount, getClientLogEntries, isDebugLoggingEnabled, setDebugLoggingEnabled } from "../core/clientLogs";
+import { HouseholdPinEditor } from "../components/HouseholdPin";
+import { householdPinSet, householdPinSupported, subscribeHouseholdPin } from "../core/childLock";
 import { ConfirmDialog, SignOutDialog } from "../components/ConfirmDialog";
 import { LicensesDialog } from "../components/LicensesDialog";
 import { LoadingState } from "../components/LoadingState";
@@ -433,6 +435,9 @@ export function SettingsScreen({
   const [confirmSignOut, setConfirmSignOut] = useState(false);
   /** Settings → Account & Server: the account whose Sign Out is being confirmed (#181). */
   const [confirmAccount, setConfirmAccount] = useState<{ server: ServerEntry; account: Account; index: number } | null>(null);
+  /** Account & Server: the children's PIN (#450) being set, changed or removed. */
+  const [pinEditor, setPinEditor] = useState<"set" | "change" | "remove" | null>(null);
+  const childPin = useSyncExternalStore(subscribeHouseholdPin, householdPinSet);
   /** Goes up when an account is signed out here, so the list is read again. */
   const [, setAccountsVersion] = useState(0);
   const [diagEligible, setDiagEligible] = useState<boolean | null>(null);
@@ -1571,6 +1576,18 @@ export function SettingsScreen({
     );
   }
 
+  /** The children's PIN (#450), on an adult's profile only: a child's could lock the parents out. */
+  function renderChildPin() {
+    if (session.profileIsChild !== false || !householdPinSupported()) return null;
+    return (
+      <section className="settings-group">
+        <h3>Children's Profiles</h3>
+        <button data-tv-focusable="true" data-setting-key="child-pin" className="option-row settings-row" onClick={() => setPinEditor(childPin ? "change" : "set")}><span>{childPin ? "Change PIN" : "PIN for Leaving"}</span><strong>{childPin ? "On" : "Off"}</strong></button>
+        {childPin ? <button data-tv-focusable="true" data-setting-key="child-pin-remove" className="option-row settings-row" onClick={() => setPinEditor("remove")}><span>Remove PIN</span></button> : null}
+      </section>
+    );
+  }
+
   function signOutConfirmed() {
     if (!confirmAccount) return;
     const { server, account, index } = confirmAccount;
@@ -1600,6 +1617,7 @@ export function SettingsScreen({
     if (key.startsWith("subtitle-appearance-")) return subtitleDeviceOnly ? "Saved only on this device." : "Shared across your devices.";
     if (key.startsWith("subtitle-brightness-")) return "Dims subtitles without making them transparent; not ones drawn into the picture.";
     if (key.startsWith("phone-")) return "To add a phone, open Silo on a phone on this network and choose this TV. A phone you forget is asked about again.";
+    if (key.startsWith("child-pin")) return "Asked for before leaving a child's profile, or opening Settings on one. Kept on this TV only. The Home button still leaves Hopper.";
     if (key.startsWith("account-")) return "Servers and the accounts signed in to them on this TV.";
     if (key.startsWith("player.video_skip_")) return "Used by left and right presses and the on-screen skip buttons. Applies to every device on this profile.";
     if (key.startsWith("player.audiobook_skip_")) return "Used by the audiobook player's skip buttons. Applies to every device on this profile.";
@@ -1650,7 +1668,7 @@ export function SettingsScreen({
 
   let pane;
   if (category === "account") {
-    pane = <>{renderAccounts()}{renderPhoneRemote()}</>;
+    pane = <>{renderAccounts()}{renderChildPin()}{renderPhoneRemote()}</>;
   } else if (category === "support") {
     // Report a Problem and the debug logs are for adult profiles; About is for everyone, as on Android TV.
     pane = (
@@ -1893,6 +1911,8 @@ export function SettingsScreen({
           onConfirm={() => { setConfirmSubtitleReset(false); void resetSubtitleAppearance(); refocus("subtitle-appearance-reset"); }}
         />
       ) : null}
+
+      {pinEditor ? <HouseholdPinEditor mode={pinEditor} onDone={() => { setPinEditor(null); refocus("child-pin"); }} /> : null}
 
       {confirmAccount ? (
         <SignOutDialog

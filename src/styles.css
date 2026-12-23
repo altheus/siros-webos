@@ -6369,6 +6369,24 @@ html[data-poster-size="large"] .rail-track.wide-rail { grid-auto-columns: clamp(
 /* The Watch Party lobby over a running party player (#329): covers the picture, which plays on underneath. */
 .party-over-player { position: fixed; top: 0; right: 0; bottom: 0; left: 0; z-index: 30; background: var(--background); font-family: var(--font-body); }
 
+/* The children's PIN (#450): the profile PIN pad over any screen, the player included. */
+.household-pin {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 960;
+  display: grid;
+  place-items: center;
+  background: #090b10;
+}
+.household-pin .profile-pin-panel { width: 560px; margin: 0; }
+.household-pin h1 { margin: 0 0 10px; }
+.household-pin p { margin: 0 0 22px; font-size: 1.5rem; line-height: 1.4; }
+.household-pin-status { min-height: 64px; font-size: 1.25rem; }
+.household-pin-actions { display: flex; justify-content: center; }
+.household-pin .tv-button { margin: 0 8px; }
 /* Pick Something for Us (#448): one title at a time over a picture that fills the screen. The
    picture is Home's TvBackdrop, two images that stay mounted and trade places, so moving to the
    next title changes only opacity. The words sit on the buttons, which never move. */
