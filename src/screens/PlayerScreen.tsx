@@ -11,7 +11,7 @@ import { playerBack } from "../core/playerBack";
 import { nextSeekStep, type SeekStep } from "../core/seekLanding";
 import { decideSeek, mountedFileRange, mountedStreamRange } from "../core/seekPolicy";
 import { bufferedEndAt, IN_PLACE_RULES, NEW_STREAM_RULE, skipLanded, SkipWatch } from "../core/skipWatch";
-import { allowDirectPlay, invalidateWatchDetail, pinMediaFile, PlaybackRefused, serverPlaybackFeatures, isAudioOnlyFile, pickedQualityCap, pickedQualityOf, startCapKbps, type PickedQuality, recoveryFeatureOn, planSummaryDiagnostics, reportPlanSummary, type ReportedPlan, degradationCodes, elementAudioTrack, playingFileId, playingVersion, syncProgress, isDirectPlay, allowDolbyAudio, playbackServerEnd, playbackServerEndNotice, setBufferingQualityMode, selectPlaybackVersion, getMarkers, isDolbyAudio, getTrickplay, getWatchDetail, prefetchWatchDetail, playbackUrl, replanPlaybackV3, reportProgress, saveAudioPreference, startPlaybackV3, startQuality, stopPlayback, stopPlaybackKeepalive, type AudioTrack, type FileMarkers, subtitleUnplayable, type PlaybackChoices, type PlaybackFailure, type PlaybackPlan, type Quality, type SubtitleInventory, type Trickplay, type WatchDetail } from "../api/playback";
+import { type Chapter, allowDirectPlay, invalidateWatchDetail, pinMediaFile, PlaybackRefused, serverPlaybackFeatures, isAudioOnlyFile, pickedQualityCap, pickedQualityOf, startCapKbps, type PickedQuality, recoveryFeatureOn, planSummaryDiagnostics, reportPlanSummary, type ReportedPlan, degradationCodes, elementAudioTrack, playingFileId, playingVersion, syncProgress, isDirectPlay, allowDolbyAudio, playbackServerEnd, playbackServerEndNotice, setBufferingQualityMode, selectPlaybackVersion, getMarkers, isDolbyAudio, getTrickplay, getWatchDetail, prefetchWatchDetail, playbackUrl, replanPlaybackV3, reportProgress, saveAudioPreference, startPlaybackV3, startQuality, stopPlayback, stopPlaybackKeepalive, type AudioTrack, type FileMarkers, subtitleUnplayable, type PlaybackChoices, type PlaybackFailure, type PlaybackPlan, type Quality, type SubtitleInventory, type Trickplay, type WatchDetail } from "../api/playback";
 import { autoSubtitleIndex, profileSubtitleLanguage, saveSubtitlePreference, subtitlePreferencesReady } from "../api/subtitlePreference";
 import { refusedForSubtitle } from "../core/autoSubtitle";
 import { lowerQualityOfferText, lowerQualityOption, ProgressWatch, RebufferWatch, usePartyBinding, type PartyExit, type PartyPlayback } from "./playerWatchParty";
@@ -54,6 +54,7 @@ import { pauseScreenAllowed, pauseScreenKeyActs } from "../core/pauseScreen";
 import { isUnwatchedEpisode } from "../core/episodeSpoilers";
 import { withSwitchedAudio } from "../core/deliveredFormat";
 import { NoNextEpisode } from "../components/NoNextEpisode";
+import { ChapterPictures } from "../components/player/ChapterPictures";
 import { useSkipBackSubtitles } from "../components/player/useSkipBackSubtitles";
 import { SubtitleSearchDialog } from "../components/SubtitleSearchDialog";
 import { languageSearchCode } from "../core/languageNames";
@@ -66,6 +67,8 @@ import { markerRanges, rangeKey, upNextStart } from "../core/markerTimeline";
 import { forgetLeftRanges, SKIP_PROMPT_SECONDS, skipOfferAt } from "../core/skipPill";
 import { episodeLabel } from "../core/episodeLabel";
 import { createSubtitleSyncStore, delaySecondsLabel, FORBIDDEN_MESSAGE, timingActionsFor, timingValue, type SubtitleSyncStore, type SyncUiState } from "../core/subtitleSync";
+import { chapterAt, chaptersHavePictures, chapterTitle } from "../core/chapters";
+import { movePictureRows } from "../navigation/pictureRows";
 import { savedStart } from "../core/onDeckPick";
 import { crossesNextUpPoint, DEFAULT_NEXT_UP_PROMPT_SECONDS, delayLabel, localAudioSyncMs, nextUpOpensItself, nextUpPromptSeconds, localPassOutThreshold, localResumeRewindSeconds, localSubtitleSyncMs, markerAction, resumePositionWithRewind, setLocalAudioSyncMs, setLocalSubtitleSyncMs } from "../core/playerSettings";
 
@@ -1887,37 +1890,39 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
 
   // Sheet thumbnails: preload the wanted sheet (and the next, so a forward
   // scrub rarely waits), cropped to one tile with cover math.
-  const [, bumpSheets] = useState(0);
+  const [sheetsVersion, bumpSheets] = useState(0);
   const sheetImages = useRef(new Map<number, HTMLImageElement>());
   const sheetLoads = useRef(new Map<number, "loading" | "ready" | "failed">());
   const previewSeconds = scrubPreview ?? tapPreview;
   // A hold-seek with the controls hidden previews its own position.
   const tileSeconds = cleanSeek?.preview ?? previewSeconds;
   const wantedTile = trickplay && tileSeconds != null ? trickplayTileAt(trickplay, tileSeconds) : null;
+  function loadSheet(index: number) {
+    if (!trickplay || index >= trickplay.sheets.length || sheetLoads.current.has(index)) return;
+    sheetLoads.current.set(index, "loading");
+    const image = new Image();
+    image.onload = () => {
+      sheetLoads.current.set(index, "ready");
+      sheetImages.current.set(index, image);
+      bumpSheets(version => version + 1);
+    };
+    image.onerror = () => {
+      // A refused sheet usually means the URLs expired: re-read the
+      // manifest once (30s backoff), like Android's renewal path.
+      sheetLoads.current.set(index, "failed");
+      if (Date.now() - trickplayReadAt.current > 30_000) {
+        trickplayReadAt.current = Date.now();
+        sheetLoads.current.clear();
+        const fileId = playingFile?.file_id;
+        // A renewal that returns after the file changed belongs to the old file: drop it.
+        getTrickplay(session, item.Id, fileId).then(result => { if (trickplayFile.current === fileId) setTrickplay(result); }).catch(() => { if (trickplayFile.current === fileId) setTrickplay(null); });
+      }
+    };
+    image.src = sheetUrl(session, item.Id, trickplay.sheets[index].url);
+  }
   if (wantedTile) {
-    for (const index of [wantedTile.sheet, wantedTile.sheet + 1]) {
-      if (index >= trickplay!.sheets.length || sheetLoads.current.has(index)) continue;
-      sheetLoads.current.set(index, "loading");
-      const image = new Image();
-      image.onload = () => {
-        sheetLoads.current.set(index, "ready");
-        sheetImages.current.set(index, image);
-        bumpSheets(version => version + 1);
-      };
-      image.onerror = () => {
-        // A refused sheet usually means the URLs expired: re-read the
-        // manifest once (30s backoff), like Android's renewal path.
-        sheetLoads.current.set(index, "failed");
-        if (Date.now() - trickplayReadAt.current > 30_000) {
-          trickplayReadAt.current = Date.now();
-          sheetLoads.current.clear();
-          const fileId = playingFile?.file_id;
-          // A renewal that returns after the file changed belongs to the old file: drop it.
-          getTrickplay(session, item.Id, fileId).then(result => { if (trickplayFile.current === fileId) setTrickplay(result); }).catch(() => { if (trickplayFile.current === fileId) setTrickplay(null); });
-        }
-      };
-      image.src = sheetUrl(session, item.Id, trickplay!.sheets[index].url);
-    }
+    loadSheet(wantedTile.sheet);
+    loadSheet(wantedTile.sheet + 1);
   }
   if (sheetImages.current.size > 12) {
     for (const index of Array.from(sheetImages.current.keys())) {
@@ -1929,16 +1934,24 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     }
   }
 
-  function tileBackground(displayWidth: number, displayHeight: number) {
-    if (!trickplay || !wantedTile || sheetLoads.current.get(wantedTile.sheet) !== "ready") return null;
-    const scale = Math.max(displayWidth / wantedTile.width, displayHeight / wantedTile.height);
-    const offsetX = (displayWidth - wantedTile.width * scale) / 2;
-    const offsetY = (displayHeight - wantedTile.height * scale) / 2;
+  function tileBackground(displayWidth: number, displayHeight: number, tile = wantedTile) {
+    if (!trickplay || !tile || sheetLoads.current.get(tile.sheet) !== "ready") return null;
+    const scale = Math.max(displayWidth / tile.width, displayHeight / tile.height);
+    const offsetX = (displayWidth - tile.width * scale) / 2;
+    const offsetY = (displayHeight - tile.height * scale) / 2;
     return {
-      backgroundImage: `url(${sheetUrl(session, item.Id, trickplay.sheets[wantedTile.sheet].url)})`,
-      backgroundSize: `${trickplay.tile_columns * wantedTile.width * scale}px ${trickplay.tile_rows * wantedTile.height * scale}px`,
-      backgroundPosition: `${offsetX - wantedTile.x * scale}px ${offsetY - wantedTile.y * scale}px`
+      backgroundImage: `url(${sheetUrl(session, item.Id, trickplay.sheets[tile.sheet].url)})`,
+      backgroundSize: `${trickplay.tile_columns * tile.width * scale}px ${trickplay.tile_rows * tile.height * scale}px`,
+      backgroundPosition: `${offsetX - tile.x * scale}px ${offsetY - tile.y * scale}px`
     };
+  }
+
+  /** A chapter's picture from the seek previews (#449): asks for its sheet, and null until that is here. */
+  function chapterPreview(seconds: number) {
+    const tile = trickplay ? trickplayTileAt(trickplay, seconds) : null;
+    if (!tile) return null;
+    loadSheet(tile.sheet);
+    return tileBackground(320, 180, tile);
   }
 
   /** `capKbps` replaces the session's cap (a quality pick, #330); left out, the replan keeps it. */
@@ -2276,7 +2289,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
   /** From the Playback menu into one of its views (Chapters, Info, Stats); Back returns to its row. */
   function openPlaybackView(view: "Chapters" | "Info" | "Stats") {
     setHudTab(view);
-    focusHudEntry(view);
+    focusHudEntry(view, view === "Chapters" ? "[data-chapter-current]" : undefined);
   }
 
   function closePanel() {
@@ -2811,6 +2824,11 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
           event.preventDefault(); event.stopPropagation();
           return;
         }
+        // Along a row of pictures a held arrow keeps going, as in the app's other rows.
+        if (event.key.startsWith("Arrow") && movePictureRows(event.key)) {
+          event.preventDefault(); event.stopPropagation();
+          return;
+        }
         if (event.key === "ArrowUp" || event.key === "ArrowDown") {
           event.preventDefault(); event.stopPropagation();
           if (event.repeat) return;
@@ -3168,8 +3186,9 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
   const subtitles = plan?.subtitle.inventory ?? [];
   const qualities = plan?.available_qualities ?? [];
   const chapters = playingFile?.chapters ?? [];
-  const currentChapterIndex = chapters.reduce((found, chapter, i) => chapter.start_seconds <= position ? i : found, -1);
-  const currentChapterTitle = currentChapterIndex >= 0 ? chapters[currentChapterIndex].title || `Chapter ${currentChapterIndex + 1}` : null;
+  const currentChapterIndex = chapterAt(chapters, position);
+  const currentChapterTitle = currentChapterIndex >= 0 ? chapterTitle(chapters[currentChapterIndex], currentChapterIndex) : null;
+  const pickChapter = (chapter: Chapter) => { userSeek(chapter.start_seconds); closePanel(); };
   // Brightness for the range on screen (#262); the TV's own caption style is drawn at full brightness.
   const subtitleRange = subtitleRangeForPlan(plan, { known: displayHdrEvidence() === "exact", hdr: displaySupportsHdr(), dolbyVision: detectedDolbyVisionProfiles().length > 0 });
   const brightnessPercent = subtitleMatchesDevice ? 100 : brightness.value[subtitleRange];
@@ -3592,7 +3611,9 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
           {timingActions.inProgress && timingActions.percent != null ? <div className="player-hud-sync"><div className="ai-translate-bar"><div style={{ width: `${timingActions.percent}%` }} /></div>{timingActions.phaseLabel ? <p className="player-hud-note">{timingActions.phaseLabel}</p> : null}</div> : null}
           {(() => { const text = timingActions.forbidden ? FORBIDDEN_MESSAGE : timingActions.error ?? timingActions.result?.text ?? timingActions.note; const color = timingActions.forbidden ? undefined : timingActions.error ? "#FCA5A5" : timingActions.result?.warning ? "#FDE68A" : undefined; return text ? <p className="player-hud-note" style={color ? { color } : undefined}>{text}</p> : null; })()}
         </> : null}</> : appearance && styleView === "list" ? <>{SUBTITLE_APPEARANCE_FIELDS.map(([key, label]) => <button key={key} data-tv-focusable="true" data-style-key={key} className="option-row" onClick={() => openStyleView(key)}><span>{label}</span><small>{subtitleChoiceLabel(key, appearance[key])}</small></button>)}<div className="subtitle-settings-preview" style={{ color: appearance.fontColor, opacity: appearance.textOpacity / 100, fontFamily: appearance.fontFamily }}>Subtitle preview</div></> : appearance && styleView && styleView !== "list" ? SUBTITLE_APPEARANCE_CHOICES[styleView].map(choice => <button key={String(choice.value)} data-tv-focusable="true" data-style-choice={choice.value === appearance[styleView] ? "current" : ""} className="option-row" onClick={() => changeAppearance(styleView, choice.value)}><span>{choice.label}</span>{choice.value === appearance[styleView] ? <small>Current</small> : null}</button>) : null}</div> : null}
-        {hudTab === "Chapters" ? <div className="player-hud-list"><div className="player-hud-eyebrow">Chapters</div>{chapters.map((chapter, i) => <button data-tv-focusable="true" className="option-row" key={`${chapter.index}-${chapter.start_seconds}`} onClick={() => { userSeek(chapter.start_seconds); closePanel(); }}><span>{chapter.title || `Chapter ${i + 1}`}</span><small>{formatClock(chapter.start_seconds)}</small></button>)}</div> : null}
+        {hudTab === "Chapters" ? chaptersHavePictures(chapters, trickplay) ? <><div className="player-hud-eyebrow over-pictures">Chapters</div>
+          <ChapterPictures session={session} chapters={chapters} current={currentChapterIndex} hideAhead={hideUnwatchedImages && item.Type === "Episode" && item.UserData?.Played !== true} previewAt={chapterPreview} previews={trickplay} previewVersion={sheetsVersion} clock={formatClock} onPick={pickChapter} />
+        </> : <div className="player-hud-list"><div className="player-hud-eyebrow">Chapters</div>{chapters.map((chapter, i) => <button data-tv-focusable="true" data-chapter-current={i === Math.max(0, currentChapterIndex) ? "" : undefined} className={`option-row${i === currentChapterIndex ? " selected" : ""}`} key={`${chapter.index}-${chapter.start_seconds}`} onClick={() => pickChapter(chapter)}><span>{chapterTitle(chapter, i)}</span><small>{formatClock(chapter.start_seconds)}</small></button>)}</div> : null}
       </div>
       {hudPicker ? <div className="player-hud-picker-scrim" onClick={event => { if (event.target === event.currentTarget) { setHudPicker(null); requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-hud-row="${hudPicker.returnKey}"]`)?.focus()); } }}><section className="player-hud-picker" role="dialog" aria-label={hudPicker.title}><h2>{hudPicker.title}</h2><div className="player-hud-picker-hint">Choose an option</div>{hudPicker.choices.map(choice => <button key={choice.value} data-tv-focusable="true" data-picker-value={choice.value} className={`option-row ${choice.value === hudPicker.selected ? "selected" : ""}`} onClick={() => chooseHudPicker(choice.value)}><span>{choice.label}</span>{choice.value === hudPicker.selected ? <small>✓</small> : null}</button>)}</section></div> : null}
     </section> : null}
