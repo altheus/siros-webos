@@ -1,8 +1,10 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { imageUrl, searchBoxSets, searchItems } from "../api/silo";
 import { LoadError } from "../components/LoadError";
 import { MediaCard } from "../components/MediaCard";
+import { SEARCH_SETTLED_MS, forgetRecentSearches, recentSearches, rememberSearch, removeRecentSearch } from "../core/recentSearches";
 import { forgetPlace, rememberedPlace, rememberPlace } from "../core/returnPlace";
+import { focusNavigationTarget } from "../navigation/spatial";
 import type { Session, SiloItem } from "../types";
 
 /**
@@ -29,6 +31,82 @@ export function SearchScreen({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const [attempt, setAttempt] = useState(0);
+  // This profile's recent searches (#456), listed while the field is empty.
+  const [recent, setRecent] = useState(() => recentSearches(session));
+  /** What a pause has added while this search was being typed; the finished search replaces it. */
+  const pauseAdded = useRef<string | undefined>(undefined);
+  const field = useRef<HTMLInputElement>(null);
+  const clearButton = useRef<HTMLButtonElement>(null);
+  const recentList = useRef<HTMLUListElement>(null);
+  /** A recent search was chosen: focus waits on Clear and goes to the first result. */
+  const chosen = useRef(false);
+
+  // A search counts once a result is opened, or once its results have been up for a while.
+  useEffect(() => {
+    if (loading || !items.length || query.trim() !== resultsQuery.current) return;
+    const timer = window.setTimeout(() => {
+      setRecent(rememberSearch(session, resultsQuery.current, pauseAdded.current));
+      pauseAdded.current = resultsQuery.current;
+    }, SEARCH_SETTLED_MS);
+    return () => window.clearTimeout(timer);
+  }, [items, loading, query, session]);
+
+  function chooseRecent(text: string) {
+    chosen.current = true;
+    pauseAdded.current = undefined;
+    setQuery(text);
+    setRecent(rememberSearch(session, text));
+    requestAnimationFrame(() => clearButton.current?.focus({ preventScroll: true }));
+  }
+
+  useEffect(() => {
+    if (!chosen.current || loading || !items.length || query.trim() !== resultsQuery.current) return;
+    chosen.current = false;
+    const card = document.querySelector<HTMLElement>(".search-screen .library-grid .media-card");
+    if (card && document.activeElement === clearButton.current) focusNavigationTarget(card);
+  }, [items, loading, query]);
+
+  // The chosen search failed: nobody is typing, so focus goes on from Clear to Try Again.
+  useEffect(() => {
+    if (!error || !chosen.current || document.activeElement !== clearButton.current) return;
+    document.querySelector<HTMLElement>(".search-screen .load-error button")?.focus({ preventScroll: true });
+  }, [error]);
+
+  /** Clear and Remove go away under the focus: it moves to the next Remove, else to the field. */
+  function removeRecent(text: string, index: number) {
+    setRecent(removeRecentSearch(session, text));
+    requestAnimationFrame(() => {
+      const left = recentList.current?.querySelectorAll<HTMLElement>(".search-recent-remove") ?? [];
+      (left[index] ?? left[left.length - 1] ?? field.current)?.focus({ preventScroll: true });
+    });
+  }
+
+  /**
+   * The arrows in the list: two columns, the searches and their Removes, between the field and Clear
+   * All. By distance, a wide search row is nearer to the field than to its own Remove.
+   */
+  function moveInRecent(event: KeyboardEvent<HTMLElement>) {
+    const at = event.target;
+    if (!(at instanceof HTMLElement) || !["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(event.key)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const rows = Array.from(recentList.current?.children ?? [], row => Array.from(row.querySelectorAll<HTMLElement>("button")));
+    const row = rows.findIndex(buttons => buttons.includes(at));
+    const column = Math.max(0, rows[row]?.indexOf(at) ?? 0);
+    const clearAll = event.currentTarget.querySelector<HTMLElement>(".search-recent-clear");
+    const target = row < 0 ? (event.key === "ArrowUp" ? rows[rows.length - 1]?.[0] : null)
+      : event.key === "ArrowLeft" ? rows[row][column - 1]
+        : event.key === "ArrowRight" ? rows[row][column + 1]
+          : event.key === "ArrowUp" ? (row ? rows[row - 1][column] : field.current)
+            : rows[row + 1]?.[column] ?? clearAll;
+    if (target) focusNavigationTarget(target);
+  }
+
+  function clearRecent() {
+    if (session.profileId) forgetRecentSearches(session.serverUrl, session.userId, session.profileId);
+    setRecent([]);
+    field.current?.focus({ preventScroll: true });
+  }
 
   useEffect(() => {
     if (!returned) return;
@@ -90,17 +168,18 @@ export function SearchScreen({
           <path d="m15.4 15.4 4.2 4.2" />
         </svg>
         <input
+          ref={field}
           type="search"
           className="search-input"
           data-tv-focusable="true"
           autoFocus={!returned}
           value={query}
-          onChange={(event) => setQuery(event.target.value)}
+          onChange={(event) => { chosen.current = false; setQuery(event.target.value); }}
           placeholder="Search your Silo library"
           aria-label="Search your Silo library"
         />
         {query ? (
-          <button type="button" className="search-clear" data-tv-focusable="true" onClick={() => setQuery("")}>
+          <button ref={clearButton} type="button" className="search-clear" data-tv-focusable="true" onClick={() => { pauseAdded.current = undefined; setQuery(""); field.current?.focus({ preventScroll: true }); }}>
             Clear
           </button>
         ) : null}
@@ -108,7 +187,21 @@ export function SearchScreen({
       {error ? (
         <LoadError title="Couldn't search" cause={error} busy={loading} onRetry={() => setAttempt(value => value + 1)} />
       ) : loading ? <div className="screen-state compact-state">Searching…</div> : null}
-      {!query.trim() ? <p className="search-hint">Start typing to see matching titles.</p> : null}
+      {!query.trim() && !recent.length ? <p className="search-hint">Start typing to see matching titles.</p> : null}
+      {!query.trim() && recent.length ? (
+        <section className="search-recent" aria-label="Recent searches" onKeyDown={moveInRecent}>
+          <h2 className="search-results-heading">Recent Searches</h2>
+          <ul ref={recentList}>
+            {recent.map((text, index) => (
+              <li key={text}>
+                <button type="button" data-tv-focusable="true" className="search-recent-query" aria-label={`Search for ${text}`} onClick={() => chooseRecent(text)}>{text}</button>
+                <button type="button" data-tv-focusable="true" className="search-recent-remove" aria-label={`Remove ${text}`} onClick={() => removeRecent(text, index)}>Remove</button>
+              </li>
+            ))}
+          </ul>
+          <button type="button" data-tv-focusable="true" className="search-recent-clear" onClick={clearRecent}>Clear All</button>
+        </section>
+      ) : null}
       {query.trim() && !loading && !error ? <h2 className="search-results-heading">Results <span>{items.length}</span></h2> : null}
       {query.trim() && !loading && !error && !items.length ? (
         <div className="empty-state compact-empty-state">
@@ -123,7 +216,7 @@ export function SearchScreen({
             session={session}
             item={item}
             image={imageUrl(session, item)}
-            onOpen={() => { rememberPlace<SearchPlace>(session, "search", { query: resultsQuery.current, items, index }); onOpen(item); }}
+            onOpen={() => { rememberSearch(session, resultsQuery.current, pauseAdded.current); rememberPlace<SearchPlace>(session, "search", { query: resultsQuery.current, items, index }); onOpen(item); }}
           />
         ))}
       </div> : null}
