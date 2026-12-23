@@ -3,6 +3,7 @@ export type LibraryLanding = "recommended" | "browse" | "collections" | "authors
 
 import { HopperLockup } from "./HopperMark";
 import { Clock } from "./Clock";
+import { SignOutDialog } from "./ConfirmDialog";
 
 type PrimaryNavId = "home" | "movies" | "series" | "music" | "audiobooks" | "forYou" | "calendar" | "search";
 type LibraryMenuId = "movies" | "series" | "music" | "audiobooks";
@@ -45,6 +46,8 @@ export function TopNav({
   onChangeAccount: () => void;
 }) {
   const [profileOpen, setProfileOpen] = useState(false);
+  // Sign Out asks first (#441); the menu stays open behind the question, so Back returns to its row.
+  const [signingOut, setSigningOut] = useState(false);
   const [openMenu, setOpenMenu] = useState<PrimaryNavId | null>(null);
   const [openLibrary, setOpenLibrary] = useState<number | null>(null);
   const serverName = serverRegistry.active()?.name ?? (() => {
@@ -155,6 +158,11 @@ export function TopNav({
     action();
   }
 
+  function keepSignedIn() {
+    setSigningOut(false);
+    requestAnimationFrame(() => document.querySelector<HTMLElement>("[data-profile-menu-item='sign-out']")?.focus());
+  }
+
   function showMenu(id: PrimaryNavId) {
     setOpenMenu(["movies", "series", "music", "audiobooks", "forYou"].includes(id) ? id : null);
     setOpenLibrary(null);
@@ -170,6 +178,7 @@ export function TopNav({
     <header
       className="tv-nav"
       onBlurCapture={(event) => {
+        if (signingOut) return;
         if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) {
           setOpenMenu(null);
           setOpenLibrary(null);
@@ -281,7 +290,7 @@ export function TopNav({
           <ProfileAvatar session={session} />
         </button>
         {profileOpen ? (
-          <div className="profile-menu" data-modal="true" role="menu" aria-label={`${username} profile menu`}>
+          <div className="profile-menu" data-modal={signingOut ? undefined : "true"} role="menu" aria-label={`${username} profile menu`}>
             <div className="profile-menu-header">
               <div className="profile-menu-avatar">
                 <ProfileAvatar session={session} />
@@ -302,10 +311,11 @@ export function TopNav({
             {profileRow === "switch" ? <button type="button" className="profile-menu-item" data-tv-focusable="true" data-profile-menu-item="switch-profile" onClick={() => handleProfileAction(onProfiles)}><ProfileMenuIcon name="switch-profile" /><span>Switch Profile</span></button> : null}
             {profileRow === "add" ? <button type="button" className="profile-menu-item" data-tv-focusable="true" data-profile-menu-item="add-profile" onClick={() => handleProfileAction(onAddProfile)}><ProfileMenuIcon name="add-profile" /><span>Add Profile</span></button> : null}
             <button type="button" className="profile-menu-item" data-tv-focusable="true" onClick={() => handleProfileAction(onChangeAccount)}><ProfileMenuIcon name="server" /><span>Change Account</span></button>
-            <button type="button" className="profile-menu-item profile-menu-item-danger" data-tv-focusable="true" onClick={() => handleProfileAction(onSignOut)}><ProfileMenuIcon name="sign-out" /><span>Sign Out</span></button>
+            <button type="button" className="profile-menu-item profile-menu-item-danger" data-tv-focusable="true" data-profile-menu-item="sign-out" onClick={() => setSigningOut(true)}><ProfileMenuIcon name="sign-out" /><span>Sign Out</span></button>
           </div>
         ) : null}
       </div>
+      {signingOut ? <SignOutDialog onConfirm={() => { setSigningOut(false); handleProfileAction(onSignOut); }} onCancel={keepSignedIn} /> : null}
     </header>
   );
 }

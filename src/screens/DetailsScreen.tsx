@@ -4,6 +4,7 @@ import { bookParts } from "../core/audiobookParts";
 import { checkSpeedBeforePlay } from "../core/bandwidthProbe";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { backdropUrl, getCatalogItem, getItemBoxSet, getSimilarItems, requestDescriptionTranslation, imageUrl, isFavorite, isInWatchlist, mediaLogoUrl, setFavorite, setWatched, setWatchlist } from "../api/silo";
+import { errorText } from "../api/errors";
 import { CastSection, FactsSection, TrailersSection, factsFor, useDetailExtras } from "../components/DetailSections";
 import { PlaybackOptionsDialog, PlaybackSummary, useWatchDetail } from "../components/PlaybackOptions";
 import { ChaptersIcon, GearIcon, MoreIcon, PlayIcon, RestartIcon, WatchlistIcon } from "../components/icons";
@@ -231,7 +232,7 @@ export function DetailsScreen({ session, item, onPlay, onOpenSimilar, onOpen, on
     setActionError("");
     closeMore();
     try { await setFavorite(session, detail.Id, next); }
-    catch (error) { updateFavorite(!next); setActionError(error instanceof Error ? error.message : "Favorite failed"); }
+    catch (error) { updateFavorite(!next); setActionError(errorText(error, "Couldn't change your favorites.")); }
   }
 
   async function toggleWatchlist() {
@@ -239,7 +240,7 @@ export function DetailsScreen({ session, item, onPlay, onOpenSimilar, onOpen, on
     updateWatchlist(next);
     setActionError("");
     try { await setWatchlist(session, detail.Id, next); }
-    catch (error) { updateWatchlist(!next); setActionError(error instanceof Error ? error.message : "Watchlist failed"); }
+    catch (error) { updateWatchlist(!next); setActionError(errorText(error, "Couldn't change your watchlist.")); }
   }
 
   const watched = detail.UserData?.Played === true;
@@ -256,7 +257,7 @@ export function DetailsScreen({ session, item, onPlay, onOpenSimilar, onOpen, on
         UserData: { ...current.UserData, Played: next, PlaybackPositionTicks: next ? 0 : current.UserData?.PlaybackPositionTicks, PlayedPercentage: next ? 0 : current.UserData?.PlayedPercentage }
       }));
     } catch (error) {
-      setActionError(error instanceof Error ? error.message : "Could not update watched state");
+      setActionError(errorText(error, "Couldn't change what's marked watched."));
     }
   }
 
