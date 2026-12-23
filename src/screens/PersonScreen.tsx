@@ -7,7 +7,7 @@ import { showAppNotice } from "../core/appNotice";
 import { countFilmography, filmographyControls, personFacts, type FilmographyCounts, type FilmographyPlace, type FilmographySort, type FilmographyType, type FilmographyView } from "../core/personPage";
 import { loadToPlace } from "../core/returnPlace";
 import { useGridEntryFocus } from "../navigation/entryFocus";
-import type { Session, SiloItem } from "../types";
+import type { OpenOptions, Session, SiloItem } from "../types";
 import { LoadingState } from "../components/LoadingState";
 import { LoadError } from "../components/LoadError";
 
@@ -20,7 +20,7 @@ export function PersonScreen({ session, personId, name, returnTo, onOpen }: {
   name: string;
   /** The title Back came from, to put focus back on, in the grid as it was sorted and split. */
   returnTo?: FilmographyPlace;
-  onOpen: (item: SiloItem, place: FilmographyPlace) => void;
+  onOpen: (item: SiloItem, place: FilmographyPlace, options?: OpenOptions) => void;
 }) {
   const [person, setPerson] = useState<PersonDetail | null>(null);
   const [items, setItems] = useState<SiloItem[]>([]);
@@ -163,7 +163,7 @@ export function PersonScreen({ session, personId, name, returnTo, onOpen }: {
           ) : null}
           {items.length ? (
             <div className="library-grid">
-              {items.map((item, index) => <MediaCard key={item.Id} session={session} item={item} image={imageUrl(session, item)} variant="browse" onOpen={() => onOpen(item, { id: item.Id, index, view: shown.current.view, counts })} />)}
+              {items.map((item, index) => <MediaCard key={item.Id} session={session} item={item} image={imageUrl(session, item)} variant="browse" onOpen={options => onOpen(item, { id: item.Id, index, view: shown.current.view, counts }, options)} />)}
             </div>
           ) : <div className="screen-state">No titles found.</div>}
           {cursor ? <div ref={sentinel} className="browse-load-more" aria-hidden="true" /> : null}

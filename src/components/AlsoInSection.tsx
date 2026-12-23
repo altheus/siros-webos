@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { getItemCollections } from "../api/silo";
-import type { Session, SiloItem } from "../types";
+import type { OpenItem, Session, SiloItem } from "../types";
 import { MediaRail } from "./MediaRail";
 
 /**
@@ -8,7 +8,7 @@ import { MediaRail } from "./MediaRail";
  * there is only one, a row of its other titles named after it, with Explore all opening it, as the
  * server suggests (`preview_items`). Nothing when the title is in none.
  */
-export function AlsoInSection({ session, itemId, libraryId, onOpen }: { session: Session; itemId: string; libraryId?: string; onOpen: (item: SiloItem) => void }) {
+export function AlsoInSection({ session, itemId, libraryId, onOpen }: { session: Session; itemId: string; libraryId?: string; onOpen: OpenItem }) {
   const [result, setResult] = useState<{ collections: SiloItem[]; preview: SiloItem[] }>({ collections: [], preview: [] });
 
   useEffect(() => {

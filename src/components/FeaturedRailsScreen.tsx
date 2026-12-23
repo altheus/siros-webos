@@ -2,17 +2,18 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { backdropUrl } from "../api/silo";
 import { endKeyRepeat, focusFirstContentCard, focusNavigationTarget, keyRepeating } from "../navigation/spatial";
 import { focusFromPointer } from "../navigation/pointer";
+import { forgetPlace, rememberedPlace, rememberPlace } from "../core/returnPlace";
 import { subscribeWatchState } from "../core/watchState";
 import { bootSplashUp, noteLaunchStep, onBootSplashGone } from "../core/bootSplash";
 import { HomeHero, warmBackdrop, type HomeHeroHandle } from "./HomeHero";
 import { LoadError } from "./LoadError";
 import { MediaRail } from "./MediaRail";
-import type { HomeRail, Session, SiloItem } from "../types";
+import type { HomeRail, OpenItem, Session, SiloItem } from "../types";
 
 type Props = {
   rails: HomeRail[];
   session: Session;
-  onOpen: (item: SiloItem) => void;
+  onOpen: OpenItem;
   /** Opens a row's full page; enables the trailing "Explore all" card. */
   onExplore?: (rail: HomeRail) => void;
   /** Why there are no rows, when the load failed: shown with Try Again in place of the page. */
@@ -38,12 +39,6 @@ const rememberedFocus = new Map<string, { railId: string; index: number }>();
 // focus to lives at module level (Android arms an explore-all return the same
 // way). Consumed once by the next mount that finds the row's Explore card.
 let pendingExploreReturn: string | null = null;
-/**
- * The restoreKey of the screen a card was last opened from. On the way back the card gets
- * focus even if something else took it meanwhile: screens that load before showing their rows
- * (For You, Recommended) put focus on their tab while they load.
- */
-let pendingOpenReturn: string | null = null;
 /** Whether Home's first rows have been added to the launch timeline. */
 let homeRowsNoted = false;
 
@@ -283,10 +278,11 @@ function FeaturedRails({
 
   // Back from a details page: return to the card that was focused, without animating there.
   useLayoutEffect(() => {
-    // Consumed on every mount, even one with nothing to restore, so a later visit from the top
-    // bar is not taken for a return.
-    const returning = Boolean(restoreKey) && pendingOpenReturn === restoreKey;
-    pendingOpenReturn = null;
+    // Opened from here (core/returnPlace): the card gets focus even if something else took it
+    // meanwhile, as screens that load before showing their rows (For You, Recommended) put focus on
+    // their tab while they load. Used up on every mount, even one with nothing to restore.
+    const returning = Boolean(restoreKey) && rememberedPlace(session, restoreKey!) === true;
+    if (restoreKey) forgetPlace(restoreKey);
     if (!restorePending.current || !restore) return;
     restorePending.current = false;
     // Something else holds focus (the top navigation, when Home was chosen from it), or an
@@ -372,10 +368,10 @@ function FeaturedRails({
   }
 
 
-  const openFromRow = useCallback((item: SiloItem) => {
-    pendingOpenReturn = restoreKey ?? null;
-    onOpen(item);
-  }, [onOpen, restoreKey]);
+  const openFromRow = useCallback<OpenItem>((item, options) => {
+    if (restoreKey) rememberPlace(session, restoreKey, true);
+    onOpen(item, options);
+  }, [onOpen, restoreKey, session]);
 
   const exploreRail = useCallback((target: HomeRail) => {
     pendingExploreReturn = target.id;

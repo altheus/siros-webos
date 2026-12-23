@@ -4,7 +4,7 @@ import { FeaturedRailsScreen } from "../components/FeaturedRailsScreen";
 import { RecommendationsContext } from "../components/RecommendationsContext";
 import { focusFirstContentCard } from "../navigation/spatial";
 import { useWatchStateRefresh } from "../core/watchState";
-import type { HomeRail, Session, SiloItem, SiloLibrary } from "../types";
+import type { HomeRail, OpenItem, Session, SiloLibrary } from "../types";
 import { LoadingState } from "../components/LoadingState";
 
 export function LibraryRecommendationsScreen({
@@ -17,7 +17,7 @@ export function LibraryRecommendationsScreen({
   session: Session;
   title: string;
   libraries: SiloLibrary[];
-  onOpen: (item: SiloItem) => void;
+  onOpen: OpenItem;
   onExplore?: (rail: HomeRail) => void;
 }) {
   const [rails, setRails] = useState<HomeRail[]>([]);

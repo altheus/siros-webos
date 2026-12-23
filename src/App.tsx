@@ -37,6 +37,9 @@ import type { AudiobookGroup } from "./api/silo";
 import { invalidateWatchDetail, setPreferredResolution, setSavedBitrateCap, type PlaybackChoices } from "./api/playback";
 import { loadSubtitlePreferences } from "./api/subtitlePreference";
 import { applyResumeState, applyServerUserData, applyWatchedState, publishPlaybackSettled, publishWatchState } from "./core/watchState";
+import { resolveCardPlay } from "./api/cardPlay";
+import { RowReturn } from "./navigation/rowReturn";
+import { CardPlayStarting } from "./components/CardPlayStarting";
 import { firstEpisodeOfSeason, nextEpisodeAfter } from "./core/episodeNavigation";
 import { publishRailsChanged } from "./core/watchState";
 import { leftForOnDeck, onDeckStart } from "./core/onDeckPick";
@@ -49,7 +52,7 @@ import { scheduleBandwidthProbe } from "./core/bandwidthProbe";
 import { holdBlipReload, subscribeReload, subscribeSessionExpired, takeMissedExpiry, watchServer } from "./api/connection";
 import { ConnectionLost } from "./components/ConnectionLost";
 import { PhoneApproval } from "./components/PhoneApproval";
-import type { Account, HomeRail, ServerEntry, Session, SiloCollection, SiloItem, SiloLibrary, SiloProfile } from "./types";
+import type { Account, HomeRail, OpenOptions, RowPlace, ServerEntry, Session, SiloCollection, SiloItem, SiloLibrary, SiloProfile } from "./types";
 import { LoadingState } from "./components/LoadingState";
 
 import { installClientLogCapture } from "./core/clientLogs";
@@ -108,10 +111,11 @@ type AuthRoute = "change-account" | "phone-setup" | "server-setup" | "first-run-
 type DetailRoute =
   | { name: "main" }
   /** `back` on a title: the page it was opened from; none when a main screen opened it. */
-  | { name: "details"; item: SiloItem; castIndex?: number; chainStart?: TitleRoute; back?: DetailRoute }
+  /** `rowPlace`: the card in the page's rows that Back returns to (#439). */
+  | { name: "details"; item: SiloItem; castIndex?: number; rowPlace?: RowPlace; chainStart?: TitleRoute; back?: DetailRoute }
   /** A movie box set's page (#171); Back returns to `back`. */
-  | { name: "boxset"; boxSetId: string; libraryId: string; title?: string; back: DetailRoute }
-  | { name: "series"; item: SiloItem; selectedEpisode?: SiloItem; castIndex?: number; chainStart?: TitleRoute; back?: DetailRoute }
+  | { name: "boxset"; boxSetId: string; libraryId: string; title?: string; rowPlace?: RowPlace; back: DetailRoute }
+  | { name: "series"; item: SiloItem; selectedEpisode?: SiloItem; castIndex?: number; rowPlace?: RowPlace; chainStart?: TitleRoute; back?: DetailRoute }
   /** `place`: the title last opened from the filmography, as it was sorted and split, which Back returns to. */
   | { name: "person"; personId?: string; personName: string; place?: FilmographyPlace; back: DetailRoute }
   /** Watch Party (#329): the hub, or the lobby of the party this TV is in. */
@@ -507,6 +511,13 @@ export default function App() {
   }, [screensaverSession]);
   // A phone starting a title, or anything else that changes the screen, closes it.
   useEffect(() => { setScreensaverOn(false); }, [route, section]);
+
+  /** Play from a card's menu is reading where to start (#439). */
+  const [cardStarting, setCardStarting] = useState(false);
+  const cardPlayRun = useRef(0);
+  const cancelCardPlay = () => { cardPlayRun.current += 1; setCardStarting(false); };
+  // Anything else that changes the screen meanwhile ends it.
+  useEffect(() => cancelCardPlay, [route, section, session, profileError]);
 
   useEffect(() => {
     setThemeMusicSession(session ?? null);
@@ -980,16 +991,39 @@ export default function App() {
     return { name: "details", item };
   }
 
+  /**
+   * Play from a card's menu (#439): the title and position its page's Play would start, in the
+   * same player. Back returns to `from`, on the card.
+   */
+  async function playCard(item: SiloItem, from: DetailRoute, place?: RowPlace) {
+    if (!session) return;
+    const run = ++cardPlayRun.current;
+    setCardStarting(true);
+    let target: Awaited<ReturnType<typeof resolveCardPlay>> = null;
+    let failed = "";
+    try { target = await resolveCardPlay(session, item); }
+    catch (cause) { failed = errorText(cause, `Couldn't start ${item.Name}.`); }
+    // Cancelled with Back, or the screen changed under it (a phone started something).
+    if (run !== cardPlayRun.current) return;
+    setCardStarting(false);
+    // The app was left meanwhile: nothing may start playing behind it.
+    if (document.hidden) return;
+    const back: DetailRoute = from.name === "details" || from.name === "series" || from.name === "boxset" ? { ...from, rowPlace: place } : from;
+    if (target) setRoute({ name: "player", item: target.item, startPosition: target.startPosition, back });
+    else showAppNotice(failed || `There's nothing to play for ${item.Name} yet.`);
+  }
+
   /** `from`: the page the title is opened from, as Back should show it again. */
-  function openItem(item: SiloItem, from: DetailRoute = pageAsLeft(route)) {
+  function openItem(item: SiloItem, options?: OpenOptions, from: DetailRoute = pageAsLeft(route)) {
+    if (options?.play) { void playCard(item, from, options.place); return; }
     if (item.CollectionCard) { openCollectionCard(item); return; }
     if (item.BoxSet) { openBoxSet(item.BoxSet.id, item.BoxSet.libraryId, item.Name); return; }
     setRoute({ ...titleRoute(item), back: from.name === "main" ? undefined : from });
   }
 
-  /** A page being left for another or for the player. The cast card it was entered on belongs to that visit. */
+  /** A page being left for another or for the player. The cast or row card it was entered on belongs to that visit. */
   function pageAsLeft<T extends DetailRoute>(page: T): T {
-    return "castIndex" in page ? { ...page, castIndex: undefined } : page;
+    return "castIndex" in page || "rowPlace" in page ? { ...page, castIndex: undefined, rowPlace: undefined } : page;
   }
 
   /**
@@ -998,7 +1032,8 @@ export default function App() {
    * page, so Back from any depth returns to the title the chain started from, and then to
    * wherever that title was opened. Picking the starting title again goes back to it.
    */
-  function openSimilar(from: TitleRoute, item: SiloItem) {
+  function openSimilar(from: TitleRoute, item: SiloItem, options?: OpenOptions) {
+    if (options?.play) { void playCard(item, pageAsLeft(from), options.place); return; }
     const next = nextInChain<TitleRoute>(pageAsLeft(from), titleRoute(item));
     if (next) setRoute(next);
   }
@@ -1262,7 +1297,7 @@ export default function App() {
   }
 
   // Over every signed-in screen: the connection-lost dialog and the allow-a-phone question (#162).
-  const overlays = <><ConnectionLost serverName={serverRegistry.active()?.name ?? "the server"} /><PhoneApproval />{screensaverOn && session ? <Screensaver session={session} onEmpty={() => { setScreensaverOn(false); rearmScreensaver.current(); }} /> : null}</>;
+  const overlays = <><ConnectionLost serverName={serverRegistry.active()?.name ?? "the server"} /><PhoneApproval />{cardStarting ? <CardPlayStarting onCancel={cancelCardPlay} /> : null}{screensaverOn && session ? <Screensaver session={session} onEmpty={() => { setScreensaverOn(false); rearmScreensaver.current(); }} /> : null}</>;
 
   if (profileError) {
     return (
@@ -1332,7 +1367,7 @@ export default function App() {
           if (route.shuffleId && session) void deleteShuffle(session, route.shuffleId).catch(() => undefined);
           publishOwn(applyWatchedState(route.item, true));
           const parentSeries = route.returnTo?.series ?? { Id: route.item.SeriesId ?? "", Name: route.item.SeriesName ?? "Series", Type: "Series" };
-          setRoute({ name: "player", item: next, startPosition: 0, autoAdvanceCount, returnTo: { ...route.returnTo, series: parentSeries, selectedEpisode: next }, borrowed });
+          setRoute({ name: "player", item: next, startPosition: 0, autoAdvanceCount, returnTo: { ...route.returnTo, series: parentSeries, selectedEpisode: next }, back: route.back, borrowed });
         }}
         onPlayOnDeck={(pick, position, ended, exit) => {
           if (route.shuffleId && session) void deleteShuffle(session, route.shuffleId).catch(() => undefined);
@@ -1377,7 +1412,7 @@ export default function App() {
         personId={route.personId}
         name={route.personName}
         returnTo={route.place}
-        onOpen={(item, place) => openItem(item, { ...route, place })}
+        onOpen={(item, place, options) => openItem(item, options, { ...route, place })}
       />
       {overlays}
       </>
@@ -1387,6 +1422,7 @@ export default function App() {
   if (route.name === "series") {
     return (
       <>
+      <RowReturn place={route.rowPlace}>
       <SeriesScreen
         key={`${route.item.Id}-${connectionEpoch}`}
         session={session}
@@ -1397,10 +1433,11 @@ export default function App() {
         onPlayExtra={playExtra}
         onPlayEpisode={(episode, startPosition, choices) => setRoute({ name: "player", item: episode, startPosition, choices, returnTo: { series: route.item, selectedEpisode: episode, chainStart: route.chainStart, back: route.back } })}
         onShuffle={startShuffle}
-        onOpenSimilar={item => openSimilar(route, item)}
+        onOpenSimilar={(item, options) => openSimilar(route, item, options)}
         onOpenCollection={openItem}
         onWatchParty={() => setRoute({ name: "watch-party", back: pageAsLeft(route) })}
       />
+      </RowReturn>
       {overlays}
       </>
     );
@@ -1410,15 +1447,17 @@ export default function App() {
     const boxSetRoute = route;
     return (
       <>
+      <RowReturn place={route.rowPlace}>
       <BoxSetScreen
         key={`${route.boxSetId}-${connectionEpoch}`}
         session={session}
         boxSetId={route.boxSetId}
         libraryId={route.libraryId}
         title={route.title}
-        onOpen={item => setRoute({ name: "details", item, back: boxSetRoute })}
+        onOpen={(item, options) => options?.play ? void playCard(item, boxSetRoute, options.place) : setRoute({ name: "details", item, back: boxSetRoute })}
         onPlay={(item, startPosition) => setRoute({ name: "player", item, startPosition, back: boxSetRoute })}
       />
+      </RowReturn>
       {overlays}
       </>
     );
@@ -1427,6 +1466,7 @@ export default function App() {
   if (route.name === "details") {
     return (
       <>
+      <RowReturn place={route.rowPlace}>
       <DetailsScreen
         key={connectionEpoch}
         session={session}
@@ -1435,11 +1475,12 @@ export default function App() {
         onOpenPerson={(person, index) => setRoute({ name: "person", personId: person.personId, personName: person.name, back: { ...route, castIndex: index } })}
         onPlayExtra={playExtra}
         onPlay={(startPosition, choices) => setRoute({ name: "player", item: route.item, startPosition, choices, back: pageAsLeft(route) })}
-        onOpenSimilar={item => openSimilar(route, item)}
+        onOpenSimilar={(item, options) => openSimilar(route, item, options)}
         onOpen={openItem}
         onOpenBoxSet={(boxSetId, libraryId, title) => openBoxSet(boxSetId, libraryId, title)}
         onWatchParty={() => setRoute({ name: "watch-party", back: pageAsLeft(route) })}
       />
+      </RowReturn>
       {overlays}
       </>
     );

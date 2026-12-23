@@ -5,13 +5,13 @@ import { MediaCard } from "../components/MediaCard";
 import { forgetPlace, loadToPlace, rememberedPlace, rememberPlace, type CardPlace } from "../core/returnPlace";
 import { useGridEntryFocus } from "../navigation/entryFocus";
 import { focusAddedCards } from "../navigation/spatial";
-import type { Session, SiloItem } from "../types";
+import type { OpenItem, Session, SiloItem } from "../types";
 import { LoadingState } from "../components/LoadingState";
 import { LoadError } from "../components/LoadError";
 
 export function HistoryScreen({ session, onOpen }: {
   session: Session;
-  onOpen: (item: SiloItem) => void;
+  onOpen: OpenItem;
 }) {
   const [returned] = useState(() => rememberedPlace<CardPlace>(session, "history"));
   const [items, setItems] = useState<SiloItem[]>([]);
@@ -93,7 +93,7 @@ export function HistoryScreen({ session, onOpen }: {
         <LoadError title="Couldn't load your watch history" cause={error} busy={loading} placesFocus onRetry={() => setAttempt(value => value + 1)} />
       ) : loading ? <LoadingState label="Loading watch history" /> : items.length ? (
         <div className="library-grid">
-          {items.map((item, index) => <MediaCard key={item.Id} session={session} item={item} image={imageUrl(session, item)} onOpen={() => { rememberPlace<CardPlace>(session, "history", { id: item.Id, index }); onOpen(item); }} />)}
+          {items.map((item, index) => <MediaCard key={item.Id} session={session} item={item} image={imageUrl(session, item)} onOpen={options => { rememberPlace<CardPlace>(session, "history", { id: item.Id, index }); onOpen(item, options); }} />)}
         </div>
       ) : <div className="empty-state"><h2>No watch history yet</h2><p>Titles you watch will appear here.</p></div>}
       {loadMoreError ? <div className="error" role="alert">{loadMoreError}</div> : null}
