@@ -60,6 +60,9 @@ export type SiloItem = {
    *  library's versions (`catalog.scope_versions_to_library`). */
   LibraryId?: string;
   SeasonCount?: number;
+  /** On a season: Specials, and the profile's episodes watched and in progress there (#474). */
+  IsSpecials?: boolean;
+  SeasonProgress?: { watched: number; inProgress: number };
   EpisodeCount?: number;
   Resolution?: string;
   Author?: string;
