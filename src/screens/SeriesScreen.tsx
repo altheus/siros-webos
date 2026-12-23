@@ -13,6 +13,7 @@ import { PlaybackOptionsDialog, PlaybackSummary, useWatchDetail } from "../compo
 import { GearIcon, MoreIcon, PlayIcon, RestartIcon, WatchlistIcon, TranslateIcon } from "../components/icons";
 import { MediaRail } from "../components/MediaRail";
 import { HeroFacts } from "../components/HeroFacts";
+import { childFacts, childsApp } from "../core/childProfile";
 import { seriesEpisodeFacts, titleFacts, titleRatings } from "../core/heroMetadata";
 import { ExpandableOverview } from "../components/ExpandableOverview";
 import { anchorOf, combinedOverview, episodeCount, rangeSuffix } from "../core/episodeRange";
@@ -97,6 +98,8 @@ function runtime(minutes?: number) {
 
 export function SeriesScreen({ session, series, initialEpisode, onPlayEpisode, onShuffle, onOpenSimilar, onOpenCollection, restoreCastIndex, onOpenPerson, onPlayExtra, onWatchParty }: Props) {
   const [show, setShow] = useState(series);
+  /** A child's profile (#450): the certificate and the length are the only facts, and nothing is requested. */
+  const child = childsApp(session);
   // A start is planned from the speed reading: freshen an old one while the page is read (#352).
   useEffect(() => checkSpeedBeforePlay(session), [session, series.Id]);
   const [seasons, setSeasons] = useState<SiloItem[]>([]);
@@ -279,7 +282,7 @@ export function SeriesScreen({ session, series, initialEpisode, onPlayEpisode, o
     setUnavailableBySeason({});
     setRequestStates({});
     getUnavailableEpisodesCapability(session).then(answer => { if (alive) setGapsAvailable(answer); }).catch(() => undefined);
-    getRequestsFeatureStatus(session).then(status => { if (alive) setRequestsOffered(status.requests_enabled && status.allowed !== false); }).catch(() => undefined);
+    if (!childsApp(session)) getRequestsFeatureStatus(session).then(status => { if (alive) setRequestsOffered(status.requests_enabled && status.allowed !== false); }).catch(() => undefined);
     return () => { alive = false; };
   }, [session, series.Id]);
   const railSeasonId = activeSeason?.Id;
@@ -447,7 +450,7 @@ export function SeriesScreen({ session, series, initialEpisode, onPlayEpisode, o
     : hasMachineTranslatedOverview(show.MachineTranslatedFields) && translation !== "translating");
   const showTranslateButton = !focusedEpisode && Boolean(show.PendingTranslationLanguage) && (onView === "button" || translation !== "idle");
   const advisory = advisoryAgeShown() ? advisoryBadge(show.AdvisoryAge, show.AdvisorySource) : undefined;
-  const heroFacts = focusedEpisode ? seriesEpisodeFacts(focusedEpisode, titleRatings(show)) : titleFacts(show, seasonCount);
+  const heroFacts = child ? childFacts(focusedEpisode ?? show, seasonCount) : focusedEpisode ? seriesEpisodeFacts(focusedEpisode, titleRatings(show)) : titleFacts(show, seasonCount);
   const heroBackdrop = backdropUrl(session, show);
 
   function selectMode(next: string) {
@@ -527,7 +530,7 @@ export function SeriesScreen({ session, series, initialEpisode, onPlayEpisode, o
           {/* The series' own rating (#180), below the overview: a fixed-height row, so the hero still never
               moves with focus, and a stop in the hero's Up/Down chain (spatial.ts). */}
           <RatingStars session={session} itemId={series.Id} rating={show.UserRating} />
-          <div className="details-credit series-credit">{extras?.cast.length ? `Starring ${extras.cast.slice(0, 3).map(member => member.name).join(", ")}` : ""}</div>
+          <div className="details-credit series-credit">{extras?.cast.length && !child ? `Starring ${extras.cast.slice(0, 3).map(member => member.name).join(", ")}` : ""}</div>
           <PlaybackSummary session={session} detail={watchDetail} choices={choices} />
           <div className="details-actions" data-hero-key={series.Id}>
             <button ref={playRef} type="button" data-tv-focusable="true" className={`tv-button series-play ${activeButton === null || activeButton === "play" ? "pin-open" : ""}`} disabled={!target}
@@ -619,7 +622,7 @@ export function SeriesScreen({ session, series, initialEpisode, onPlayEpisode, o
           {extras ? <TrailersSection trailers={extras.trailers} onPlayLocal={onPlayExtra} /> : null}
           <AlsoInSection session={session} itemId={series.Id} libraryId={series.LibraryId} onOpen={onOpenCollection} />
           {similar.length ? <MediaRail rail={{ id: "similar", title: "Recommended Series", items: similar }} session={session} onOpen={onOpenSimilar} slide /> : null}
-          <FactsSection facts={factsFor(extras)} />
+          {child ? null : <FactsSection facts={factsFor(extras)} />}
         </div>
       </section>
 
@@ -812,9 +815,10 @@ function EpisodeCard({ session, episode, current, onFocus, onOpen, onSetWatched,
           <button ref={menuFirstRef} type="button" data-tv-focusable="true" className="browse-panel-row" onClick={onOpen}>
             <span>Play</span>
           </button>
-          <button type="button" data-tv-focusable="true" className="browse-panel-row" onClick={() => { setMenuOpen(false); onSetWatched(episode, !watched); requestAnimationFrame(() => cardRef.current?.focus({ preventScroll: true })); }}>
+          {/* A child's menu (#450) is Play and Favorites. */}
+          {childsApp(session) ? null : <button type="button" data-tv-focusable="true" className="browse-panel-row" onClick={() => { setMenuOpen(false); onSetWatched(episode, !watched); requestAnimationFrame(() => cardRef.current?.focus({ preventScroll: true })); }}>
             <span>{watched ? "Mark Unwatched" : "Mark Watched"}</span>
-          </button>
+          </button>}
           <button type="button" data-tv-focusable="true" className="browse-panel-row" onClick={() => {
             const next = !menuFavorite;
             setMenuFavorite(next);

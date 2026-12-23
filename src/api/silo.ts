@@ -1,6 +1,7 @@
 import type { CustomOverlayEntry } from "../core/cardOverlays";
 import { titleArtEnabled } from "../core/titleArt";
 import type { ThemeSelection } from "../core/themeMusic";
+import { childsApp, posterSizeFor } from "../core/childProfile";
 import type { DisplayRating, HomeRail, ItemsResponse, Session, TemporaryLane, SiloCalendarDay, SiloBoxSet, SiloCalendarItem, SiloCollection, SiloItem, SiloLibrary, SiloMediaRequest, SiloProfile, SiloRequestResult } from "../types";
 import { serverRegistry } from "../core/serverRegistry";
 import { pickerCategories, type AvatarCategory } from "../core/profileAvatars";
@@ -2041,13 +2042,14 @@ export type SiloAppearance = { textScale: string; textWeight: string; highContra
 export async function getProfileAppearance(session: Session): Promise<SiloAppearance> {
   const params = new URLSearchParams();
   ["ui.text_scale", "ui.text_weight", "ui.high_contrast", "ui.card_presentation"].forEach(key => params.append("keys", key));
-  const data = await requestV2<{ items?: Array<{ key: string; value?: unknown }> }>(session, `/settings/values/effective?${params}`, { headers: { "X-Silo-Device-Id": getDeviceId() } });
+  const data = await requestV2<{ items?: Array<{ key: string; value?: unknown; source?: string }> }>(session, `/settings/values/effective?${params}`, { headers: { "X-Silo-Device-Id": getDeviceId() } });
+  const card = data.items?.find(entry => entry.key === "ui.card_presentation");
   const values = new Map((data.items ?? []).map(entry => [entry.key, entry.value == null ? "" : typeof entry.value === "string" ? entry.value : typeof entry.value === "object" ? JSON.stringify(entry.value) : String(entry.value)]));
   return {
     textScale: values.get("ui.text_scale") || "default",
     textWeight: values.get("ui.text_weight") || "default",
     highContrast: values.get("ui.high_contrast") === "true",
-    posterSize: (() => { try { const value = JSON.parse(values.get("ui.card_presentation") || "{}"); return ["compact", "standard", "large"].includes(value.poster_size) ? value.poster_size : "standard"; } catch { return "standard"; } })()
+    posterSize: posterSizeFor(values.get("ui.card_presentation"), card?.source, childsApp(session))
   };
 }
 

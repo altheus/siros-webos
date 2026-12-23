@@ -9,6 +9,7 @@ import { RecommendationsContext } from "./RecommendationsContext";
 import { CardBadges } from "./CardBadges";
 import type { Session, SiloItem } from "../types";
 import { episodeLabel } from "../core/episodeLabel";
+import { childsApp } from "../core/childProfile";
 
 function WatchlistCardRow({ session, item, inWatchlist, onDone }: { session: Session; item: SiloItem; inWatchlist: boolean; onDone: () => void }) {
   return (
@@ -157,7 +158,7 @@ export const MediaCard = memo(function MediaCard({ session, item, image, onOpen,
           height={landscape ? 360 : 600}
         />
         {/* Poster badges (#175): posters only, and only titles. */}
-        {!landscape && !item.CollectionCard && !item.BoxSet ? <CardBadges item={live} /> : null}
+        {!landscape && !item.CollectionCard && !item.BoxSet ? <CardBadges item={live} child={childsApp(session)} /> : null}
         {watched ? <span className="media-card-watched-check" aria-label="Watched">✓</span> : null}
         {!browse && progress > 0 && progress < 100 ? (
           <div className="progress-track" aria-label={`${Math.round(progress)}% watched`}><span style={{ width: `${progress}%` }} /></div>
@@ -172,7 +173,8 @@ export const MediaCard = memo(function MediaCard({ session, item, image, onOpen,
           <button ref={menuFirstRef} type="button" data-tv-focusable="true" className="browse-panel-row" onClick={() => { setMenuOpen(false); onOpen(); }}>
             <span>Play</span>
           </button>
-          {item.Type !== "Series" && item.Type !== "AudioBook" ? (
+          {/* A child's menu (#450) is Play and Favorites. */}
+          {item.Type !== "Series" && item.Type !== "AudioBook" && !childsApp(session) ? (
             <button type="button" data-tv-focusable="true" className="browse-panel-row" onClick={() => void toggleMenuWatched(!watched)}>
               <span>{watched ? "Mark Unwatched" : "Mark Watched"}</span>
             </button>
@@ -181,10 +183,10 @@ export const MediaCard = memo(function MediaCard({ session, item, image, onOpen,
           <button type="button" data-tv-focusable="true" className="browse-panel-row" onClick={() => void toggleMenuFavorite(!menuFavorite)}>
             <span>{menuFavorite ? "Remove from Favorites" : "Add to Favorites"}</span>
           </button>
-          {live.UserData?.InWatchlist != null && item.Type !== "Episode" ? (
+          {live.UserData?.InWatchlist != null && item.Type !== "Episode" && !childsApp(session) ? (
             <WatchlistCardRow session={session} item={live} inWatchlist={live.UserData.InWatchlist} onDone={() => { setMenuOpen(false); requestAnimationFrame(() => cardRef.current?.focus({ preventScroll: true })); }} />
           ) : null}
-          {tunesRecommendations ? (
+          {tunesRecommendations && !childsApp(session) ? (
             <button type="button" data-tv-focusable="true" className="browse-panel-row" onClick={() => void toggleMenuNotInterested(live.NotInterested !== true)}>
               <span>{live.NotInterested ? "Show in Recommendations" : "Not Interested"}</span>
             </button>

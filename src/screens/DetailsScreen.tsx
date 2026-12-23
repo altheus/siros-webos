@@ -11,6 +11,7 @@ import { ChaptersIcon, GearIcon, MoreIcon, PlayIcon, RestartIcon, WatchlistIcon 
 import { MediaRail } from "../components/MediaRail";
 import { HeroFacts } from "../components/HeroFacts";
 import { titleFacts } from "../core/heroMetadata";
+import { childFacts, childsApp } from "../core/childProfile";
 import { ExpandableOverview } from "../components/ExpandableOverview";
 import { useMetadataAiOnView } from "./useMetadataAiOnView";
 import { DefaultArtwork } from "../components/ArtworkImage";
@@ -291,6 +292,8 @@ export function DetailsScreen({ session, item, onPlay, onOpenSimilar, onOpen, on
   useEffect(() => setLogoFailed(false), [detail.LogoUrl]);
   const directorCredit = extras?.crew.filter(member => member.role?.toLowerCase() === "director").slice(0, 2).map(member => member.name).filter(Boolean).join(", ") || "";
   const advisory = advisoryAgeShown() ? advisoryBadge(detail.AdvisoryAge, detail.AdvisorySource) : undefined;
+  // A child's profile (#450): the certificate and the length are the only facts.
+  const child = childsApp(session);
   const relatedTitle = detail.Type === "Movie" ? "Related Movies" : "Related";
   const hideEpisodeOverview = hidesEpisodeOverview(detail, spoilerPreferences);
   const hideEpisodeBackdrop = hidesEpisodeImage(detail, spoilerPreferences, detail.BackdropIsEpisodeStill);
@@ -315,7 +318,7 @@ export function DetailsScreen({ session, item, onPlay, onOpenSimilar, onOpen, on
           <img className="details-logo" src={logo} alt={detail.Name} onError={() => setLogoFailed(true)} />
         ) : <h1>{detail.Name}</h1>}
         {!audiobook ? (
-          <HeroFacts chips={[detail.ContentRating?.trim() ?? "", advisory ?? ""].filter(Boolean)} facts={titleFacts(detail)}>
+          <HeroFacts chips={[detail.ContentRating?.trim() ?? "", advisory ?? ""].filter(Boolean)} facts={child ? childFacts(detail) : titleFacts(detail)}>
             {canResume ? <ResumeProgress position={position} duration={duration} /> : null}
           </HeroFacts>
         ) : null}
@@ -345,7 +348,7 @@ export function DetailsScreen({ session, item, onPlay, onOpenSimilar, onOpen, on
         {!audiobook && (detail.Author || detail.Narrator) ? (
           <div className="details-credit">{[detail.Author, detail.Narrator ? `Narrated by ${detail.Narrator}` : ""].filter(Boolean).join(" · ")}</div>
         ) : null}
-        {detail.Type !== "AudioBook" && directorCredit ? <div className="details-credit">{`Directed by ${directorCredit}`}</div> : null}
+        {detail.Type !== "AudioBook" && directorCredit && !child ? <div className="details-credit">{`Directed by ${directorCredit}`}</div> : null}
         {hasPlaybackSummary ? <PlaybackSummary session={session} detail={watchDetail} choices={choices} /> : null}
         <div className="details-actions" data-hero-key={detail.Id}>
           <button ref={playRef} type="button" data-tv-focusable="true" className={`tv-button ${activeButton === null || activeButton === "play" ? "pin-open" : ""}`} aria-label={audiobook ? audiobookPlayLabel : canResume ? "Resume" : "Play"} onFocus={() => setActiveButton("play")} onClick={() => onPlay(playPosition, choices)}>
@@ -403,7 +406,7 @@ export function DetailsScreen({ session, item, onPlay, onOpenSimilar, onOpen, on
         {audiobook && detail.AudiobookSimilar?.length
           ? <MediaRail rail={{ id: "similar", title: "You Might Also Like", items: detail.AudiobookSimilar }} session={session} onOpen={onOpenSimilar} slide />
           : similar.length ? <MediaRail rail={{ id: "similar", title: relatedTitle, items: similar }} session={session} onOpen={onOpenSimilar} slide /> : null}
-        <FactsSection facts={factsFor(extras)} />
+        {child ? null : <FactsSection facts={factsFor(extras)} />}
       </div>
       {optionsOpen ? (
         <PlaybackOptionsDialog

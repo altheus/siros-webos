@@ -105,7 +105,7 @@ export function TopNav({
     ...(musicLibraries.length ? [{ id: "music" as const, label: "Music" }] : []),
     ...(audiobookLibraries.length ? [{ id: "audiobooks" as const, label: "Audiobooks" }] : []),
     { id: "forYou", label: "For You" },
-    { id: "calendar", label: "Calendar" }
+    ...(childsApp(session) ? [] : [{ id: "calendar" as const, label: "Calendar" }])
   ];
   // Android TV #881: Switch Profile with several profiles, Add Profile with one and room for
   // another, neither when the account allows one. Switch Profile until the count is known.
@@ -466,5 +466,6 @@ function isSiloAsset(value: string) {
 import { useEffect, useState } from "react";
 import { ensureAccessToken, getLibraryCollectionSections, getProfileLimits } from "../api/silo";
 import { profileAvatarText, profileAvatarUrl } from "../core/profileAvatars";
+import { childsApp } from "../core/childProfile";
 import { serverRegistry } from "../core/serverRegistry";
 import type { Session, SiloLibrary } from "../types";

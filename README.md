@@ -51,6 +51,7 @@ Hopper is an independent, community-built client. It is not affiliated with or e
 
 **Profiles**
 - "Who's watching?" profile picker with PIN-protected profiles.
+- A simpler app on a child's profile: no Calendar, Requests or Watch Party, just the certificate and length beside a title, larger covers, and a short hold-OK menu.
 - Children's PIN: one 4-digit PIN for the household, asked for before anyone leaves a child's profile, opens Settings on one or signs out. Set it on an adult's profile, in Settings → Account & Server. If you forget it, "Forgot PIN?" removes it once you sign in to the account again.
 - Create, edit and delete household profiles: avatars from your server's own set, PIN, child profiles, rating limits and library access.
 
