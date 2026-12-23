@@ -32,6 +32,7 @@ import { LoadingState } from "../components/LoadingState";
 import { ResumeProgress } from "../components/ResumeProgress";
 import { hidesEpisodeImage, hidesEpisodeOverview, useEpisodeSpoilerPreferences } from "../core/episodeSpoilers";
 import { episodeLabel, labelsByAirDate } from "../core/episodeLabel";
+import { airingSeasons, nextAiringDay, nextEpisodeText, onViewersDay } from "../core/nextAiring";
 
 type Props = {
   session: Session;
@@ -261,31 +262,43 @@ export function SeriesScreen({ session, series, initialEpisode, onPlayEpisode, o
   const [requestsOffered, setRequestsOffered] = useState(false);
   const [showMissing] = useState(showMissingEpisodes);
   const [unavailableBySeason, setUnavailableBySeason] = useState<Record<number, SiloItem[]>>({});
+  /** The seasons whose unavailable episodes have been asked for; a new set for a new session or series drops the old answers. */
+  const askedSeasons = useRef(new Set<number>());
   const [requestStates, setRequestStates] = useState<Record<number, SeasonRequestState | "busy">>({});
   const [unfolded, setUnfolded] = useState<ReadonlySet<string>>(() => new Set());
   useEffect(() => {
     let alive = true;
     setGapsAvailable(null);
     setUnavailableBySeason({});
+    askedSeasons.current = new Set();
     setRequestStates({});
     getUnavailableEpisodesCapability(session).then(answer => { if (alive) setGapsAvailable(answer); }).catch(() => undefined);
     getRequestsFeatureStatus(session).then(status => { if (alive) setRequestsOffered(status.requests_enabled && status.allowed !== false); }).catch(() => undefined);
     return () => { alive = false; };
   }, [session, series.Id]);
   const railSeasonId = activeSeason?.Id;
+  // The season shown, and for the next airing (#455) the last season with episodes and any after it.
+  const lastAvailableSeason = Math.max(0, ...allEpisodes.map(episode => episode.ParentIndexNumber ?? 0));
   useEffect(() => {
-    if (!gapsAvailable || !railSeasonId || unavailableBySeason[railSeasonNumber]) return;
-    let alive = true;
-    getUnavailableEpisodes(session, railSeasonId, series.Id, series.LibraryId)
-      .then(episodes => { if (alive) setUnavailableBySeason(current => ({ ...current, [railSeasonNumber]: episodes })); })
-      .catch(() => undefined);
-    return () => { alive = false; };
+    if (!gapsAvailable || !railSeasonId) return;
+    const asked = askedSeasons.current;
+    for (const season of new Set([...seasons.filter(season => season.Id === railSeasonId), ...airingSeasons(seasons, lastAvailableSeason)])) {
+      const number = seasonNumber(season);
+      if (asked.has(number)) continue;
+      asked.add(number);
+      getUnavailableEpisodes(session, season.Id, series.Id, series.LibraryId)
+        .then(episodes => { if (askedSeasons.current === asked) setUnavailableBySeason(current => ({ ...current, [number]: episodes })); })
+        .catch(() => { asked.delete(number); });
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [gapsAvailable, railSeasonId, railSeasonNumber, session, series.Id]);
+  }, [gapsAvailable, railSeasonId, seasons, lastAvailableSeason, session, series.Id]);
+  // Air dates become the viewer's days once the series' air time and zone are read.
   const railEntries = useMemo(
-    () => seasonRail(railEpisodes, unavailableBySeason[railSeasonNumber] ?? [], localToday(), unfolded, showMissing),
-    [railEpisodes, unavailableBySeason, railSeasonNumber, unfolded, showMissing]
+    () => seasonRail(railEpisodes, (unavailableBySeason[railSeasonNumber] ?? []).map(episode => onViewersDay(episode, show)), localToday(), unfolded, showMissing),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [railEpisodes, unavailableBySeason, railSeasonNumber, unfolded, showMissing, show.AirTime, show.AirTimezone]
   );
+  const nextAiring = nextEpisodeText(nextAiringDay(show, airingSeasons(seasons, lastAvailableSeason).flatMap(season => unavailableBySeason[seasonNumber(season)] ?? [])));
   const seasonHasMissing = railEntries.some(entry => entry.type === "stack" || entry.type === "gap" && entry.gap.kind === "missing");
   useEffect(() => {
     if (!requestsOffered || !seasonHasMissing || !railSeasonId || requestStates[railSeasonNumber]) return;
@@ -517,7 +530,11 @@ export function SeriesScreen({ session, series, initialEpisode, onPlayEpisode, o
           {/* The series' own rating (#180), below the overview: a fixed-height row, so the hero still never
               moves with focus, and a stop in the hero's Up/Down chain (spatial.ts). */}
           <RatingStars session={session} itemId={series.Id} rating={show.UserRating} />
-          <div className="details-credit series-credit">{extras?.cast.length ? `Starring ${extras.cast.slice(0, 3).map(member => member.name).join(", ")}` : ""}</div>
+          <div className="details-credit series-credit">
+            {nextAiring ? <strong className="series-next-airing">{nextAiring}</strong> : null}
+            {nextAiring && extras?.cast.length ? " · " : ""}
+            {extras?.cast.length ? `Starring ${extras.cast.slice(0, 3).map(member => member.name).join(", ")}` : ""}
+          </div>
           <PlaybackSummary session={session} detail={watchDetail} choices={choices} />
           <div className="details-actions" data-hero-key={series.Id}>
             <button ref={playRef} type="button" data-tv-focusable="true" className={`tv-button series-play ${activeButton === null || activeButton === "play" ? "pin-open" : ""}`} disabled={!target}

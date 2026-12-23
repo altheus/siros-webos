@@ -269,6 +269,9 @@ type NativeItem = Record<string, unknown> & {
   episode_count?: number;
   season_count?: number;
   air_date?: string;
+  air_time?: string | null;
+  air_timezone?: string | null;
+  upcoming_event?: { air_date?: string; air_time?: string | null } | null;
   episode_labels?: string;
   runtime?: number;
   runtime_minutes?: number;
@@ -576,6 +579,9 @@ function toItem(item: NativeItem): SiloItem {
     DateAdded: item.added_at ?? item.date_added,
     ReleaseDate: item.sort_metrics?.release_date ?? item.release_date,
     AirDate: item.air_date,
+    AirTime: item.air_time || undefined,
+    AirTimezone: item.air_timezone || undefined,
+    UpcomingEvent: item.upcoming_event?.air_date ? { AirDate: item.upcoming_event.air_date, AirTime: item.upcoming_event.air_time || undefined } : undefined,
     EpisodeLabels: item.episode_labels,
     SeasonCount: item.season_count,
     EpisodeCount: item.episode_count,

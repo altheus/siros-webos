@@ -39,6 +39,7 @@ import { patientGapController } from "../platform/startGap";
 import { allowNativeHls, tvPlaysHls } from "../platform/nativeHls";
 import { BUFFERING_COPY, usePlayerBufferingQuality } from "./playerBufferingQuality";
 import { bufferingQualityModeFrom, DEFAULT_BUFFERING_QUALITY_MODE, PROMPT_SECONDS, type BufferingQualityReplan } from "../core/bufferingQuality";
+import { NoNextEpisode } from "../components/NoNextEpisode";
 import { SubtitleSearchDialog } from "../components/SubtitleSearchDialog";
 import { languageSearchCode } from "../core/languageNames";
 import { AiTranslateDialog, type AiSource } from "../components/AiTranslateDialog";
@@ -3077,7 +3078,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
             {shuffle ? <button data-tv-focusable="true" className="tv-button secondary player-next-up-pick" disabled={shufflePicking} onClick={pickAnotherShuffle}>Pick Another</button> : null}
           </> : <>
             <h2>{upNextCard.videoEnded ? "End of playback" : "Almost finished"}</h2>
-            <p className="player-next-up-overview">{shuffle ? "Nothing else in this shuffle can play." : "No next episode is available."}</p>
+            <p className="player-next-up-overview">{shuffle ? "Nothing else in this shuffle can play." : <NoNextEpisode session={session} item={item}>No next episode is available.</NoNextEpisode>}</p>
           </>}
           <div className="player-next-up-actions">
             {!upNextCard.videoEnded ? <button autoFocus={!upNext} data-tv-focusable="true" data-setting="keep" className="tv-button secondary" onClick={keepWatching}>Keep Watching</button> : null}

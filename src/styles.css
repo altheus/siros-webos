@@ -5731,6 +5731,7 @@ html[data-poster-size="large"] .rail-track.wide-rail { grid-auto-columns: clamp(
   height: calc(1.5rem * 1.45 * 3 + 32px);
 }
 .series-credit { min-height: 1.5em; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.series-next-airing { color: var(--foreground); font-weight: calc(700 + var(--font-weight-boost)); }
 
 /* Season buttons keep their label on one line ("Diamond & Pearl: Sinnoh League Victors"). */
 .season-tab { flex: 0 0 auto; white-space: nowrap; }
