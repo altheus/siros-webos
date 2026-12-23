@@ -19,7 +19,7 @@ import { WatchPartyOverPlayer } from "./WatchPartyScreen";
 import { IDLE_OBSERVATION, roomTransportAuthorized, type RoomPlayerObservation } from "../core/roomPlaybackBinding";
 import { currentParty, requestSourceFallback } from "../core/watchParty";
 import type { RoomSnapshot } from "../api/watchParty";
-import { audioChoiceLabel } from "../components/PlaybackOptions";
+import { audioChoiceLabel, audioTrackName } from "../components/PlaybackOptions";
 import { classifyPlaybackFailure, recoveryStep } from "./playbackFailure";
 import { playerErrorCode, playerErrorText } from "./playerError";
 import { currentAudioTrack, isAudioOnly, nowPlayingByline } from "./playerAudio";
@@ -43,7 +43,7 @@ import { patientGapController } from "../platform/startGap";
 import { allowNativeHls, tvPlaysHls } from "../platform/nativeHls";
 import { BUFFERING_COPY, usePlayerBufferingQuality } from "./playerBufferingQuality";
 import { bufferingQualityModeFrom, DEFAULT_BUFFERING_QUALITY_MODE, PROMPT_SECONDS, type BufferingQualityReplan } from "../core/bufferingQuality";
-import { AudioHandlingRow, DeliveredLine, DeliveryReasons } from "../components/player/DeliveredLine";
+import { AudioHandlingRow, DeliveredLine, DeliveredRows, DeliveryReasons } from "../components/player/DeliveredLine";
 import { PauseScreen, usePauseScreen } from "../components/player/PauseScreen";
 import { CastRow, moveInCast } from "../components/player/CastRow";
 import { StartArtwork } from "../components/player/StartArtwork";
@@ -3498,8 +3498,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
             {!overviewHidden && (detail?.overview || item.Overview) ? <p className="player-hud-overview">{detail?.overview || item.Overview}</p> : null}
           </div>
           <div><div className="player-hud-eyebrow">Now Playing</div>
-            {playingFile?.codec_video ? <div className="player-hud-readonly"><span>Video</span><strong>{[playingFile.resolution, playingFile.codec_video.toUpperCase()].filter(Boolean).join(" ")}</strong></div> : null}
-            {selectedAudioTrack ? <div className="player-hud-readonly"><span>Audio</span><strong>{audioTrackDescription(selectedAudioTrack, audioTracks.indexOf(selectedAudioTrack))}</strong></div> : null}
+            <DeliveredRows plan={plan} audioName={selectedAudioTrack ? audioTrackName(selectedAudioTrack, audioTracks.indexOf(selectedAudioTrack)) : ""} />
             <div className="player-hud-readonly"><span>Subtitles</span><strong>{subtitleValue}</strong></div>
             {plan ? <div className="player-hud-readonly"><span>Playback</span><strong>{isDirectPlay(plan) ? "Direct play" : plan.delivery ? plan.delivery.replace(/_/g, " ") : "—"}</strong></div> : null}
             {currentChapterTitle ? <div className="player-hud-readonly"><span>Chapter</span><strong>{currentChapterTitle}</strong></div> : null}

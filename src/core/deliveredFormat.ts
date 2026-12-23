@@ -64,10 +64,36 @@ function audioLabel(plan: Delivered): string {
   return channels === "2.0" ? "Stereo" : channels === "1.0" ? "Mono" : channels;
 }
 
+const joined = (parts: string[]) => parts.filter(Boolean).join(" · ");
+
+/** The picture and the sound of the same line, for Info's rows: "4K · Dolby Vision" and "Dolby 5.1". */
+export function deliveredParts(plan: Delivered | undefined): { video: string; audio: string } {
+  if (!plan) return { video: "", audio: "" };
+  return { video: joined([resolutionLabel(plan.effective_recipe?.width, plan.effective_recipe?.height), rangeLabel(plan)]), audio: audioLabel(plan) };
+}
+
 /** "4K · Dolby Vision · Dolby 5.1", or "" before there is a plan. */
 export function deliveredLine(plan: Delivered | undefined): string {
-  if (!plan) return "";
-  return [resolutionLabel(plan.effective_recipe?.width, plan.effective_recipe?.height), rangeLabel(plan), audioLabel(plan)].filter(Boolean).join(" · ");
+  const { video, audio } = deliveredParts(plan);
+  return joined([video, audio]);
+}
+
+/**
+ * What the file has where it differs from what is delivered, in the same words: "4K · Dolby Vision",
+ * "DTS 5.1", or both. "" when nothing was changed, or the plan doesn't describe the file.
+ */
+export function convertedFrom(plan: Delivered | undefined): string {
+  const source = plan?.source;
+  const recipe = plan?.effective_recipe;
+  if (!source || !recipe) return "";
+  // Recipe against file, without the claims, and only where both are known: a claim such as Atmos
+  // describes a file that wasn't changed.
+  const differs = (file: string, sent: string) => file !== "" && sent !== "" && file !== sent;
+  const file = deliveredParts({ effective_recipe: source, source });
+  const video = differs(resolutionLabel(source.width, source.height), resolutionLabel(recipe.width, recipe.height))
+    || differs(rangeName(source.dynamic_range), rangeName(recipe.dynamic_range));
+  const audio = differs(file.audio, audioLabel({ effective_recipe: recipe }));
+  return joined([video ? file.video : "", audio ? file.audio : ""]);
 }
 
 /**
@@ -78,7 +104,8 @@ export function withSwitchedAudio(plan: PlaybackPlan, track: Pick<AudioTrack, "c
   return {
     ...plan,
     effective_recipe: { ...plan.effective_recipe, audio_codec: track.codec, audio_channels: track.channels, audio_layout: track.layout },
-    claims: { ...plan.claims, audio: { codec: track.codec } }
+    claims: { ...plan.claims, audio: { codec: track.codec } },
+    source: plan.source && { ...plan.source, audio_codec: track.codec, audio_channels: track.channels, audio_layout: track.layout }
   };
 }
 

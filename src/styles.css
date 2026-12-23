@@ -2073,6 +2073,8 @@ textarea:hover:not(:focus) {
 .player-cast .detail-cast-card:focus .detail-cast-photo { box-shadow: 0 0 0 4px #EDEDED; }
 .player-cast .detail-cast-card:focus small { color: rgba(237,237,237,.86); }
 
+/* Info: what the file had where Silo changed it, under the rows for what it sends (#447). */
+.player-hud-columns .player-delivered-from { margin: -8px 20px 14px; text-align: right; font-size: 22.36px; line-height: 28px; }
 /* Stats: why the title plays this way (#447). */
 .player-delivery-why { margin: 20px 20px 0; padding-top: 20px; border-top: 2px solid rgba(255,255,255,.08); }
 .player-hud-columns .player-delivery-why p { margin: 0 0 10px; color: rgba(237,237,237,.75); line-height: 32px; }
