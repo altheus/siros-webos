@@ -8,7 +8,7 @@ import { noteCadence, notePlan, notePlaybackEvent } from "../core/playbackSummar
 import { frameRateLabel, nextCadence, NO_CADENCE, type Cadence } from "../core/frameRate";
 import { nextSeekStep, type SeekStep } from "../core/seekLanding";
 import { decideSeek, mountedFileRange } from "../core/seekPolicy";
-import { allowDirectPlay, claimedAudioLeftOut, pinMediaFile, PlaybackRefused, serverPlaybackFeatures, isAudioOnlyFile, pickedQualityCap, pickedQualityOf, startCapKbps, type PickedQuality, recoveryFeatureOn, planSummaryDiagnostics, reportPlanSummary, type ReportedPlan, degradationCodes, elementAudioTrack, playingFileId, playingVersion, syncProgress, isDirectPlay, allowDolbyAudio, playbackServerEnd, playbackServerEndNotice, setBufferingQualityMode, selectPlaybackVersion, getMarkers, isDolbyAudio, getTrickplay, getWatchDetail, prefetchWatchDetail, playbackUrl, replanPlaybackV3, reportProgress, saveAudioPreference, saveSubtitlePreference, startPlaybackV3, startQuality, stopPlayback, stopPlaybackKeepalive, type AudioTrack, type FileMarkers, subtitleUnplayable, type PlaybackChoices, type PlaybackFailure, type PlaybackPlan, type Quality, type SubtitleInventory, type Trickplay, type WatchDetail } from "../api/playback";
+import { allowDirectPlay, claimedAudioLeftOut, pinMediaFile, PlaybackRefused, serverPlaybackFeatures, isAudioOnlyFile, pickedQualityCap, pickedQualityOf, startCapKbps, type PickedQuality, recoveryFeatureOn, planSummaryDiagnostics, reportPlanSummary, type ReportedPlan, degradationCodes, elementAudioTrack, playingFileId, playingVersion, playsProfile7, syncProgress, isDirectPlay, allowDolbyAudio, playbackServerEnd, playbackServerEndNotice, setBufferingQualityMode, selectPlaybackVersion, getMarkers, isDolbyAudio, getTrickplay, getWatchDetail, prefetchWatchDetail, playbackUrl, replanPlaybackV3, reportProgress, saveAudioPreference, saveSubtitlePreference, startPlaybackV3, startQuality, stopPlayback, stopPlaybackKeepalive, type AudioTrack, type FileMarkers, subtitleUnplayable, type PlaybackChoices, type PlaybackFailure, type PlaybackPlan, type Quality, type SubtitleInventory, type Trickplay, type WatchDetail } from "../api/playback";
 import { lowerQualityOfferText, lowerQualityOption, ProgressWatch, RebufferWatch, usePartyBinding, type PartyExit, type PartyPlayback } from "./playerWatchParty";
 import { WatchPartyOverPlayer } from "./WatchPartyScreen";
 import { IDLE_OBSERVATION, roomTransportAuthorized, type RoomPlayerObservation } from "../core/roomPlaybackBinding";
@@ -862,13 +862,13 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
       video.src = session.accessToken ? withQueryParam(streamUrl, "token", session.accessToken) : streamUrl;
       video.load();
       awaitStart();
-      // A TV that can't play DTS or TrueHD may neither start nor report an error.
-      if (playsAddedAudio(next.plan)) {
+      // A TV that can't play DTS, TrueHD or Dolby Vision Profile 7 may neither start nor report an error.
+      if (playsAddedAudio(next.plan) || playsProfile7(next.plan)) {
         let started = false;
         video.addEventListener("playing", () => { started = true; }, { once: true });
         window.setTimeout(() => {
           if (unmounted.current || stateRef.current?.plan.plan_id !== next.plan.plan_id || closedSessions.current.has(next.plan.session_id)) return;
-          if (addedAudioStuck({ started, opening: awaitingStart.current, paused: video.paused })) recoverStream.current({ classification: "decoder_failure", message: "direct play with DTS or TrueHD did not start" });
+          if (addedAudioStuck({ started, opening: awaitingStart.current, paused: video.paused })) recoverStream.current({ classification: "decoder_failure", message: "direct play with DTS, TrueHD or Dolby Vision Profile 7 did not start" });
         }, ADDED_AUDIO_START_MS);
       }
     }

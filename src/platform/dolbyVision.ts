@@ -19,7 +19,7 @@ function engineAccepts(type: string): boolean {
   }
 }
 
-/** Profiles the TV's media engine confirms. Profile 7 is never advertised: LG webOS plays only the HDR10 base layer of dual-layer sources. */
+/** Profiles the TV's media engine confirms. Profile 7 is never advertised: LG webOS plays only the HDR10 base layer of dual-layer sources. Force Profile 7 Passthrough claims it another way (`PROFILE7_TRANSFORMATIONS` in src/api/playback.ts). */
 export function detectedDolbyVisionProfiles(): DolbyVisionProfileLevel[] {
   if (!cached) cached = PROBES.filter(entry => entry.types.some(engineAccepts)).map(entry => ({ profile: entry.profile, max_level: entry.level, bl_compatibility_ids: entry.blCompatibilityIds }));
   return cached;

@@ -1,4 +1,4 @@
-import { localDolbyVisionEnabled, localForceHdrPassthrough, localHdrEnabled } from "../core/playerSettings";
+import { localDolbyVisionEnabled, localForceDvProfile7, localForceHdrPassthrough, localHdrEnabled } from "../core/playerSettings";
 import { displayHdrDetail, displayHdrEvidence, displayHdrReady, displaySupportsHdr } from "../platform/displayHdr";
 import { advertisableDolbyVisionProfiles } from "../platform/dolbyVision";
 import { mediaAudioTracksSupported, probeAudioFileCodecs, probePlaybackCapabilities } from "../platform/capabilities";
@@ -202,6 +202,17 @@ const DIRECT_PLAY_AUDIO = ["aac", "ac3", "eac3"];
 const addedDirectAudio = () => [...(dtsDirectPlay() ? ["dts"] : []), ...(trueHdDirectPlay() ? ["truehd"] : [])];
 /** A codec outside every TV's basic list, which only a claim got direct played. */
 export const isAddedDirectAudio = (codec?: string) => /^(dts|truehd)$/i.test(codec?.trim() ?? "");
+/**
+ * What direct play says for Force Profile 7 Passthrough. Silo never sends a Profile 7 file as it is on
+ * the word of a display that lists the profile; it does when the client converts it itself. LG's
+ * player shows such a file's HDR10 base layer, and a rooted TV with DTS Enabler turns it into
+ * Profile 8.1. Silo picks the first where the TV takes Profile 8, else the second; the file is the same.
+ */
+const PROFILE7_TRANSFORMATIONS = [
+  { name: "client_dv7_to_dv81", executor: "client", recipe_version: "1", validated_claims: [] },
+  { name: "client_dv7_to_hdr10", executor: "client", recipe_version: "1", validated_claims: [] }
+];
+const CLIENT_VIDEO_TRANSFORMS_FEATURE = "client_video_transformations_v1";
 let directPlayAllowed = true;
 export function allowDirectPlay(allowed: boolean) { directPlayAllowed = allowed; }
 /**
@@ -225,6 +236,8 @@ export function playingVersion<T extends { file_id: number }>(versions: readonly
   return same(requested?.file_id) ? requested : versions?.find(file => same(file.file_id)) ?? requested;
 }
 export const isDirectPlay = (plan: PlaybackPlan | undefined) => plan?.delivery === "original_http";
+/** A Profile 7 file played as it is, which only Force Profile 7 Passthrough asks for. */
+export const playsProfile7 = (plan: PlaybackPlan | undefined) => isDirectPlay(plan) && plan?.source?.dolby_vision_profile === 7;
 
 /**
  * Direct play of a non-default audio track (#265). With `client_selected_audio_track_v1` on
@@ -322,7 +335,7 @@ function snapshot(audioOnly = false) {
   const audioFile = audioOnly ? audioFileDirectPlay(probeAudioFileCodecs()) : null;
   const direct = !directPlayAllowed ? unavailable
     : audioFile ? { ...delivery(audioFile.containers), video_codecs: [], audio_decode_codecs: audioFile.codecs }
-    : { ...delivery(DIRECT_PLAY_CONTAINERS), video_codecs: video.filter(codec => DIRECT_PLAY_VIDEO.includes(codec)), audio_decode_codecs: deviceAudio.filter(codec => DIRECT_PLAY_AUDIO.includes(codec) || added.includes(codec)), validated_claims: mediaAudioTracksSupported() ? [CLIENT_SELECTED_AUDIO_CLAIM] : [] };
+    : { ...delivery(DIRECT_PLAY_CONTAINERS), video_codecs: video.filter(codec => DIRECT_PLAY_VIDEO.includes(codec)), audio_decode_codecs: deviceAudio.filter(codec => DIRECT_PLAY_AUDIO.includes(codec) || added.includes(codec)), validated_claims: mediaAudioTracksSupported() ? [CLIENT_SELECTED_AUDIO_CLAIM] : [], transformations: localForceDvProfile7() ? PROFILE7_TRANSFORMATIONS : [] };
   const display = hdrDisplayClaim(localHdrEnabled(), localForceHdrPassthrough(), displaySupportsHdr(), displayHdrEvidence());
   const hdrOutput = display.hdr;
   const dolbyProfiles = advertisableDolbyVisionProfiles(localDolbyVisionEnabled());
@@ -343,6 +356,7 @@ function logDisplayOutput(capabilities: ReturnType<typeof snapshot>, session: Se
   // a replay after a failed direct play leaves it out (#273).
   const dts = dtsDirectPlay() ? capabilities.client_capabilities.codecs_audio.includes("dts") : undefined;
   const trueHd = trueHdDirectPlay() ? capabilities.client_capabilities.codecs_audio.includes("truehd") : undefined;
+  const dv7 = localForceDvProfile7() ? capabilities.client_playback_context.deliveries.original_http.transformations.length > 0 : undefined;
   console.info("[Hopper] playback display", {
     hdrEvidence: display.hdr_evidence,
     hdr10: hdr_details.hdr10,
@@ -353,7 +367,8 @@ function logDisplayOutput(capabilities: ReturnType<typeof snapshot>, session: Se
     forceHdr: localForceHdrPassthrough(),
     tvAnswer: displayHdrDetail(),
     dts,
-    trueHd
+    trueHd,
+    dv7
   });
   if (session.temporary) return;
   // Again here: Force Audio Passthrough may have changed since launch.
@@ -367,7 +382,8 @@ function logDisplayOutput(capabilities: ReturnType<typeof snapshot>, session: Se
     dolbyVision: localDolbyVisionEnabled(),
     forceHdr: localForceHdrPassthrough(),
     dts,
-    trueHd
+    trueHd,
+    dv7
   });
 }
 
@@ -822,7 +838,8 @@ function clientFeatures() {
     ...features,
     ...(bufferingFeatureOn() ? [BUFFERING_QUALITY_V1_FEATURE] : []),
     ...(recoveryFeatureOn() ? [RECOVERY_FEATURE] : []),
-    ...(serverFeatures.includes(PAUSED_TIMEOUT_V1_FEATURE) ? [PAUSED_TIMEOUT_V1_FEATURE] : [])
+    ...(serverFeatures.includes(PAUSED_TIMEOUT_V1_FEATURE) ? [PAUSED_TIMEOUT_V1_FEATURE] : []),
+    ...(localForceDvProfile7() ? [CLIENT_VIDEO_TRANSFORMS_FEATURE] : [])
   ];
 }
 

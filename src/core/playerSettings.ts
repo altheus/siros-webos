@@ -94,6 +94,15 @@ export function localDolbyVisionEnabled() {
   return typeof value === "boolean" ? value : true;
 }
 
+/**
+ * Force Profile 7 Passthrough: tell Silo the TV's own player takes Dolby Vision Profile 7 files as they
+ * are. Without it Silo rewrites the picture over HLS, which converts DTS and TrueHD too. Device-local
+ * and off by default; Dolby Vision switched off still wins.
+ */
+export function localForceDvProfile7() {
+  return localDolbyVisionEnabled() && readLocalSetting("player.force_dv_profile7") === true;
+}
+
 export function setLocalDolbyVisionEnabled(value: boolean) {
   writeLocal("player.dolby_vision_enabled", value);
 }

@@ -71,9 +71,9 @@ export function noteAudioProbe(detail: string) {
 }
 
 /** The display half of the last playback request, and the player settings that shape it. */
-export function noteDisplayOutput(output: { hdrEvidence: string; hdr10: boolean; hlg: boolean; dolbyVisionProfiles: number[]; hdrPassthrough: boolean; dolbyVision: boolean; forceHdr?: boolean; dts?: boolean; trueHd?: boolean }) {
+export function noteDisplayOutput(output: { hdrEvidence: string; hdr10: boolean; hlg: boolean; dolbyVisionProfiles: number[]; hdrPassthrough: boolean; dolbyVision: boolean; forceHdr?: boolean; dts?: boolean; trueHd?: boolean; dv7?: boolean }) {
   const profiles = output.dolbyVisionProfiles.length ? output.dolbyVisionProfiles.join("/") : "none";
-  display = `${output.hdrEvidence}, hdr10 ${output.hdr10}, hlg ${output.hlg}, dv ${profiles}; passthrough ${output.hdrPassthrough ? "on" : "off"}, dv setting ${output.dolbyVision ? "on" : "off"}${output.forceHdr ? ", force hdr on" : ""}${output.dts == null ? "" : `; dts ${output.dts ? "sent" : "left out"}`}${output.trueHd == null ? "" : `, truehd ${output.trueHd ? "sent" : "left out"}`}`;
+  display = `${output.hdrEvidence}, hdr10 ${output.hdr10}, hlg ${output.hlg}, dv ${profiles}; passthrough ${output.hdrPassthrough ? "on" : "off"}, dv setting ${output.dolbyVision ? "on" : "off"}${output.forceHdr ? ", force hdr on" : ""}${output.dts == null ? "" : `; dts ${output.dts ? "sent" : "left out"}`}${output.trueHd == null ? "" : `, truehd ${output.trueHd ? "sent" : "left out"}`}${output.dv7 == null ? "" : `; dv7 ${output.dv7 ? "sent" : "left out"}`}`;
 }
 
 /** "23.976fps", short for the summary (#252). */
