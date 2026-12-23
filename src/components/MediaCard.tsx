@@ -10,6 +10,7 @@ import { CardBadges } from "./CardBadges";
 import type { OpenOptions, Session, SiloItem } from "../types";
 import { episodeLabel } from "../core/episodeLabel";
 import { cardPlays } from "../core/titlePlay";
+import { droppedSeriesId } from "../core/homeDismissal";
 import { checkSpeedBeforePlay } from "../core/bandwidthProbe";
 import { prewarmPlayback } from "../api/playback";
 
@@ -33,6 +34,10 @@ type Props = {
   offersPlay?: boolean;
   /** False for a card that isn't a title (an audiobook author or series): holding OK does nothing. */
   menu?: boolean;
+  /** Takes the card off its row, on Continue Watching and Next Up (#440). */
+  onRemove?: () => void;
+  /** The row's name, for that action. */
+  rowTitle?: string;
   landscape?: boolean;
   variant?: "browse";
   square?: boolean;
@@ -53,7 +58,7 @@ function subtitle(item: SiloItem) {
   return [item.Type, item.ProductionYear].filter(Boolean).join(" · ") || "Media";
 }
 
-export const MediaCard = memo(function MediaCard({ session, item, image, onOpen, landscape = false, variant, square, caption, offersPlay = true, menu = true }: Props) {
+export const MediaCard = memo(function MediaCard({ session, item, image, onOpen, landscape = false, variant, square, caption, offersPlay = true, menu = true, onRemove, rowTitle }: Props) {
   const browse = variant === "browse";
   const [live, setLive] = useState(item);
   const progress = Math.max(0, Math.min(100, live.UserData?.PlayedPercentage ?? 0));
@@ -206,6 +211,19 @@ export const MediaCard = memo(function MediaCard({ session, item, image, onOpen,
           {tunesRecommendations ? (
             <button type="button" data-tv-focusable="true" className="browse-panel-row" onClick={() => void toggleMenuNotInterested(live.NotInterested !== true)}>
               <span>{live.NotInterested ? "Show in Recommendations" : "Not Interested"}</span>
+            </button>
+          ) : null}
+          {onRemove ? (
+            <button type="button" data-tv-focusable="true" className="browse-panel-row" onClick={() => {
+              setMenuOpen(false);
+              // Focus goes from the card to its neighbour, so it has to be on the card first.
+              cardRef.current?.focus({ preventScroll: true });
+              onRemove();
+            }}>
+              <span className="browse-panel-row-copy">
+                <span>{`Remove from ${rowTitle}`}</span>
+                {droppedSeriesId(item) ? <small>Hides the whole show until you watch it again</small> : null}
+              </span>
             </button>
           ) : null}
         </div>

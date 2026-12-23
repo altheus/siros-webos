@@ -105,6 +105,8 @@ export type SiloItem = {
   CollectionCard?: { source: "library" | "user"; libraryId?: number; itemCount: number };
   /** The profile's own rating, 1 to 10 (#180); undefined when unrated. */
   UserRating?: number;
+  /** When the profile last played it, on a card in progress: what a removal from Continue Watching names (#440). */
+  ProgressUpdatedAt?: string;
   /** Marked Not interested (#179); undefined where the server doesn't say. */
   NotInterested?: boolean;
   /** A card for a movie box set (#171), not a title. */
@@ -135,6 +137,8 @@ export type HomeRail = {
   id: string;
   title: string;
   featured?: boolean;
+  /** The server's kind of row, such as "continue_watching"; absent on rows Hopper makes itself. */
+  sectionType?: string;
   /** Server section id; with `libraryId` it addresses the row's full page. */
   sectionId?: string;
   /** Owning library for library rows; null for Home rows. */

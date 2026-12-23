@@ -56,6 +56,7 @@ Deliberate differences from the official TV apps (Android TV unless an entry say
 - Deleting a profile and removing a saved server open their question on Cancel, as every destructive question in Hopper does. Android TV opens the Delete profile question on Delete, so OK twice deletes a family member's profile. Decided 2026-12-23 (#441).
 - When a phone sends several accounts and the last one fails, setup goes on with the accounts that signed in, as tvOS does; the phone lists the failure. Android TV stays on "Setup didn't finish". Decided 2026-12-22 (#181).
 - Play in a card's hold-OK menu is on every card that can play: films, series, episodes and audiobooks, on any screen. It starts what the title's own page would, and Back returns to the card. Android TV offers it only on Continue Watching. Approved by the maintainer for 1.5 (#439).
+- Remove from Continue Watching and Next Up hides the card before the server answers, and puts it back with a message if the server refuses; Android TV waits for the server and says nothing on a failure. The menu names the row the card is in, where Android names the server's list (a next-up episode in Continue Watching reads "Remove from Next Up" there), and says that an episode takes its whole show. There is no Undo, as on Android. Approved by the maintainer for 1.5 (#440).
 
 ## Not planned
 
