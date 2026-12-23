@@ -47,7 +47,7 @@ export function LicensesDialog({ onClose }: { onClose: () => void }) {
             <h3>{entry.title}</h3>
             <pre>{entry.text}</pre>
           </section>
-        )) : failed ? <p>Couldn't open the licenses. They are also in Hopper's source code.</p> : <LoadingState />}
+        )) : failed ? <p>Couldn't open the licenses. They are also in Siros's source code.</p> : <LoadingState />}
       </div>
     </div>,
     document.body

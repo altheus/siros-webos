@@ -5523,11 +5523,11 @@ html[data-poster-size="large"] .rail-track.wide-rail { grid-auto-columns: clamp(
 }
 .tv-backdrop-wash.shown { opacity: 1; }
 
-/* Top-nav lockup: mark + word. Mark viewBox is 664x840 (portrait). */
+/* Top-nav lockup: mark + word. Mark viewBox is 632x706. */
 .tv-nav .brand-mark { width: auto; min-width: 0; }
-.hopper-lockup { display: inline-flex; align-items: center; gap: 10px; white-space: nowrap; }
-.hopper-lockup-mark { width: 30px; height: 38px; }
-.hopper-lockup-word { color: #f4f4f2; font-size: 1.45rem; font-weight: calc(700 + var(--font-weight-boost)); letter-spacing: .01em; }
+.brand-lockup { display: inline-flex; align-items: center; gap: 10px; white-space: nowrap; }
+.brand-lockup-mark { width: 33px; height: 37px; }
+.brand-lockup-word { color: #f4f4f2; font-size: 1.45rem; font-weight: calc(700 + var(--font-weight-boost)); letter-spacing: .01em; }
 
 /* A row's strip of cards. By default it is not a box at all, so the track lays the cards out
    and scrolls as it always did. */

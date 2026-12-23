@@ -152,7 +152,7 @@ if (args["print-tag"] === "true") {
 }
 const candidates = candidate ? candidatesFor(releases, version) : [];
 
-const ipk = args.ipk || `com.hopperapp.hopper_${version}_all.ipk`;
+const ipk = args.ipk || `io.github.altheus.siros_${version}_all.ipk`;
 const out = [];
 if (candidate) {
   // The Promote workflow removes everything between these markers when the candidate becomes the release.

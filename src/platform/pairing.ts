@@ -5,7 +5,7 @@
  * login, codes, results) are made by the caller.
  */
 
-const SERVICE = "luna://com.hopperapp.hopper.service";
+const SERVICE = "luna://io.github.altheus.siros.service";
 
 /** Pairing messages as sent on the wire (see Android `PairingMessage`). */
 export type PairingMessage =

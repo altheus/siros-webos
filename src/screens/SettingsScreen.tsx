@@ -44,8 +44,8 @@ import { SCREENSAVER_DELAYS, screensaverLabel, screensaverMinutes, setScreensave
 import { ACCENT_PRESETS, cachedAccent, profileAccentChoice, setProfileAccentChoice } from "../core/accent";
 
 /** Hopper's own policy (docs/privacy.md, published with GitHub Pages). It links to Silo's for the server. */
-const PRIVACY_POLICY_URL = "https://wjbeckett.github.io/hopper-webos/privacy/";
-const SOURCE_CODE_URL = "https://github.com/wjbeckett/hopper-webos";
+const PRIVACY_POLICY_URL = "https://github.com/altheus/siros-webos/blob/siros/docs/privacy.md";
+const SOURCE_CODE_URL = "https://github.com/altheus/siros-webos";
 type QrLink = { title: string; text: string; url: string; returnKey: string };
 const PRIVACY_LINK: QrLink = { title: "Privacy Policy", text: "Scan this code with your phone, or type the address below, to read the full policy.", url: PRIVACY_POLICY_URL, returnKey: "privacy-policy" };
 const SOURCE_LINK: QrLink = { title: "Source Code", text: "Scan this code with your phone, or type the address below, to view the source code.", url: SOURCE_CODE_URL, returnKey: "source-code" };
@@ -594,7 +594,7 @@ export function SettingsScreen({
         if (!alive) return;
         // Once the contract is in, a later step failing is an ordinary error above the pane.
         if (loaded) { setError(reason instanceof Error ? reason.message : "Could not load settings."); return; }
-        console.warn("[Hopper] settings load failed", reason);
+        console.warn("[Siros] settings load failed", reason);
         setLoadError(reason instanceof NetworkError ? reason.message : "Silo couldn't load these settings.");
         setRetrying(false);
       });
@@ -1672,9 +1672,9 @@ export function SettingsScreen({
       case "reset-playback": return "Use your profile's playback defaults here. Subtitles and the settings under Advanced stay as they are.";
       case "playback-advanced": return "HDR, Dolby Vision, audio passthrough and black bars.";
       case "playback-advanced-back": return "Back to Playback. The Back button does the same.";
-      case "acknowledgements": return "The services whose data Hopper shows, and Hopper's license.";
-      case "source-code": return "Hopper is open source. Shows a code to open its source on your phone.";
-      case "report-problem": return "Opens Hopper's bug report form on your phone, with the version and TV model filled in. Nothing is sent from the TV.";
+      case "acknowledgements": return "The services whose data Siros shows, and Siros's license.";
+      case "source-code": return "Siros is open source. Shows a code to open its source on your phone.";
+      case "report-problem": return "Opens the Siros bug report form on your phone, with the version and TV model filled in. Nothing is sent from the TV.";
       case "diag-debug-logging":
       case "diag-view-logs":
       case "diag-export-logs": return "Records app logs and errors on this TV until cleared. Exports are made on the TV, with URLs redacted, and never sent to Silo.";
@@ -1770,7 +1770,7 @@ export function SettingsScreen({
           <SettingsGlyph name="signout" />
           <span className="settings-category-text"><span>Sign Out</span></span>
         </button>
-        <small className="settings-version">Hopper {clientIdentity.version}</small>
+        <small className="settings-version">Siros {clientIdentity.version}</small>
       </nav>
 
       <section className="settings-pane" aria-label={categories.find(entry => entry.id === category)?.label} onFocus={event => setFocusedKey((event.target as HTMLElement).closest("[data-setting-key]")?.getAttribute("data-setting-key") ?? null)} onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setFocusedKey(null); }}>
@@ -1828,9 +1828,9 @@ export function SettingsScreen({
                   </div>
                 ))}
               </div>
-              <p className="settings-credit-notice">These names and logos belong to their owners. Hopper is not affiliated with or endorsed by them.</p>
+              <p className="settings-credit-notice">These names and logos belong to their owners. Siros is not affiliated with or endorsed by them.</p>
               <h3>Open Source</h3>
-              <p>Hopper is free software under the GNU Affero General Public License. Its source code is at {SOURCE_CODE_URL}.</p>
+              <p>Siros is a changed version of Hopper, by its maintainer and contributors (github.com/wjbeckett/hopper-webos). It is free software under the GNU Affero General Public License. Its source code is at {SOURCE_CODE_URL}.</p>
             </div>
             <div className="settings-acknowledgements-actions">
               <TvButton autoFocus className="secondary" onClick={() => { setShowAcknowledgements(false); refocus("acknowledgements"); }}>Done</TvButton>
@@ -1853,9 +1853,9 @@ export function SettingsScreen({
         }}>
           <div className={`details-more settings-privacy-dialog${report?.large ? " is-wide" : ""}`} role="dialog" aria-label="Report a Problem" onClick={event => event.stopPropagation()}>
             <h2>Report a Problem</h2>
-            <p>Scan this code with your phone to open Hopper's bug report form. Say what happened and the steps that lead to it, then send it from your phone. The TV sends nothing.</p>
-            {report?.qr ? <img className={`settings-privacy-qr${report.large ? " is-large" : ""}`} src={report.qr} alt="QR code for Hopper's bug report form" /> : report ? <p>Couldn't make the code. Open github.com/wjbeckett/hopper-webos/issues on your phone instead.</p> : <LoadingState />}
-            {report ? <p>Filled in for you: Hopper {versionLabel(clientIdentity)}{report.tv ? `, ${report.tv}` : ""}{report.details ? ", and how playback went since Hopper started (no titles or server details). GitHub receives it when the form opens on your phone, where you can still edit or remove it before sending" : ""}.</p> : null}
+            <p>Scan this code with your phone to open the Siros bug report form. Say what happened and the steps that lead to it, then send it from your phone. The TV sends nothing.</p>
+            {report?.qr ? <img className={`settings-privacy-qr${report.large ? " is-large" : ""}`} src={report.qr} alt="QR code for the Siros bug report form" /> : report ? <p>Couldn't make the code. Open github.com/altheus/siros-webos/issues on your phone instead.</p> : <LoadingState />}
+            {report ? <p>Filled in for you: Siros {versionLabel(clientIdentity)}{report.tv ? `, ${report.tv}` : ""}{report.details ? ", and how playback went since Siros started (no titles or server details). GitHub receives it when the form opens on your phone, where you can still edit or remove it before sending" : ""}.</p> : null}
             {report && (report.details || !reportPlayback) ? <TvButton onClick={() => setReportPlayback(value => !value)}>{reportPlayback ? "Leave Out Playback Details" : "Include Playback Details"}</TvButton> : null}
             <TvButton autoFocus onClick={() => { setShowReport(false); refocus("report-problem"); }}>Done</TvButton>
           </div>

@@ -1,20 +1,20 @@
 ---
-title: Hopper support
+title: Siros support
 permalink: /support/
 ---
 
-# Hopper support
+# Siros support
 
-Hopper is an app for LG webOS TVs that plays media from your own Silo media server. It is developed
+Siros is an app for LG webOS TVs that plays media from your own Silo media server. It is developed
 independently and is not affiliated with Silo or LG.
 
 ## Before you start
 
-- **You need a Silo server.** Hopper doesn't provide any content. It connects to a Silo server that you
+- **You need a Silo server.** Siros doesn't provide any content. It connects to a Silo server that you
   or someone in your household runs. Without one, there is nothing to sign in to.
 - **Your TV needs webOS 6 or later** (LG TVs from 2021 on).
 - **Problems with your library itself** (missing titles, metadata, users, transcoding settings) are
-  managed on your Silo server, not in Hopper.
+  managed on your Silo server, not in Siros.
 
 ## Signing in
 
@@ -29,30 +29,29 @@ If the TV can't reach the server, check the server address and that the server i
 ## Report a problem or ask a question
 
 Open an issue at
-[github.com/wjbeckett/hopper-webos/issues](https://github.com/wjbeckett/hopper-webos/issues)
+[github.com/altheus/siros-webos/issues](https://github.com/altheus/siros-webos/issues)
 (a free GitHub account is needed). Search the existing issues first: someone may have asked already.
 
-For questions, help from other Hopper users and news about releases, join the
-[Hopper Discord server](https://discord.gg/fS8RGChzRk). Please still report bugs as GitHub issues, so
-they are tracked and don't get lost in chat.
+Siros is a changed version of [Hopper](https://github.com/wjbeckett/hopper-webos). Please report problems
+you see in Siros here first, not to Hopper, unless they also happen in an official Hopper build.
 
 To report a problem from the TV, open Settings → Support & About → Report a Problem and scan the QR code
-with your phone. It opens the bug report form with Hopper's version, your TV model and webOS
+with your phone. It opens the bug report form with Siros's version, your TV model and webOS
 version, and a short summary of recent playback already filled in. For a playback problem, play the
-title first, then open Report a Problem without closing Hopper.
+title first, then open Report a Problem without closing Siros.
 
 When reporting a problem, include:
 
 - **What happened**, and what you expected instead.
 - **The steps**, screen by screen, including the remote buttons you pressed.
-- **Hopper's version**, shown under Settings → Support & About.
+- **Siros's version**, shown under Settings → Support & About.
 - **Your TV model and webOS version.**
 - **Your Silo server version.**
 - **For playback problems:** the file's container and its video, audio and subtitle formats.
 
-Hopper keeps its diagnostics on the TV and never uploads them. You can view them under
+Siros keeps its diagnostics on the TV and never uploads them. You can view them under
 Settings → Support & About if you are asked for details.
 
 ## Privacy
 
-See the [privacy policy](../privacy/).
+See the [privacy policy](privacy.md).

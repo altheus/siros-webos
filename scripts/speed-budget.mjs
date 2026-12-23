@@ -99,7 +99,7 @@ const ON_TV = Boolean(TV_HOST) && !options.cdp;
 if (!ON_TV && !options.cdp) fail("Set TV_HOST to the TV's address, or pass --cdp <url> for a desktop Chrome. See --help.");
 const ENDPOINT = ON_TV ? `http://${TV_HOST}:${process.env.TV_PORT || 9998}` : options.cdp;
 const DEVICE = process.env.WEBOS_DEVICE || "livingroom";
-const APP = process.env.WEBOS_APP_ID || "com.hopperapp.hopper";
+const APP = process.env.WEBOS_APP_ID || "io.github.altheus.siros";
 const TARGET = options.target || (ON_TV ? APP : null);
 
 function fail(message) { console.error(`speed-budget: ${message}`); process.exit(1); }

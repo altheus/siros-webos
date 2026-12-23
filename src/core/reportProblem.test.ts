@@ -5,7 +5,7 @@ import { describeTv, webosName } from "../platform/tvInfo";
 describe("reportProblemUrl", () => {
   it("fills in the version, build number, commit and TV", () => {
     const url = new URL(reportProblemUrl({ version: "1.3.0", build: "712", commit: "abc1234" }, "LG OLED55C24LA, webOS 22 (7.3.0)"));
-    expect(url.origin + url.pathname).toBe("https://github.com/wjbeckett/hopper-webos/issues/new");
+    expect(url.origin + url.pathname).toBe("https://github.com/altheus/siros-webos/issues/new");
     expect(url.searchParams.get("template")).toBe("bug_report.yml");
     expect(url.searchParams.get("hopper")).toBe("1.3.0 (build 712, abc1234)");
     expect(url.searchParams.get("tv")).toBe("LG OLED55C24LA, webOS 22 (7.3.0)");

@@ -1,7 +1,7 @@
 export type AppSection = "home" | "forYou" | "calendar" | "requests" | "library" | "collections" | "movies" | "series" | "music" | "audiobooks" | "search" | "favorites" | "watchlist" | "history" | "profiles" | "settings";
 export type LibraryLanding = "recommended" | "browse" | "collections" | "authors" | "series" | "alphabet" | "genres";
 
-import { HopperLockup } from "./HopperMark";
+import { BrandLockup } from "./BrandMark";
 import { Clock } from "./Clock";
 
 type PrimaryNavId = "home" | "movies" | "series" | "music" | "audiobooks" | "forYou" | "calendar" | "search";
@@ -177,8 +177,8 @@ export function TopNav({
         }
       }}
     >
-      <div className="brand-mark" role="img" aria-label="Hopper">
-        <HopperLockup />
+      <div className="brand-mark" role="img" aria-label="Siros">
+        <BrandLockup />
       </div>
       <nav aria-label="Primary navigation">
         {navItems.map((item) => {

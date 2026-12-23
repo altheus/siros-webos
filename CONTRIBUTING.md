@@ -1,3 +1,5 @@
+> Siros is a fork of [Hopper](https://github.com/wjbeckett/hopper-webos). This guide is Hopper's, and its setup, build and install steps apply here too. A fix that isn't about direct play or DTS and TrueHD passthrough belongs in Hopper.
+
 # Contributing to Hopper
 
 Thanks for helping. This guide covers setting up a development environment, running Hopper in a browser, deploying it to an LG TV, and the conventions a pull request should follow.
@@ -54,7 +56,7 @@ WEBOS_DEVICE=livingroom npm run webos:deploy   # build, package, install and lau
 WEBOS_DEVICE=livingroom npm run webos:inspect  # open LG Web Inspector for the app
 ```
 
-`WEBOS_DEVICE` defaults to `livingroom`. The app ID is `com.hopperapp.hopper`; set `WEBOS_APP_ID` if you change `public/appinfo.json`.
+`WEBOS_DEVICE` defaults to `livingroom`. The app ID is `io.github.altheus.siros`; set `WEBOS_APP_ID` if you change `public/appinfo.json`.
 
 | Command | Purpose |
 | --- | --- |
@@ -110,6 +112,6 @@ Maintainers: the full process is in [`docs/MAINTAINING.md`](docs/MAINTAINING.md)
 
 ## Brand assets
 
-To change the icon, splash or store artwork, see [`brand/README.md`](brand/README.md).
+To change the icon, edit `brand/icon.svg`, run `brand/render.sh`, and keep `src/components/BrandMark.tsx` and the splash in `index.html` in step.
 
 The Hopper name and artwork are not under the AGPL. Contributions to the artwork are welcome. A fork you distribute needs its own name, artwork and app ID; see [`TRADEMARK.md`](TRADEMARK.md).

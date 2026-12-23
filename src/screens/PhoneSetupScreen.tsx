@@ -164,7 +164,7 @@ export function PhoneSetupScreen({
     <main className="login-shell server-setup">
       <section className="login-card phone-setup-card">
         <div className="phone-setup-copy">
-          <div className="eyebrow">Hopper for LG webOS</div>
+          <div className="eyebrow">Siros for LG webOS</div>
           <h1>Set up with your phone</h1>
           {notice ? <div className="signed-out-notice" role="status">{notice}</div> : null}
           <p>It's the easiest way. There's nothing to type with the remote.</p>

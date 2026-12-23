@@ -4,7 +4,7 @@
  */
 import { lunaAvailable, lunaCall, lunaSubscribe, type LunaReply } from "./luna";
 
-const SERVICE = "luna://com.hopperapp.hopper.service";
+const SERVICE = "luna://io.github.altheus.siros.service";
 
 export type ControlServiceEvent =
   | { type: "listening"; port: number }

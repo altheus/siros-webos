@@ -13,7 +13,7 @@ export function getDeviceId(): string {
 }
 
 export const clientIdentity = {
-  client: "Hopper for webOS",
+  client: "Siros for webOS",
   device: "LG webOS TV",
   /** Stamped at build time: the semantic version, MAJOR.MINOR.PATCH (#339). Sent to Silo as app_version. */
   version: __APP_VERSION__,

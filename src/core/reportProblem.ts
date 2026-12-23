@@ -8,7 +8,7 @@
  */
 import { versionLabel } from "./appVersion";
 
-export const BUG_FORM_URL = "https://github.com/wjbeckett/hopper-webos/issues/new";
+export const BUG_FORM_URL = "https://github.com/altheus/siros-webos/issues/new";
 
 /**
  * The longest link the QR code is asked to hold. A code at error correction M holds 2,331 bytes;

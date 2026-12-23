@@ -54,5 +54,5 @@ export function readLicenses(root) {
 
 export function licensesText(entries) {
   const line = "=".repeat(78);
-  return `Third-party code and fonts built into Hopper, and their licences.\n\n${entries.map(entry => `${line}\n${entry.title}\n${line}\n\n${entry.text}\n`).join("\n")}`;
+  return `Third-party code and fonts built into Siros, and their licences.\n\n${entries.map(entry => `${line}\n${entry.title}\n${line}\n\n${entry.text}\n`).join("\n")}`;
 }

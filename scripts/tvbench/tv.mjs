@@ -6,7 +6,7 @@ import { execFile } from "node:child_process";
 
 export const TV_HOST = process.env.TV_HOST;
 export const DEVICE = process.env.WEBOS_DEVICE || "livingroom";
-export const APP = process.env.WEBOS_APP_ID || "com.hopperapp.hopper";
+export const APP = process.env.WEBOS_APP_ID || "io.github.altheus.siros";
 if (!TV_HOST) { console.error("Set TV_HOST to the TV's address, for example TV_HOST=192.0.2.10"); process.exit(1); }
 
 export const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));

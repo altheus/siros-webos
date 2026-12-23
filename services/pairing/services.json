@@ -1,5 +1,5 @@
 {
-  "id": "com.hopperapp.hopper.service",
-  "description": "Hopper companion pairing",
-  "services": [{ "name": "com.hopperapp.hopper.service" }]
+  "id": "io.github.altheus.siros.service",
+  "description": "Siros companion pairing",
+  "services": [{ "name": "io.github.altheus.siros.service" }]
 }

@@ -340,7 +340,7 @@ export function startRemoteControl(options: RemoteControlOptions): () => void {
     try {
       await startControlService({
         hello: tvHello(state.identity),
-        instance: `Hopper-${state.identity.deviceId.replace(/[^a-z0-9]/gi, "").slice(0, 8)}`,
+        instance: `Siros-${state.identity.deviceId.replace(/[^a-z0-9]/gi, "").slice(0, 8)}`,
         id: state.identity.deviceId,
         txt: txt(state)
       });

@@ -55,7 +55,7 @@ export function LoginScreen({
     <main className="login-shell">
       <section className="login-card">
         <div className="eyebrow">Password sign-in</div>
-        <h1>Hopper</h1>
+        <h1>Siros</h1>
         <p>{serverUrl}</p>
         {notice ? <div className="signed-out-notice" role="status">{notice}</div> : null}
 

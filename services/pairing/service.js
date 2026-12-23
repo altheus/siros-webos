@@ -14,7 +14,7 @@ var control = require("./control");
 var MAX_FRAME = 1 << 20;
 var HELLO_STATE = "setup";
 
-var svc = new Service("com.hopperapp.hopper.service");
+var svc = new Service("io.github.altheus.siros.service");
 
 var advertiser = null;
 var server = null;
@@ -152,7 +152,7 @@ var remote = control.createControl({ emit: controlEmit });
 svc.register("controlStart", function (message) {
   var args = message.payload || {};
   if (!args.hello || !Array.isArray(args.txt)) { message.respond({ returnValue: false, errorText: "hello and txt are required" }); return; }
-  remote.start({ hello: args.hello, instance: String(args.instance || "Hopper"), id: String(args.id || "webos-tv"), txt: args.txt.map(String) }, function (err, port) {
+  remote.start({ hello: args.hello, instance: String(args.instance || "Siros"), id: String(args.id || "webos-tv"), txt: args.txt.map(String) }, function (err, port) {
     if (err) message.respond({ returnValue: false, errorText: err.message });
     else message.respond({ returnValue: true, port: port });
   });

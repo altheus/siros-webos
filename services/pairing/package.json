@@ -1,6 +1,6 @@
 {
-  "name": "com.hopperapp.hopper.service",
+  "name": "io.github.altheus.siros.service",
   "version": "1.0.0",
-  "description": "Hopper companion pairing service",
+  "description": "Siros companion pairing service",
   "main": "service.js"
 }

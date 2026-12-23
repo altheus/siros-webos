@@ -1,20 +1,20 @@
 ---
-title: Hopper privacy policy
+title: Siros privacy policy
 permalink: /privacy/
 ---
 
-# Hopper privacy policy
+# Siros privacy policy
 
-*Last updated: 22 December 2026*
+*Last updated: 23 December 2026. Siros is a changed version of [Hopper](https://github.com/wjbeckett/hopper-webos), and this policy is adapted from Hopper's.*
 
-Hopper is an app for LG webOS TVs that plays media from a Silo media server. It is developed
-independently and is not affiliated with Silo or LG. This policy covers the Hopper app only.
+Siros is an app for LG webOS TVs that plays media from a Silo media server. It is developed
+independently and is not affiliated with Silo or LG. This policy covers the Siros app only.
 
-**In short:** Hopper has no account system, analytics, advertising or tracking of its own. It
+**In short:** Siros has no account system, analytics, advertising or tracking of its own. It
 talks to the Silo server you choose and, for a few images and trailers, to the services named
-below. The developer of Hopper receives no data from the app.
+below. The developer of Siros receives no data from the app.
 
-## What Hopper stores on your TV
+## What Siros stores on your TV
 
 Kept in the app's storage on the TV, and nowhere else:
 
@@ -37,16 +37,16 @@ doesn't accept the sign-out, the sign-in still leaves the TV, but the session ma
 server. Deleting the app, or its
 data, removes all of it.
 
-## What Hopper sends to your Silo server
+## What Siros sends to your Silo server
 
-Hopper works by talking to the Silo server you add. It sends that server what it needs to
+Siros works by talking to the Silo server you add. It sends that server what it needs to
 work: your sign-in, the TV's identifier, the name "LG webOS TV", the app version, which video
 and audio formats the TV can play, what you browse and play, and your playback position so you
-can resume on other devices. When each stream ends, Hopper also tells the server how it went: how
+can resume on other devices. When each stream ends, Siros also tells the server how it went: how
 long it played, how often and how long it paused to buffer, and how fast the video arrived. The
 server uses this to choose the quality of the next stream on this TV.
 
-In a Watch Party, Hopper also sends the server your suggestions and votes, and where your playback
+In a Watch Party, Siros also sends the server your suggestions and votes, and where your playback
 is, so everyone stays in step. The server shows the other people in the party your profile's name
 and whether you are ready, buffering or connected.
 
@@ -61,10 +61,10 @@ server is up to its operator. For the Silo server software, see
 - **Trailers:** trailer thumbnails are loaded from YouTube (`i.ytimg.com`). Opening a trailer
   hands it to the TV's YouTube app, where YouTube's and Google's own terms and privacy policy
   apply.
-- **Phone setup:** to sign in with your phone, Hopper announces itself on your home network
+- **Phone setup:** to sign in with your phone, Siros announces itself on your home network
   (mDNS) so the Silo app on your phone can find it. That exchange stays on your local network,
   between your phone, your TV and your server.
-- **Phone remote:** while you're signed in, Hopper announces itself on your home network (mDNS)
+- **Phone remote:** while you're signed in, Siros announces itself on your home network (mDNS)
   so the Silo phone app can find the TV and control playback. The announcement carries the TV's
   name, its random identifier, and your server's name and address, and anyone on your network
   can see it. A phone connects to the TV directly; that connection isn't encrypted, as with
@@ -78,15 +78,15 @@ server is up to its operator. For the Silo server software, see
 
 ## Diagnostics
 
-Hopper keeps a short log on the TV to help when something goes wrong. It is never uploaded,
-and Hopper does not send crash reports or usage data anywhere.
+Siros keeps a short log on the TV to help when something goes wrong. It is never uploaded,
+and Siros does not send crash reports or usage data anywhere.
 
-Settings → Support & About → Report a Problem shows a QR code for Hopper's bug report form on GitHub.
+Settings → Support & About → Report a Problem shows a QR code for the Siros bug report form on GitHub.
 The link in it carries the app's version, the TV's model and webOS version, and a short summary of
-how playback went since Hopper started: whether the TV said it can show HDR and play DTS audio, whether Force Audio
-Passthrough is on, what Hopper told your server about the screen and sound, and how the last few videos were delivered (for example played directly or
+how playback went since Siros started: whether the TV said it can show HDR and play DTS audio, whether Force Audio
+Passthrough is on, what Siros told your server about the screen and sound, and how the last few videos were delivered (for example played directly or
 converted, and the server's reason). The summary has no titles, server address, account or profile
-names, and is kept in the TV's memory only, until Hopper closes. Playback started from a phone signed in as
+names, and is kept in the TV's memory only, until Siros closes. Playback started from a phone signed in as
 another profile is left out. The form opens with these filled
 in. Nothing is sent from the TV. Because the details are part of the link, GitHub receives them when
 your phone opens it, even if you then delete them or never send the report; the dialog has a button
@@ -95,10 +95,10 @@ any of it, and only what you send becomes a public report.
 
 ## Children
 
-Hopper does not collect personal information from anyone, including children. Profiles, PINs
+Siros does not collect personal information from anyone, including children. Profiles, PINs
 and content ratings are managed on your Silo server.
 
 ## Changes and contact
 
 Changes to this policy will be published here, with a new date at the top. Questions can be
-raised at [github.com/wjbeckett/hopper-webos/issues](https://github.com/wjbeckett/hopper-webos/issues).
+raised at [github.com/altheus/siros-webos/issues](https://github.com/altheus/siros-webos/issues).

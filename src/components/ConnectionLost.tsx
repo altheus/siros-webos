@@ -76,7 +76,7 @@ export function ConnectionLost({ serverName }: { serverName: string }) {
     <div className="details-more-scrim connection-lost-scrim" data-modal="true">
       <div className="details-more settings-confirm" role="alertdialog" aria-label="Connection lost" ref={dialog}>
         <h2>Can't reach {serverName}</h2>
-        <p>Check this TV's network connection. Hopper keeps trying and carries on when the server answers.</p>
+        <p>Check this TV's network connection. Siros keeps trying and carries on when the server answers.</p>
         {stillDown ? <p className="connection-lost-status" role="status">Still no answer from the server.</p> : null}
         <div className="settings-confirm-actions">
           <TvButton autoFocus onClick={retry} aria-disabled={checking}>{checking ? "Checking…" : "Try again"}</TvButton>
