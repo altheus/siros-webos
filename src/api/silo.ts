@@ -1028,7 +1028,7 @@ export async function getHomeRails(session: Session): Promise<HomeRail[]> {
   const sections = layout.sections ?? [];
   const cardArtwork = await wideCardArtworkQuery(session);
 
-  const results = await Promise.allSettled(
+  const sectionResults = Promise.allSettled(
     sections.map((section) =>
       requestV2<NativeHomeSectionResponse>(
         session,
@@ -1037,8 +1037,9 @@ export async function getHomeRails(session: Session): Promise<HomeRail[]> {
     )
   );
   // Wide rails draw 410px cards but share a URL sized for the 1230px hero: ask for a second,
-  // card-sized copy so each card decodes a fraction of the pixels. Best effort.
-  const cardResults = await Promise.allSettled(
+  // card-sized copy so each card decodes a fraction of the pixels. Best effort. Asked for with the
+  // rows, not after them, because Home waits for both (#424).
+  const cardSectionResults = Promise.allSettled(
     sections.map((section) => cardArtwork && isWideSection(section)
       ? requestV2<NativeHomeSectionResponse>(
         session,
@@ -1046,6 +1047,8 @@ export async function getHomeRails(session: Session): Promise<HomeRail[]> {
       )
       : Promise.resolve<NativeHomeSectionResponse | null>(null))
   );
+  const results = await sectionResults;
+  const cardResults = await cardSectionResults;
 
   const rails = sections.map((section, index) => {
     const result = results[index];

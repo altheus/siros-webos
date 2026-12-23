@@ -5,6 +5,7 @@ import { focusFirstContentCard } from "../navigation/spatial";
 import { loadHomeLayout } from "../api/homeLayout";
 import { arrangeHomeRails, hasLocalHomeLayout, readHomeSectionLayout } from "../core/homeSections";
 import { cachedHomeRails, homeRailsKey, storeHomeRails } from "../core/homeRailsCache";
+import { loadHomeRails } from "../core/launchHome";
 import { useWatchStateRefresh } from "../core/watchState";
 import type { HomeRail, Session, SiloItem } from "../types";
 import { LoadingState } from "../components/LoadingState";
@@ -29,7 +30,7 @@ export function HomeScreen({
     const cached = cachedHomeRails(session);
     if (cached) setRails(cached);
     setLoading(!cached);
-    getHomeRails(session)
+    loadHomeRails(session)
       .then((next) => {
         const merged = storeHomeRails(session, next);
         if (alive) { setRails(merged); setError(null); }
