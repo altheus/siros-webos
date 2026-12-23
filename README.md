@@ -67,7 +67,7 @@ Hopper is an independent, community-built client. It is not affiliated with or e
 
 **Playback**
 - Silo decides direct play, remux or transcode for each file, based on what the TV can play.
-- HLS playback with resume, seek previews (trickplay), chapter markers, and skip intro, recap and credits. Recaps can be skipped automatically (Settings → Playback → Auto-skip recaps).
+- HLS playback with resume, seek previews (trickplay), chapters as a row of pictures, and skip intro, recap and credits. Recaps can be skipped automatically (Settings → Playback → Auto-skip recaps).
 - Up Next with an auto-play countdown, "Still watching?" prompts and shuffle. Up Next can be turned off in Settings → Playback → Next episode, where the server supports it.
 - Audio, subtitle and quality switching while you watch. The version is picked on the title's page, in Playback Options, before you press Play. Settings → Playback → Audio Language can be set to Original language, so each title starts in the language it was made in when the file has that track.
 - Titles with several editions open on the cut Silo recommends (the one you last watched, else the standard cut), so every Silo app opens the same one; Playback Options switches between them.
