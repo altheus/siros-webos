@@ -25,6 +25,8 @@ import {
   type AccessLimits
 } from "../core/profileAccess";
 import type { Session } from "../types";
+import { PlainError } from "../api/errors";
+import { LoadError } from "../components/LoadError";
 
 /** `profileId` absent = Create (TvCreateProfileViewModel), present = Edit (TvEditProfileViewModel). */
 export function ProfileEditorScreen({ session, manager, profileId, onDone, onCancel }: {
@@ -51,6 +53,9 @@ export function ProfileEditorScreen({ session, manager, profileId, onDone, onCan
   const [pin, setPin] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  /** Why the profile to edit isn't here. */
+  const [loadError, setLoadError] = useState<unknown>(null);
+  const [attempt, setAttempt] = useState(0);
   // Loaded state an edit compares against (Android loadedHasPin / loadedAccess).
   const existing = useRef<EditableProfile[]>([]);
   const loadedHasPin = useRef(false);
@@ -80,7 +85,7 @@ export function ProfileEditorScreen({ session, manager, profileId, onDone, onCan
         if (!editing) return;
         const profile = profiles.find(candidate => candidate.id === profileId);
         if (!profile) {
-          setError("Profile not found");
+          setLoadError(new PlainError("Profile not found"));
           return;
         }
         const loaded: AccessLimits = {
@@ -99,12 +104,13 @@ export function ProfileEditorScreen({ session, manager, profileId, onDone, onCan
         setSelectedAvatarUrl(profile.avatarUrl);
         setAccess(loaded);
         setPinEnabled(profile.hasPin);
+        setLoadError(null);
       })
       // Create: the list is only a best-effort duplicate pre-check; the server still enforces it.
-      .catch(() => { if (alive && editing) setError("Failed to load profile"); })
+      .catch(cause => { if (alive && editing) setLoadError(cause); })
       .finally(() => { if (alive) setLoading(false); });
     return () => { alive = false; };
-  }, [editing, loadLibraries, profileId, session]);
+  }, [editing, loadLibraries, profileId, session, attempt]);
 
   async function submit() {
     if (submitting) return;
@@ -131,11 +137,18 @@ export function ProfileEditorScreen({ session, manager, profileId, onDone, onCan
       }
       onDone();
     } catch (cause) {
-      setError(profileErrorMessage(cause, editing ? "Failed to update profile" : "Failed to create profile"));
+      setError(profileErrorMessage(cause, editing ? "Couldn't update the profile." : "Couldn't create the profile."));
       setSubmitting(false);
     }
   }
 
+  if (loadError) {
+    return (
+      <main className="content-screen profile-selection-screen">
+        <LoadError title="Couldn't load this profile" cause={loadError} busy={loading} onRetry={() => { setLoading(true); setAttempt(value => value + 1); }} />
+      </main>
+    );
+  }
   if (loading) return <LoadingState label="Loading profile" />;
 
   return (

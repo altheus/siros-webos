@@ -110,6 +110,15 @@ export function nextUpOpensItself(enabledSetting: unknown, shuffled: boolean) {
   return shuffled || enabledSetting !== false;
 }
 
+/**
+ * Back on the Up Next card (#428): while the title still plays it closes the card and playback carries on,
+ * as on Apple TV; once it has ended it leaves the player. The same with no countdown, in a shuffle and
+ * with no next title.
+ */
+export function nextUpBack(ended: boolean): "keep" | "leave" {
+  return ended ? "leave" : "keep";
+}
+
 /** The Show Next Up setting as seconds before the end; 0 is "At end". */
 export function nextUpPromptSeconds(value: unknown) {
   const seconds = typeof value === "number" ? value : typeof value === "string" && value.trim() !== "" ? Number(value) : NaN;

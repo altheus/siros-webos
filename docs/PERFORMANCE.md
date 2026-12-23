@@ -355,7 +355,7 @@ From the end of an episode to the next one's first frame, on the LG 50UQ9000PSD 
 | | Before | After |
 | --- | --- | --- |
 | Countdown runs out | 6.3 s | 3.7 s |
-| Play Now on Up Next | 4.1 s | 4.25 s |
+| Play Next Up on Up Next (then labelled Play Now) | 4.1 s | 4.25 s |
 
 Where the time went when the countdown ran out:
 
@@ -368,7 +368,7 @@ Where the time went when the countdown ran out:
 
 - **The next episode's `/watch` is read while Up Next is on screen** (`prefetchWatchDetail`), and read again every 20 s so the copy the next player finds is under a minute old. Nothing else can be prepared: Silo's API has no way to plan playback without starting a session (`POST /playback/start` is the only plan), and a second session can't start while the first plays.
 - **The stop carries the final position,** as Android TV's does (`PlaybackStopBody` takes `sequence`, `position` and `is_paused`), so ending a session is one request instead of a progress report and then a stop. Back, the Home key and leaving at the end all save the position this way. Checked on the TV: a finished episode was marked played, and Back at 303 s saved 303.3 s.
-- **A start waits for the stops sent before it,** 3 s at most (`stopsSettled` in `src/api/playback.ts`). Before, the next episode's start could reach Silo while the last session was still open: in the Play Now run above it went out 33 ms before the stop. That is why Play Now is no faster: the start now waits for the stop, which the old flow didn't. One session at a time is what Android TV does and what an account's stream limit (`max_streams`) expects.
+- **A start waits for the stops sent before it,** 3 s at most (`stopsSettled` in `src/api/playback.ts`). Before, the next episode's start could reach Silo while the last session was still open: in the Play Next Up run above it went out 33 ms before the stop. That is why Play Next Up is no faster: the start now waits for the stop, which the old flow didn't. One session at a time is what Android TV does and what an account's stream limit (`max_streams`) expects.
 - **Most of the gap is the TV opening the file,** 2.9 to 4.2 s here, which can't begin until there is a session. It varied from run to run on the demo server; a server on the home network should be faster, but was not measured, because playing episodes to their end marks them watched.
 - **The player is not kept mounted between episodes.** It is mounted again about 0.12 s before its first request, and a new file needs a new media pipeline either way.
 

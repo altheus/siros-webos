@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Session } from "../types";
+import { errorText, NetworkError, refusalText } from "./errors";
 
 // Tokens live in core/secureStore (WebCrypto and IndexedDB on the TV). Here they are kept in
 // memory, as they would be where secure storage works.
@@ -126,7 +127,7 @@ describe("sign-in refresh", () => {
     const expired = vi.fn();
     const stop = subscribeSessionExpired(expired);
     fetchMock.mockResolvedValueOnce(new Response("", { status: 401 }));
-    await expect(refreshSession(older)).rejects.toThrow("AUTH_EXPIRED");
+    await expect(refreshSession(older)).rejects.toMatchObject({ status: 401, code: "auth_expired" });
     stop();
     expect(expired).toHaveBeenCalledWith(SERVER, older.userId);
     expect(serverRegistry.active()?.session).toMatchObject({ userId: current.userId, refreshToken: "refresh-1" });
@@ -138,7 +139,7 @@ describe("sign-in refresh", () => {
     const expired = vi.fn();
     const stop = subscribeSessionExpired(expired);
     fetchMock.mockResolvedValueOnce(new Response("", { status: 401 }));
-    await expect(refreshSession(session)).rejects.toThrow("AUTH_EXPIRED");
+    await expect(refreshSession(session)).rejects.toMatchObject({ status: 401, code: "auth_expired" });
     stop();
     expect(expired).toHaveBeenCalledWith(SERVER, session.userId);
     expect(serverRegistry.active()?.url).toBe(SERVER);
@@ -148,7 +149,7 @@ describe("sign-in refresh", () => {
   it("keeps the sign-in when the server fails for another reason", async () => {
     const session = signedIn();
     fetchMock.mockResolvedValueOnce(new Response("", { status: 502 }));
-    await expect(refreshSession(session)).rejects.toThrow("502");
+    await expect(refreshSession(session)).rejects.toMatchObject({ path: "/auth/refresh", status: 502 });
     expect(serverRegistry.active()?.session?.refreshToken).toBe("refresh-1");
   });
 
@@ -159,7 +160,7 @@ describe("sign-in refresh", () => {
     const pending = refreshSession(session);
     serverRegistry.clearSession(SERVER);
     release(json({ access_token: "access-2", refresh_token: "refresh-2" }));
-    await expect(pending).rejects.toThrow("AUTH_EXPIRED");
+    await expect(pending).rejects.toMatchObject({ status: 401, code: "auth_expired" });
     expect(serverRegistry.active()?.session).toBeUndefined();
   });
 });
@@ -171,7 +172,8 @@ describe("invite sign-up errors", () => {
   it("shows the server's reason from a problem document", async () => {
     vi.stubGlobal("fetch", problem(422, { title: "Validation failed", status: 422, detail: "Invalid invite code", errors: [{ location: "body.invite_code", detail: "Invalid invite code" }] }));
     const { signUp } = await import("./silo");
-    await expect(signUp("https://silo.test", "u", "u@example.com", "pw", "WRONG")).rejects.toThrow("Invalid invite code");
+    const refused = await signUp("https://silo.test", "u", "u@example.com", "pw", "WRONG").catch(cause => cause);
+    expect(refusalText(refused, "Couldn't create the account.")).toBe("Invalid invite code");
   });
 
   it("keeps the fixed message for a taken name", async () => {
@@ -213,7 +215,7 @@ describe("a borrowed sign-in (#156)", () => {
     const expired = vi.fn();
     const stop = subscribeSessionExpired(expired);
     fetchMock.mockResolvedValueOnce(new Response("", { status: 401 }));
-    await expect(refreshSession(session)).rejects.toThrow("AUTH_EXPIRED");
+    await expect(refreshSession(session)).rejects.toMatchObject({ status: 401, code: "auth_expired" });
     stop();
     expect(onRefused).toHaveBeenCalledTimes(1);
     expect(lane.ended).toBe(true);
@@ -240,7 +242,7 @@ describe("a borrowed sign-in (#156)", () => {
     lane.ended = true;
     respond(json({ access_token: "phone-access-2", refresh_token: "phone-refresh-2" }));
     await settleTemporaryRefresh(lane);
-    expect(await refreshing).toMatchObject({ message: "AUTH_EXPIRED" });
+    expect(await refreshing).toMatchObject({ status: 401, code: "auth_expired" });
     expect(lane).toMatchObject({ accessToken: "phone-access-2", refreshToken: "phone-refresh-2" });
     fetchMock.mockResolvedValueOnce(new Response(null, { status: 204 }));
     await logoutSession({ ...session, accessToken: lane.accessToken, refreshToken: lane.refreshToken });
@@ -269,7 +271,84 @@ describe("a borrowed sign-in (#156)", () => {
       .mockResolvedValueOnce(json({ items: [{ id: "p1" }, { id: "p2" }] }))
       .mockResolvedValueOnce(new Response(null, { status: 503 }));
     const listed: string[][] = [];
-    await expect(logoutSession(session, { onProfiles: ids => listed.push(ids) })).rejects.toThrow("/auth/logout: 503");
+    await expect(logoutSession(session, { onProfiles: ids => listed.push(ids) })).rejects.toMatchObject({ path: "/auth/logout", status: 503 });
     expect(listed).toEqual([["p1", "p2"]]);
+  });
+});
+
+describe("failures read by their fields (#435)", () => {
+  const problem = (status: number, code = "x") => json({ type: `https://siloserver.org/docs/api/v2/problems/${code}`, status, detail: "Technical words." }, status);
+  const libraries = [{ id: 1, name: "Movies", type: "movies" }, { id: 2, name: "More", type: "movies" }];
+  /** Answers by path: a number is that failure, anything else the body. */
+  const answer = (routes: Record<string, unknown>) => fetchMock.mockImplementation(async (url: string) => {
+    const path = String(url).replace(`${SERVER}/api/v2`, "").replace(/\?.*$/, "");
+    const body = routes[path];
+    return typeof body === "number" ? problem(body) : body === undefined ? problem(404) : json(body);
+  });
+
+  it("a favorite that isn't there is no failure; a server in trouble is", async () => {
+    const { isFavorite, removeFailedRequest, getUnavailableEpisodesCapability } = await import("./silo");
+    const session = signedIn();
+    answer({});
+    expect(await isFavorite(session, "a")).toBe(false);
+    expect(await removeFailedRequest(session, "r")).toBe("removed");
+    expect(await getUnavailableEpisodesCapability(session)).toBe(false);
+    answer({ "/requests/r": 409 });
+    expect(await removeFailedRequest(session, "r")).toBe("conflict");
+    answer({ "/favorites/a": 503, "/requests/r": 503, "/capabilities/unavailable-episodes": 503 });
+    await expect(isFavorite(session, "a")).rejects.toMatchObject({ status: 503 });
+    await expect(removeFailedRequest(session, "r")).rejects.toMatchObject({ status: 503 });
+    await expect(getUnavailableEpisodesCapability(session)).rejects.toMatchObject({ status: 503 });
+  });
+
+  it("doesn't take a refresh that wasn't found for the answer", async () => {
+    const { isFavorite, removeFailedRequest } = await import("./silo");
+    answer({ "/auth/refresh": 404 });
+    await expect(isFavorite(signedIn({ accessToken: "" }), "a")).rejects.toMatchObject({ path: "/auth/refresh" });
+    await expect(removeFailedRequest(signedIn({ accessToken: "" }), "r")).rejects.toMatchObject({ path: "/auth/refresh" });
+  });
+
+  it("keeps the sign-in through a 503 on the refresh, and doesn't blame it", async () => {
+    const { getHouseholdProfiles } = await import("./silo");
+    const session = signedIn({ accessToken: "" });
+    answer({ "/auth/refresh": 503 });
+    const cause = await getHouseholdProfiles(session).catch(reason => reason);
+    expect(errorText(cause, "Couldn't load the profiles.")).toBe("Couldn't load the profiles. The server is having trouble. Try again in a moment.");
+    expect(serverRegistry.active()?.session?.refreshToken).toBe("refresh-1");
+    answer({ "/auth/refresh": { access_token: "access-2", refresh_token: "refresh-2" }, "/profiles": { items: [{ id: "p" }] } });
+    expect(await getHouseholdProfiles(session)).toHaveLength(1);
+  });
+
+  it("says a wrong password is wrong, and nothing else is", async () => {
+    const { authenticate } = await import("./silo");
+    answer({ "/auth/login": 401 });
+    await expect(authenticate(SERVER, "u", "p")).rejects.toMatchObject({ message: "Wrong username or password.", status: 401 });
+    answer({ "/auth/login": 503 });
+    await expect(authenticate(SERVER, "u", "p")).rejects.toMatchObject({ message: "The server is having trouble. Try again in a moment." });
+    fetchMock.mockRejectedValue(new TypeError("Failed to fetch"));
+    await expect(authenticate(SERVER, "u", "p")).rejects.toBeInstanceOf(NetworkError);
+  });
+
+  it("an answer that isn't the API's has no status", async () => {
+    fetchMock.mockResolvedValue(new Response("<html>", { status: 200, headers: { "content-type": "text/html" } }));
+    await expect(getCatalogItem(signedIn(), "a")).rejects.toMatchObject({ status: 0, code: "not_json" });
+  });
+
+  it("no rows is a failed load when any read failed, and empty only when none did", async () => {
+    const { getHomeRails, getLibrariesRails } = await import("./silo");
+    const session = signedIn();
+    const sections = { sections: [{ id: "a", title: "A" }, { id: "b", title: "B" }] };
+    const film = { items: [{ content_id: "m", title: "M", type: "movie" }] };
+    answer({ "/home/layout": sections, "/home/sections/a/items": { items: [] }, "/home/sections/b/items": 503 });
+    await expect(getHomeRails(session)).rejects.toMatchObject({ status: 503 });
+    answer({ "/home/layout": sections, "/home/sections/a/items": film, "/home/sections/b/items": 503 });
+    expect(await getHomeRails(session)).toHaveLength(1);
+    answer({ "/home/layout": sections, "/home/sections/a/items": { items: [] }, "/home/sections/b/items": { items: [] } });
+    expect(await getHomeRails(session)).toEqual([]);
+
+    answer({ "/library/1/layout": sections, "/library/1/sections/a/items": 503, "/library/1/sections/b/items": 503, "/library/2/layout": { sections: [] } });
+    await expect(getLibrariesRails(session, libraries)).rejects.toMatchObject({ status: 503 });
+    answer({ "/library/1/layout": sections, "/library/1/sections/a/items": film, "/library/1/sections/b/items": 503, "/library/2/layout": 503 });
+    expect(await getLibrariesRails(session, libraries)).toHaveLength(1);
   });
 });

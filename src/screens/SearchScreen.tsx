@@ -1,15 +1,16 @@
 import { useEffect, useRef, useState } from "react";
 import { imageUrl, searchBoxSets, searchItems } from "../api/silo";
+import { holdBlipReload } from "../api/connection";
+import { LoadError } from "../components/LoadError";
 import { MediaCard } from "../components/MediaCard";
-import { homeRailsKey } from "../core/homeRailsCache";
+import { forgetPlace, rememberedPlace, rememberPlace } from "../core/returnPlace";
 import type { Session, SiloItem } from "../types";
 
 /**
- * The search a result was opened from. The screen unmounts while the result's page or the
- * player is open; Back shows the same query and results again, with focus on that result.
- * Choosing Search from the top bar starts empty.
+ * The search a result was opened from (core/returnPlace). Back shows the same query and results
+ * again, with focus on that result. Choosing Search from the top bar starts empty.
  */
-let openedFrom: { owner: string; query: string; items: SiloItem[]; index: number } | null = null;
+type SearchPlace = { query: string; items: SiloItem[]; index: number };
 
 export function SearchScreen({
   session,
@@ -18,11 +19,7 @@ export function SearchScreen({
   session: Session;
   onOpen: (item: SiloItem) => void;
 }) {
-  const [returned] = useState(() => {
-    const from = openedFrom?.owner === homeRailsKey(session) ? openedFrom : null;
-    openedFrom = null;
-    return from;
-  });
+  const [returned] = useState(() => rememberedPlace<SearchPlace>(session, "search") ?? null);
   const [query, setQuery] = useState(returned?.query ?? "");
   const [items, setItems] = useState<SiloItem[]>(returned?.items ?? []);
   // The query the shown results came from. The field can be ahead of it while a search is
@@ -31,11 +28,16 @@ export function SearchScreen({
   // The results shown on return are the ones already fetched; only a changed query searches again.
   const skipSearch = useRef(returned !== null);
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState("");
+  const [error, setError] = useState<unknown>(null);
+  const [attempt, setAttempt] = useState(0);
+
+  // A failed search tries again here (LoadError). Loading the screen again would lose what was typed.
+  useEffect(() => holdBlipReload(), []);
 
   useEffect(() => {
     if (!returned) return;
     const frame = requestAnimationFrame(() => {
+      forgetPlace("search");
       const cards = document.querySelectorAll<HTMLElement>(".search-screen .library-grid .media-card");
       const card = cards[returned.index] ?? cards[0];
       if (!card) return;
@@ -52,22 +54,21 @@ export function SearchScreen({
     if (!trimmed) {
       setItems([]);
       setLoading(false);
-      setError("");
+      setError(null);
       return () => { alive = false; };
     }
 
     const timer = window.setTimeout(async () => {
       setLoading(true);
-      setError("");
       try {
         // Box sets come first (#171, Android TV #646). Asked for beside the titles; if they take
         // more than 1.5 s once the titles are in, this search shows none rather than wait.
         const boxSets = searchBoxSets(session, trimmed);
         const results = await searchItems(session, trimmed);
         const sets = await Promise.race([boxSets, new Promise<SiloItem[]>(resolve => window.setTimeout(() => resolve([]), 1500))]);
-        if (alive) { resultsQuery.current = trimmed; setItems([...sets, ...results]); }
+        if (alive) { resultsQuery.current = trimmed; setItems([...sets, ...results]); setError(null); }
       } catch (cause) {
-        if (alive) setError(cause instanceof Error ? cause.message : "Search failed.");
+        if (alive) setError(cause);
       } finally {
         if (alive) setLoading(false);
       }
@@ -77,7 +78,7 @@ export function SearchScreen({
       alive = false;
       window.clearTimeout(timer);
     };
-  }, [query, session]);
+  }, [query, session, attempt]);
 
   return (
     <main className="content-screen search-screen">
@@ -108,8 +109,9 @@ export function SearchScreen({
           </button>
         ) : null}
       </div>
-      {loading ? <div className="screen-state compact-state">Searching…</div> : null}
-      {error ? <div className="error">{error}</div> : null}
+      {error ? (
+        <LoadError title="Couldn't search" cause={error} busy={loading} onRetry={() => setAttempt(value => value + 1)} />
+      ) : loading ? <div className="screen-state compact-state">Searching…</div> : null}
       {!query.trim() ? <p className="search-hint">Start typing to see matching titles.</p> : null}
       {query.trim() && !loading && !error ? <h2 className="search-results-heading">Results <span>{items.length}</span></h2> : null}
       {query.trim() && !loading && !error && !items.length ? (
@@ -118,14 +120,14 @@ export function SearchScreen({
           <p>Try a different title, series, episode, or person.</p>
         </div>
       ) : null}
-      {items.length ? <div className="library-grid">
+      {items.length && !error ? <div className="library-grid">
         {items.map((item, index) => (
           <MediaCard
             key={item.Id}
             session={session}
             item={item}
             image={imageUrl(session, item)}
-            onOpen={() => { openedFrom = { owner: homeRailsKey(session), query: resultsQuery.current, items, index }; onOpen(item); }}
+            onOpen={() => { rememberPlace<SearchPlace>(session, "search", { query: resultsQuery.current, items, index }); onOpen(item); }}
           />
         ))}
       </div> : null}

@@ -10,6 +10,7 @@ import QRCode from "qrcode";
 import { serverRegistry } from "../core/serverRegistry";
 import { setCardOverlaysEnabled, useCardOverlays } from "../core/cardOverlayStore";
 import { clearDeviceSubtitleAppearance, clearDeviceSubtitleBrightness, clearScopedSetting, clearSetting, getSubtitleBrightness, putSubtitleBrightness, DEFAULT_SUBTITLE_APPEARANCE, getAccountRole, getEffectiveSettings, getMetadataAiAvailable, getSettingsContract, supportsTextOpacity, putProfileSubtitleAppearance, isClientLocal, putDeviceSubtitleAppearance, putScopedSetting, putSetting } from "../api/settings";
+import { errorText } from "../api/errors";
 import { SUBTITLE_APPEARANCE_CHOICES, settingsAppearanceChoices, subtitleChoiceLabel } from "../core/subtitleStyle";
 import type { SettingDefinition, SettingOption, SettingsContract, SubtitleAppearance } from "../api/settings";
 import { brightnessChoices, dimmedRgba, isDefaultBrightness, DEFAULT_SUBTITLE_BRIGHTNESS, SUBTITLE_BRIGHTNESS_KEY, SUBTITLE_RANGE_LABELS, SUBTITLE_RANGES, type SubtitleBrightness, type SubtitleRange } from "../core/subtitleBrightness";
@@ -20,7 +21,6 @@ import { getPlaybackConnection, resetLearnedLimit, runSpeedTest } from "../api/p
 import type { PlaybackConnection } from "../api/playbackConnection";
 import { getDeviceId } from "../platform/device";
 import { requestV2 } from "../api/silo";
-import { NetworkError } from "../api/connection";
 import { profileLaunchChoices, readProfileLaunchBehavior, writeProfileLaunchBehavior } from "../core/profileLaunch";
 import type { ProfileLaunchBehavior } from "../core/profileLaunch";
 import { HomeSectionsEditor } from "../components/HomeSectionsEditor";
@@ -31,6 +31,7 @@ import { versionLabel } from "../core/appVersion";
 import { SettingsGlyph } from "../components/icons";
 import { isChildProfile } from "../api/diagnostics";
 import { clearClientLogs, exportClientLogs, getClientLogCount, getClientLogEntries, isDebugLoggingEnabled, setDebugLoggingEnabled } from "../core/clientLogs";
+import { ConfirmDialog, SignOutDialog } from "../components/ConfirmDialog";
 import { LicensesDialog } from "../components/LicensesDialog";
 import { LoadingState } from "../components/LoadingState";
 import { TvButton } from "../components/TvButton";
@@ -588,9 +589,8 @@ export function SettingsScreen({
       .catch(reason => {
         if (!alive) return;
         // Once the contract is in, a later step failing is an ordinary error above the pane.
-        if (loaded) { setError(reason instanceof Error ? reason.message : "Could not load settings."); return; }
-        console.warn("[Hopper] settings load failed", reason);
-        setLoadError(reason instanceof NetworkError ? reason.message : "Silo couldn't load these settings.");
+        if (loaded) { setError(errorText(reason, "Couldn't load settings.")); return; }
+        setLoadError(errorText(reason, "Silo couldn't load these settings."));
         setRetrying(false);
       });
     return () => { alive = false; };
@@ -622,21 +622,6 @@ export function SettingsScreen({
   }, []);
 
   useEffect(() => {
-    if (!confirmAccount) return;
-    const back = () => document.querySelector<HTMLElement>(`[data-setting-key="account-${confirmAccount.index}"]`)?.focus();
-    requestAnimationFrame(() => document.querySelector<HTMLElement>(".settings-confirm [data-tv-focusable='true']")?.focus());
-    const onKey = (event: KeyboardEvent) => {
-      if (!isBackKey(event)) return;
-      event.preventDefault();
-      event.stopImmediatePropagation();
-      setConfirmAccount(null);
-      requestAnimationFrame(back);
-    };
-    window.addEventListener("keydown", onKey, true);
-    return () => window.removeEventListener("keydown", onKey, true);
-  }, [confirmAccount]);
-
-  useEffect(() => {
     if (!playbackAdvanced) return;
     const onKey = (event: KeyboardEvent) => {
       if (!isBackKey(event) || document.querySelector('[data-modal="true"]')) return;
@@ -648,20 +633,6 @@ export function SettingsScreen({
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
   }, [playbackAdvanced]);
-
-  useEffect(() => {
-    if (!confirmSignOut) return;
-    requestAnimationFrame(() => document.querySelector<HTMLElement>(".settings-confirm [data-tv-focusable='true']")?.focus());
-    const onKey = (event: KeyboardEvent) => {
-      if (!isBackKey(event)) return;
-      event.preventDefault();
-      event.stopImmediatePropagation();
-      setConfirmSignOut(false);
-      requestAnimationFrame(() => document.querySelector<HTMLElement>("[data-settings-signout]")?.focus());
-    };
-    window.addEventListener("keydown", onKey, true);
-    return () => window.removeEventListener("keydown", onKey, true);
-  }, [confirmSignOut]);
 
   const definitions = useMemo(() => new Map((contract?.definitions ?? []).map(definition => [definition.key, definition])), [contract]);
 
@@ -685,7 +656,7 @@ export function SettingsScreen({
       return true;
     } catch (reason) {
       setValues(current => new Map(current).set(definition.key, previous));
-      setError(reason instanceof Error ? reason.message : "Could not save this setting.");
+      setError(errorText(reason, "Couldn't save this setting."));
       return false;
     }
   }
@@ -789,7 +760,7 @@ export function SettingsScreen({
       } catch (reason) {
         setValues(current => new Map(current).set(key, previous));
         setSources(current => new Map(current).set(key, previousSource ?? ""));
-        setError(reason instanceof Error ? reason.message : "Could not save this setting.");
+        setError(errorText(reason, "Couldn't save this setting."));
         return false;
       }
       return true;
@@ -813,7 +784,7 @@ export function SettingsScreen({
       await refreshPlaybackValue(key);
       return true;
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "Could not reset this setting.");
+      setError(errorText(reason, "Couldn't reset this setting."));
       return false;
     }
   }
@@ -1166,7 +1137,7 @@ export function SettingsScreen({
       setPosterSize(previousSize);
       setPosterSource(previousSource);
       document.documentElement.dataset.posterSize = previousSize;
-      setError(reason instanceof Error ? reason.message : "Could not save poster size.");
+      setError(errorText(reason, "Couldn't save poster size."));
     }
   }
 
@@ -1182,7 +1153,7 @@ export function SettingsScreen({
       if (["compact", "standard", "large"].includes(size)) { setPosterSize(size); document.documentElement.dataset.posterSize = size; }
       setPosterSource(entry?.source ?? "");
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "Could not change poster size scope.");
+      setError(errorText(reason, "Couldn't change poster size scope."));
     }
   }
 
@@ -1198,7 +1169,7 @@ export function SettingsScreen({
       setPosterSource(entry?.source ?? "");
       requestAnimationFrame(() => document.querySelector<HTMLElement>("[data-setting-key='poster-size']")?.focus());
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "Could not reset poster size.");
+      setError(errorText(reason, "Couldn't reset poster size."));
     }
   }
 
@@ -1211,7 +1182,7 @@ export function SettingsScreen({
       await putSetting(session, definition, next);
     } catch (reason) {
       setCardOverlaysEnabled(session, !next);
-      setError(reason instanceof Error ? reason.message : "Could not change poster badges.");
+      setError(errorText(reason, "Couldn't change poster badges."));
     }
   }
 
@@ -1313,7 +1284,7 @@ export function SettingsScreen({
       setValues(current => new Map(current).set(key, previous));
       setTitleArtEnabled(previous !== false);
       setSources(current => new Map(current).set(key, previousSource ?? ""));
-      setError(reason instanceof Error ? reason.message : "Could not save title art.");
+      setError(errorText(reason, "Couldn't save title art."));
     }
   }
 
@@ -1386,7 +1357,7 @@ export function SettingsScreen({
       if (subtitleDeviceOnly) await putDeviceSubtitleAppearance(session, next);
       else await putProfileSubtitleAppearance(session, next);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "Could not save subtitle appearance.");
+      setError(errorText(reason, "Couldn't save subtitle appearance."));
     }
     requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-setting-key='subtitle-appearance-${key}']`)?.focus());
   }
@@ -1396,7 +1367,7 @@ export function SettingsScreen({
     try {
       if (subtitleDeviceOnly) await putDeviceSubtitleAppearance(session, DEFAULT_SUBTITLE_APPEARANCE);
       else await putProfileSubtitleAppearance(session, DEFAULT_SUBTITLE_APPEARANCE);
-    } catch (reason) { setError(reason instanceof Error ? reason.message : "Could not reset subtitle appearance."); return; }
+    } catch (reason) { setError(errorText(reason, "Couldn't reset subtitle appearance.")); return; }
     if (brightness && !isDefaultBrightness(brightness.value)) await saveBrightness(DEFAULT_SUBTITLE_BRIGHTNESS, "subtitle-appearance-reset");
   }
 
@@ -1444,7 +1415,7 @@ export function SettingsScreen({
         }
       } catch (reason) {
         setSubtitleDeviceOnly(!next);
-        setError(reason instanceof Error ? reason.message : "Could not change subtitle scope.");
+        setError(errorText(reason, "Couldn't change subtitle scope."));
         return;
       }
     }
@@ -1903,57 +1874,40 @@ export function SettingsScreen({
       ) : null}
 
       {confirmReset ? (
-        <div className="details-more-scrim" data-modal="true" onClick={() => setConfirmReset(false)}>
-          <div className="details-more settings-confirm" role="alertdialog" aria-label="Reset playback for this device" onClick={event => event.stopPropagation()}>
-            <h2>Reset playback for this device?</h2>
-            <p>Clears this device's playback overrides. Subtitles and hardware settings stay as they are.</p>
-            <div className="settings-confirm-actions">
-              <TvButton className="secondary" onClick={() => { setConfirmReset(false); refocus("reset-playback"); }}>Cancel</TvButton>
-              {/* The row goes once nothing is overridden; its notice stays in the Reset group, so focus waits there on the Advanced row. */}
-              <TvButton className="destructive" autoFocus onClick={() => { setConfirmReset(false); refocus("reset-playback"); void resetPlaybackOverrides().then(() => refocus(document.querySelector("[data-setting-key='reset-playback']") ? "reset-playback" : "playback-advanced")); }}>Reset</TvButton>
-            </div>
-          </div>
-        </div>
+        <ConfirmDialog
+          title="Reset playback for this device?"
+          body="Clears this device's playback overrides. Subtitles and hardware settings stay as they are."
+          confirm="Reset"
+          onCancel={() => { setConfirmReset(false); refocus("reset-playback"); }}
+          // The row goes once nothing is overridden; its notice stays in the Reset group, so focus waits there on the Advanced row.
+          onConfirm={() => { setConfirmReset(false); refocus("reset-playback"); void resetPlaybackOverrides().then(() => refocus(document.querySelector("[data-setting-key='reset-playback']") ? "reset-playback" : "playback-advanced")); }}
+        />
       ) : null}
 
-
       {confirmSubtitleReset ? (
-        <div className="details-more-scrim" data-modal="true" onClick={() => setConfirmSubtitleReset(false)}>
-          <div className="details-more settings-confirm" role="alertdialog" aria-label="Reset subtitle style" onClick={event => event.stopPropagation()}>
-            <h2>Reset subtitle style?</h2>
-            <p>Restores font, color, background, position, and brightness to defaults.</p>
-            <div className="settings-confirm-actions">
-              <TvButton className="secondary" onClick={() => { setConfirmSubtitleReset(false); refocus("subtitle-appearance-reset"); }}>Cancel</TvButton>
-              <TvButton className="destructive" autoFocus onClick={() => { setConfirmSubtitleReset(false); void resetSubtitleAppearance(); refocus("subtitle-appearance-reset"); }}>Reset</TvButton>
-            </div>
-          </div>
-        </div>
+        <ConfirmDialog
+          title="Reset subtitle style?"
+          body="Restores font, color, background, position, and brightness to defaults."
+          confirm="Reset"
+          onCancel={() => { setConfirmSubtitleReset(false); refocus("subtitle-appearance-reset"); }}
+          onConfirm={() => { setConfirmSubtitleReset(false); void resetSubtitleAppearance(); refocus("subtitle-appearance-reset"); }}
+        />
       ) : null}
 
       {confirmAccount ? (
-        <div className="details-more-scrim" data-modal="true" onClick={() => setConfirmAccount(null)}>
-          <div className="details-more settings-confirm" role="alertdialog" aria-label="Sign out" onClick={event => event.stopPropagation()}>
-            <h2>Sign out of {confirmAccount.account.username || "this account"}?</h2>
-            <p>It is removed from this TV, with what the TV kept for its profiles. Its profiles and watch history stay on {confirmAccount.server.name}.</p>
-            <div className="settings-confirm-actions">
-              <TvButton className="secondary" onClick={() => { const at = confirmAccount.index; setConfirmAccount(null); requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-setting-key="account-${at}"]`)?.focus()); }}>Cancel</TvButton>
-              <TvButton className="destructive" autoFocus onClick={signOutConfirmed}>Sign out</TvButton>
-            </div>
-          </div>
-        </div>
+        <SignOutDialog
+          username={confirmAccount.account.username}
+          serverName={confirmAccount.server.name}
+          onCancel={() => { const at = confirmAccount.index; setConfirmAccount(null); refocus(`account-${at}`); }}
+          onConfirm={signOutConfirmed}
+        />
       ) : null}
 
       {confirmSignOut ? (
-        <div className="details-more-scrim" data-modal="true" onClick={() => setConfirmSignOut(false)}>
-          <div className="details-more settings-confirm" role="alertdialog" aria-label="Sign out" onClick={event => event.stopPropagation()}>
-            <h2>Sign out?</h2>
-            <p>This TV goes back to the sign-in screen. Your profiles and watch history stay on the server.</p>
-            <div className="settings-confirm-actions">
-              <TvButton className="secondary" onClick={() => setConfirmSignOut(false)}>Cancel</TvButton>
-              <TvButton className="destructive" autoFocus onClick={onSignOut}>Sign out</TvButton>
-            </div>
-          </div>
-        </div>
+        <SignOutDialog
+          onCancel={() => { setConfirmSignOut(false); requestAnimationFrame(() => document.querySelector<HTMLElement>("[data-settings-signout]")?.focus()); }}
+          onConfirm={onSignOut}
+        />
       ) : null}
     </main>
   );
