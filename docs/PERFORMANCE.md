@@ -438,6 +438,8 @@ The app starts about 100 ms sooner. What a viewer sees is mostly the splash: it 
 
 `window.__bootSplashFrames` (`frames` in the report) has every frame from `reveal` to `lift` as `[when, ms since the last frame, pictures on screen still loading]`. Long frames with no pictures pending are layout and drawing; ordinary frames with pictures pending are the network.
 
+On the webOS 6 TV these changes saved about 0.1 s: a median of 4.25 to 4.32 s from navigation to `splash-gone`, against 4.40 s before them (eight launches each, 2026-12-23, single launches 4.1 to 5.2 s). The animation, not loading, sets the time there. The fade was then cut from 0.4 to 0.2 s, at the maintainer's request; the animation itself is unchanged.
+
 From `reveal` on, the pictures and the frames are checked on every frame, side by side with the hold (`createLiftCheck` in `src/core/bootSplash.ts`), so a screen that is ready during the hold lifts as it ends. A loading spinner on screen counts as not ready, whatever pictures the top menu has.
 
 With nobody signed in the splash is dropped at once and the first screen renders without waiting for the animation, so `play` is late there (the script marks the start on a splash that is already gone). Read `play` only from launches with a saved session.

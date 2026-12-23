@@ -37,7 +37,7 @@
         display: flex; align-items: center; justify-content: center;
         background: radial-gradient(ellipse 70% 70% at 50% 45%, #1A1C22, #0B0C10 60%, #060709);
         opacity: 1;
-        transition: opacity 400ms ease-out;
+        transition: opacity 200ms ease-out;
         will-change: opacity;
       }
       #boot-splash.leaving { opacity: 0; }
@@ -53,7 +53,7 @@
          the fade for most of a second. At 0.99 (too little to see) the first blend happens while
          nothing moves, and bootSplash.ts starts the fade once frames flow again. */
       #boot-splash.reveal { opacity: .99; transition: none; }
-      #boot-splash.reveal.leaving { opacity: 0; transition: opacity 400ms ease-out; }
+      #boot-splash.reveal.leaving { opacity: 0; transition: opacity 200ms ease-out; }
       /* The mark builds in the middle of the screen: its visible shapes (box y 6 to 480) are centred
          at y=540, and the box 206 px left of centre centres them across. .bs-shift then moves and shrinks it to
          its place in the lockup. */

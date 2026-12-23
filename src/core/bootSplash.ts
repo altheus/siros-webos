@@ -28,7 +28,7 @@ export function onBootSplashGone(callback: () => void): () => void {
 const ANIMATION_MS = 2210;
 /** When the last part stops moving: the app is drawn from here, behind the still mark. */
 const MOTION_MS = 1960;
-const FADE_MS = 400;
+const FADE_MS = 200;
 /** If the page has not been reported visible this long after the app starts, start the animation anyway. */
 const START_FALLBACK_MS = 4000;
 /** Safety net: never hold the app behind the splash longer than this after the app starts. */
