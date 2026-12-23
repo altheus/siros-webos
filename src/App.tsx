@@ -63,6 +63,7 @@ import { audiobooksShown, menuLibraries } from "./core/audiobooksShown";
 import { lazyScreen } from "./core/lazyScreen";
 import { leavePartyUnlessOwnedBy } from "./core/watchParty";
 import { childHeld, clearHouseholdPin, clearPinWithoutAccounts, leavingNeedsPin, needsAdult, noteProfile, releaseChild } from "./core/childLock";
+import { childsApp, hiddenFromChild } from "./core/childProfile";
 import { askHouseholdPin, onPinForgotten, withdrawPinRequest } from "./core/pinPrompt";
 import { endPickVisit } from "./core/pickForUs";
 import { checkPicksOffered } from "./core/picksOffered";
@@ -324,6 +325,10 @@ export default function App() {
     const adultScreen = !profileHydrated || Boolean(profileError) || (route.name === "main" && needsAdult(section));
     if (!adultScreen) adultHere.current = false;
     if (needsAdult(section) && locked()) setSection("home");
+    if (childsApp(session)) {
+      if (hiddenFromChild(section)) setSection("home");
+      if (route.name === "watch-party") setRoute({ name: "main" });
+    }
   });
   /** The TV was left while an adult had it: the child's profile is locked again. */
   const relock = useRef<() => void>(() => undefined);
@@ -637,7 +642,7 @@ export default function App() {
       root.dataset.posterSize = appearance.posterSize;
     }).catch(error => console.warn("[Hopper] profile appearance", error));
     return () => { alive = false; };
-  }, [session?.profileId]);
+  }, [session?.profileId, session?.profileIsChild]);
 
   // Load the next likely screens' code once the launch has settled (#208).
   const signedIn = !!session;
@@ -1577,7 +1582,7 @@ export default function App() {
         onShuffle={startShuffle}
         onOpenSimilar={(item, options) => openSimilar(route, item, options)}
         onOpenCollection={openItem}
-        onWatchParty={() => setRoute({ name: "watch-party", back: pageAsLeft(route) })}
+        onWatchParty={childsApp(session) ? undefined : () => setRoute({ name: "watch-party", back: pageAsLeft(route) })}
       />
       </RowReturn>
       {overlays}
@@ -1620,7 +1625,7 @@ export default function App() {
         onOpenSimilar={(item, options) => openSimilar(route, item, options)}
         onOpen={openItem}
         onOpenBoxSet={(boxSetId, libraryId, title) => openBoxSet(boxSetId, libraryId, title)}
-        onWatchParty={() => setRoute({ name: "watch-party", back: pageAsLeft(route) })}
+        onWatchParty={childsApp(session) ? undefined : () => setRoute({ name: "watch-party", back: pageAsLeft(route) })}
       />
       </RowReturn>
       {overlays}
@@ -1752,7 +1757,7 @@ export default function App() {
       {section !== "settings" && section !== "profiles" && <TopNav
         active={section}
         libraries={inMenu}
-        requestsAvailable={requestsAvailable}
+        requestsAvailable={childsApp(session) ? false : requestsAvailable}
         username={session.username}
         session={session}
         onSelect={(next, libraryId, landing = "recommended") => {
@@ -1774,7 +1779,7 @@ export default function App() {
         onProfile={askThen("open Settings", () => setSection("settings"))}
         onRequests={() => { setSection("requests"); setRoute({ name: "main" }); }}
         onHistory={() => { forgetPlaces(); setSection("history"); setRoute({ name: "main" }); }}
-        onWatchParty={() => setRoute({ name: "watch-party", back: { name: "main" } })}
+        onWatchParty={childsApp(session) ? undefined : () => setRoute({ name: "watch-party", back: { name: "main" } })}
         onPickForUs={() => { endPickVisit(); setRoute({ name: "pick", back: { name: "main" } }); }}
         onProfiles={askThen("change profile", () => { setAddingProfile(false); setSection("profiles"); setRoute({ name: "main" }); })}
         onAddProfile={askThen("add a profile", () => { setAddingProfile(true); setSection("profiles"); setRoute({ name: "main" }); })}

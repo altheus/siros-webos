@@ -13,6 +13,7 @@ import { TvButton } from "../components/TvButton";
 import { advisoryAgeShown, advisoryBadge } from "../core/advisoryAge";
 import { checkSpeedBeforePlay } from "../core/bandwidthProbe";
 import { titleFacts } from "../core/heroMetadata";
+import { childFacts, childsApp } from "../core/childProfile";
 import { homeRailsKey } from "../core/homeRailsCache";
 import { endPickVisit, PICK_LENGTHS, pickVisit, type PickButton, type PickLength } from "../core/pickForUs";
 import { subscribePlaybackSettled } from "../core/watchState";
@@ -281,6 +282,8 @@ export function PickForUsScreen({ session, onPlay, onOpen, onLeave }: Props) {
   // A title gone back to keeps the answers it was suggested for.
   const answers = current?.answers ?? visit.answers;
   const lengthLabel = answers.length === "any" ? "" : PICK_LENGTHS.find(length => length.id === answers.length)?.label ?? "";
+  // On a child's profile, the certificate and the length only (#450).
+  const facts = item ? childsApp(session) ? childFacts(item) : titleFacts(item) : null;
   const reason = current?.personal ? `Close to what ${session.username || "this profile"} likes` : "";
   const entry = (button: PickButton) => visit.button === button ? "" : undefined;
   const logo = item ? mediaLogoUrl(session, item) : "";
@@ -325,7 +328,7 @@ export function PickForUsScreen({ session, onPlay, onOpen, onLeave }: Props) {
               {logo && failedLogo !== logo
                 ? <h1 className="pick-heading"><img className="details-logo pick-logo" src={logo} alt={item.Name} onError={() => setFailedLogo(logo)} /></h1>
                 : <h1 className="pick-heading">{item.Name}</h1>}
-              <HeroFacts chips={chips} facts={titleFacts(item)} />
+              {facts ? <HeroFacts chips={chips} facts={facts} /> : null}
               {item.Overview ? <p className="pick-overview">{item.Overview}</p> : null}
             </div>
             <div className="pick-actions" data-nav-row="true">
@@ -339,7 +342,7 @@ export function PickForUsScreen({ session, onPlay, onOpen, onLeave }: Props) {
             <p className="pick-notice" role="status">{notice}</p>
           </div>
           {/* Focus stays on Another one while titles change, so a screen reader is told the new one here. */}
-          <p className="pick-spoken" aria-live="polite">{[item.Name, ...titleFacts(item).facts].join(", ")}</p>
+          <p className="pick-spoken" aria-live="polite">{[item.Name, ...(facts?.facts ?? [])].join(", ")}</p>
         </>
       ) : null}
     </main>

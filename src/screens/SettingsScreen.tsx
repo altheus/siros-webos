@@ -32,6 +32,7 @@ import { SettingsGlyph } from "../components/icons";
 import { isChildProfile } from "../api/diagnostics";
 import { clearClientLogs, exportClientLogs, getClientLogCount, getClientLogEntries, isDebugLoggingEnabled, setDebugLoggingEnabled } from "../core/clientLogs";
 import { HouseholdPinEditor } from "../components/HouseholdPin";
+import { childsApp, posterSizeFor } from "../core/childProfile";
 import { householdPinSet, householdPinSupported, subscribeHouseholdPin } from "../core/childLock";
 import { ConfirmDialog, SignOutDialog } from "../components/ConfirmDialog";
 import { LicensesDialog } from "../components/LicensesDialog";
@@ -569,12 +570,10 @@ export function SettingsScreen({
           const normalized = { ...DEFAULT_SUBTITLE_APPEARANCE, ...(parsedAppearance as Partial<SubtitleAppearance>) };
           setSubtitleAppearance(normalized);
         }
-        const cardValue = effective.get("ui.card_presentation")?.value;
-        if (cardValue && typeof cardValue === "object" && "poster_size" in cardValue) {
-          const size = String((cardValue as { poster_size: unknown }).poster_size);
-          if (["compact", "standard", "large"].includes(size)) setPosterSize(size);
-          document.documentElement.dataset.posterSize = size;
-        }
+        const card = effective.get("ui.card_presentation");
+        const cardSize = posterSizeFor(card?.value, card?.source, childsApp(session));
+        setPosterSize(cardSize);
+        document.documentElement.dataset.posterSize = cardSize;
         setPosterSource(effective.get("ui.card_presentation")?.source ?? "");
         try {
           const capabilities = await requestV2<{ features?: string[]; bandwidth_probe_url?: string }>(session, "/playback/capabilities", { headers: { "X-Silo-Device-Id": getDeviceId() } });
@@ -1154,8 +1153,9 @@ export function SettingsScreen({
       else await clearScopedSetting(session, definition.key, "profile_device");
       const effective = await getEffectiveSettings(session, ["ui.card_presentation"]);
       const entry = effective.get("ui.card_presentation");
-      const size = entry?.value && typeof entry.value === "object" ? String((entry.value as { poster_size?: unknown }).poster_size) : posterSize;
-      if (["compact", "standard", "large"].includes(size)) { setPosterSize(size); document.documentElement.dataset.posterSize = size; }
+      const size = posterSizeFor(entry?.value, entry?.source, childsApp(session));
+      setPosterSize(size);
+      document.documentElement.dataset.posterSize = size;
       setPosterSource(entry?.source ?? "");
     } catch (reason) {
       setError(errorText(reason, "Couldn't change poster size scope."));
@@ -1169,8 +1169,9 @@ export function SettingsScreen({
       await clearScopedSetting(session, definition.key, "profile_client");
       const effective = await getEffectiveSettings(session, ["ui.card_presentation"]);
       const entry = effective.get("ui.card_presentation");
-      const size = entry?.value && typeof entry.value === "object" ? String((entry.value as { poster_size?: unknown }).poster_size) : "standard";
-      if (["compact", "standard", "large"].includes(size)) { setPosterSize(size); document.documentElement.dataset.posterSize = size; }
+      const size = posterSizeFor(entry?.value, entry?.source, childsApp(session));
+      setPosterSize(size);
+      document.documentElement.dataset.posterSize = size;
       setPosterSource(entry?.source ?? "");
       requestAnimationFrame(() => document.querySelector<HTMLElement>("[data-setting-key='poster-size']")?.focus());
     } catch (reason) {

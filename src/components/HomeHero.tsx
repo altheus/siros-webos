@@ -2,6 +2,7 @@ import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "re
 import { backdropUrl, mediaLogoUrl } from "../api/silo";
 import { isResumable, ResumeProgress } from "./ResumeProgress";
 import type { HomeRail, Session, SiloItem } from "../types";
+import { childsApp } from "../core/childProfile";
 import { homeRating } from "../core/heroMetadata";
 import { RatingEntry } from "./HeroFacts";
 import { cornerGradient, renderCornerWash, thumbhashCorners, type Corners } from "../core/cornerWash";
@@ -461,8 +462,10 @@ function FeaturedCopy({
   const hasLogo = Boolean(logo && failedLogoFor !== item.Id);
   const isEpisode = item.Type?.toLowerCase() === "episode";
   const title = isEpisode ? item.SeriesName ?? item.Name : item.Name;
-  const rating = homeRating(item);
-  const genre = item.Genres?.find(value => value.trim());
+  // On a child's profile, the certificate and the length are the only facts (#450).
+  const child = childsApp(session);
+  const rating = child ? undefined : homeRating(item);
+  const genre = child ? undefined : item.Genres?.find(value => value.trim());
   // Time-left ring (as on Details) for anything with an unfinished resume point.
   const position = (item.UserData?.PlaybackPositionTicks ?? 0) / 10_000_000;
   const duration = (item.RunTimeTicks ?? 0) / 10_000_000;
@@ -497,7 +500,7 @@ function FeaturedCopy({
           </>
         ) : (
           <>
-            {item.ProductionYear ? <span>{item.ProductionYear}</span> : null}
+            {item.ProductionYear && !child ? <span>{item.ProductionYear}</span> : null}
             {item.RuntimeMinutes && item.RuntimeMinutes > 0
               ? <span>{Math.floor(item.RuntimeMinutes / 60)}h {item.RuntimeMinutes % 60}m</span>
               : null}

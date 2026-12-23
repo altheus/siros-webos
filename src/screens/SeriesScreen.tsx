@@ -14,6 +14,7 @@ import { PlaybackOptionsDialog, PlaybackSummary, useWatchDetail } from "../compo
 import { GearIcon, MoreIcon, PlayIcon, RestartIcon, WatchlistIcon, TranslateIcon } from "../components/icons";
 import { MediaRail } from "../components/MediaRail";
 import { HeroFacts } from "../components/HeroFacts";
+import { childFacts, childsApp } from "../core/childProfile";
 import { seriesEpisodeFacts, titleFacts, titleRatings } from "../core/heroMetadata";
 import { ExpandableOverview } from "../components/ExpandableOverview";
 import { anchorOf, combinedOverview, episodeCount, rangeSuffix } from "../core/episodeRange";
@@ -101,6 +102,8 @@ function runtime(minutes?: number) {
 
 export function SeriesScreen({ session, series, initialEpisode, onPlayEpisode, onShuffle, onOpenSimilar, onOpenCollection, restoreCastIndex, onOpenPerson, onPlayExtra, onWatchParty }: Props) {
   const [show, setShow] = useState(series);
+  /** A child's profile (#450): the certificate and the length are the only facts, and nothing is requested. */
+  const child = childsApp(session);
   // A start is planned from the speed reading: freshen an old one while the page is read (#352).
   useEffect(() => checkSpeedBeforePlay(session), [session, series.Id]);
   const [seasons, setSeasons] = useState<SiloItem[]>([]);
@@ -303,7 +306,7 @@ export function SeriesScreen({ session, series, initialEpisode, onPlayEpisode, o
     askedSeasons.current = new Set();
     setRequestStates({});
     getUnavailableEpisodesCapability(session).then(answer => { if (alive) setGapsAvailable(answer); }).catch(() => undefined);
-    getRequestsFeatureStatus(session).then(status => { if (alive) setRequestsOffered(status.requests_enabled && status.allowed !== false); }).catch(() => undefined);
+    if (!childsApp(session)) getRequestsFeatureStatus(session).then(status => { if (alive) setRequestsOffered(status.requests_enabled && status.allowed !== false); }).catch(() => undefined);
     return () => { alive = false; };
   }, [session, series.Id]);
   const railSeasonId = activeSeason?.Id;
@@ -495,7 +498,7 @@ export function SeriesScreen({ session, series, initialEpisode, onPlayEpisode, o
   // an episode has focus, as on Android TV: this is the only place that shows it.
   const started = useMemo(() => seriesStarted(allEpisodes), [allEpisodes]);
   const factsEpisode = focusedEpisode ?? (started ? target : undefined);
-  const heroFacts = factsEpisode ? seriesEpisodeFacts(factsEpisode, titleRatings(show)) : titleFacts(show, seasonCount);
+  const heroFacts = child ? childFacts(factsEpisode ?? show, seasonCount) : factsEpisode ? seriesEpisodeFacts(factsEpisode, titleRatings(show)) : titleFacts(show, seasonCount);
   const heroBackdrop = backdropUrl(session, show);
 
   function selectMode(next: string) {
@@ -574,9 +577,9 @@ export function SeriesScreen({ session, series, initialEpisode, onPlayEpisode, o
               moves with focus, and a stop in the hero's Up/Down chain (spatial.ts). */}
           <RatingStars session={session} itemId={series.Id} rating={show.UserRating} />
           <div className="details-credit series-credit">
-            {nextAiring ? <strong className="series-next-airing">{nextAiring}</strong> : null}
-            {nextAiring && extras?.cast.length ? " · " : ""}
-            {extras?.cast.length ? `Starring ${extras.cast.slice(0, 3).map(member => member.name).join(", ")}` : ""}
+            {nextAiring && !child ? <strong className="series-next-airing">{nextAiring}</strong> : null}
+            {nextAiring && extras?.cast.length && !child ? " · " : ""}
+            {extras?.cast.length && !child ? `Starring ${extras.cast.slice(0, 3).map(member => member.name).join(", ")}` : ""}
           </div>
           <PlaybackSummary session={session} detail={watchDetail} choices={choices} />
           <div className="details-actions" data-hero-key={series.Id}>
@@ -666,10 +669,10 @@ export function SeriesScreen({ session, series, initialEpisode, onPlayEpisode, o
         </div></div>}
         <div className="series-related">
           {extras ? <CastSection cast={extras.cast} restoreIndex={restoreCastIndex} onOpen={onOpenPerson} /> : null}
-          {extras ? <TrailersSection trailers={extras.trailers} onPlayLocal={onPlayExtra} /> : null}
+          {extras ? <TrailersSection trailers={extras.trailers} child={child} onPlayLocal={onPlayExtra} /> : null}
           <AlsoInSection session={session} itemId={series.Id} libraryId={series.LibraryId} onOpen={onOpenCollection} />
           {similar.length ? <MediaRail rail={{ id: "similar", title: "Recommended Series", items: similar }} session={session} onOpen={onOpenSimilar} slide /> : null}
-          <FactsSection facts={factsFor(extras)} />
+          {child ? null : <FactsSection facts={factsFor(extras)} />}
         </div>
       </section>
 
@@ -709,7 +712,7 @@ export function SeriesScreen({ session, series, initialEpisode, onPlayEpisode, o
                 {`Mark ${seasonLabel(activeSeason)} ${seasonWatched ? "Unwatched" : "Watched"}`}
               </MoreRow>
             ) : null}
-            <button ref={addToCollectionRef} type="button" data-tv-focusable="true" className="browse-panel-row" onClick={() => setCollectionsOpen(true)}><span>Add to Collection</span></button>
+            {child ? null : <button ref={addToCollectionRef} type="button" data-tv-focusable="true" className="browse-panel-row" onClick={() => setCollectionsOpen(true)}><span>Add to Collection</span></button>}
             {/* The episode Play would start, as on Android TV. */}
             {onWatchParty && target ? <WatchPartyMoreRow session={session} item={{ ...target, LibraryId: target.LibraryId ?? series.LibraryId }} onOpenParty={() => { closeMore(); onWatchParty(); }} /> : null}
             </>}
@@ -859,13 +862,14 @@ function EpisodeCard({ session, episode, current, onFocus, onOpen, onSetWatched,
     {menuOpen ? createPortal(
       <div className="details-more-scrim" data-modal="true" onClick={() => { setMenuOpen(false); requestAnimationFrame(() => cardRef.current?.focus({ preventScroll: true })); }}>
         <div className="details-more card-menu" role="dialog" aria-label={`${episode.Name} Actions`} onClick={event => event.stopPropagation()}>
-          <button ref={menuFirstRef} type="button" data-tv-focusable="true" className="browse-panel-row" onClick={onOpen}>
+          <button ref={menuFirstRef} type="button" data-tv-focusable="true" data-card-action="play" className="browse-panel-row" onClick={onOpen}>
             <span>Play</span>
           </button>
-          <button type="button" data-tv-focusable="true" className="browse-panel-row" onClick={() => { setMenuOpen(false); onSetWatched(episode, !watched); requestAnimationFrame(() => cardRef.current?.focus({ preventScroll: true })); }}>
+          {/* A child's menu (#450) is Play and Favorites. */}
+          {childsApp(session) ? null : <button type="button" data-tv-focusable="true" data-card-action="watched" className="browse-panel-row" onClick={() => { setMenuOpen(false); onSetWatched(episode, !watched); requestAnimationFrame(() => cardRef.current?.focus({ preventScroll: true })); }}>
             <span>{watched ? "Mark Unwatched" : "Mark Watched"}</span>
-          </button>
-          <button type="button" data-tv-focusable="true" className="browse-panel-row" onClick={() => {
+          </button>}
+          <button type="button" data-tv-focusable="true" data-card-action="favorites" className="browse-panel-row" onClick={() => {
             const next = !menuFavorite;
             setMenuFavorite(next);
             void setFavorite(session, episode.Id, next).catch(() => setMenuFavorite(!next));
