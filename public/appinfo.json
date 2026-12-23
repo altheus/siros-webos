@@ -17,6 +17,7 @@
     "settings",
     "settings.query",
     "systemconfig.query",
+    "arc.query",
     "application.launcher"
   ],
   "resolution": "1920x1080",

@@ -1,6 +1,7 @@
 import { memo, useState } from "react";
 import { cardBadges, drawnPreset, OVERLAY_POSITIONS, type Badge, type CardOverlayPrefs, type CustomOverlay, type OverlayData, type OverlayStyle } from "../core/cardOverlays";
 import { useCardOverlays } from "../core/cardOverlayStore";
+import { withoutScores } from "../core/childProfile";
 import type { SiloItem } from "../types";
 
 /** A `#RRGGBB` accent mixed over an rgba fill (Android OverlayColor.mix): `weight` of the accent. */
@@ -40,13 +41,13 @@ export function overlayDataOf(item: SiloItem): OverlayData {
 }
 
 /**
- * The badges on one poster (#175). Static spans, no transitions, so a card costs no compositor
+ * The badges on one poster (#175), without external scores on a child's profile (#450). Static spans, no transitions, so a card costs no compositor
  * layer. The top-right corner stays the watched check's.
  */
-export const CardBadges = memo(function CardBadges({ item }: { item: SiloItem }) {
+export const CardBadges = memo(function CardBadges({ item, child }: { item: SiloItem; child: boolean }) {
   const { enabled, prefs, custom } = useCardOverlays();
   if (!enabled || !prefs) return null;
-  return <BadgeLayer item={item} prefs={prefs} custom={custom} />;
+  return <BadgeLayer item={item} child={child} prefs={prefs} custom={custom} />;
 });
 
 /**
@@ -67,8 +68,9 @@ function BadgeView({ badge, preset, style }: { badge: Badge; preset: ReturnType<
   );
 }
 
-function BadgeLayer({ item, prefs, custom }: { item: SiloItem; prefs: CardOverlayPrefs; custom: CustomOverlay[] }) {
-  const byPosition = cardBadges(overlayDataOf(item), prefs, custom);
+function BadgeLayer({ item, child, prefs, custom }: { item: SiloItem; child: boolean; prefs: CardOverlayPrefs; custom: CustomOverlay[] }) {
+  const data = overlayDataOf(item);
+  const byPosition = cardBadges(child ? withoutScores(data) : data, prefs, custom);
   if (!OVERLAY_POSITIONS.some(position => byPosition[position]?.length)) return null;
   const preset = drawnPreset(prefs.preset);
   const style = prefs.style;
