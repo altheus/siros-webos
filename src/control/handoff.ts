@@ -39,6 +39,11 @@ export type HandoffDeps = {
   unready(controllerId: string, profileId: string): void;
   /** A borrowed sign-in ended while its player was open: close the player. */
   closePlayer(): void;
+  /**
+   * Asks on the TV before another profile's handoff starts, where a child's profile is locked
+   * (#450); null when nothing has to be asked. `withdraw` takes the question away.
+   */
+  permit?(deviceName: string): { answer: Promise<boolean>; withdraw(): void } | null;
   randomToken(): string;
   now(): number;
   sleep(ms: number): Promise<void>;
@@ -64,7 +69,7 @@ export type Identity = {
   ended: boolean;
 };
 
-type Pending = { controllerId: string; requestId: string; deviceCode: string; cancelled: boolean };
+type Pending = { controllerId: string; requestId: string; deviceCode: string; cancelled: boolean; withdraw?: () => void };
 
 class HandoffFailure extends Error {}
 
@@ -155,6 +160,11 @@ export class HandoffManager {
     if (!identity.ended && identity.players === 0) { identity.launched = false; this.armLaunchTimer(identity); }
   }
 
+  /** A locked child's profile opened (#450): a sign-in borrowed before it can't start anything on it. */
+  endUnused() {
+    if (this.current && this.current.players === 0) this.end(this.current);
+  }
+
   /** Sign-out, server change or the receiver stopping: everything ends. */
   stop() {
     this.stopped = true;
@@ -164,6 +174,14 @@ export class HandoffManager {
 
   private async run(pending: Pending, offer: HandoffOffer, phone: PhoneInfo) {
     const { api, serverUrl } = this.deps;
+    const asked = this.deps.permit?.(phone.deviceName);
+    if (asked) {
+      pending.withdraw = asked.withdraw;
+      const allowed = await asked.answer;
+      pending.withdraw = undefined;
+      if (pending.cancelled || this.stopped) return;
+      if (!allowed) throw new HandoffFailure("The TV is on a child's profile, and the PIN wasn't entered on it.");
+    }
     const capability = await api.capability(serverUrl);
     if (capability.state !== "available" || capability.allowed === false || capability.remote_playback_handoff !== true
       || !(capability.protocol_versions ?? []).includes(PROTOCOL_VERSION)) {
@@ -311,6 +329,7 @@ export class HandoffManager {
 
   private abandon(pending: Pending) {
     pending.cancelled = true;
+    pending.withdraw?.();
     if (this.pending === pending) this.pending = null;
     if (pending.deviceCode) void this.deps.api.cancel(this.deps.serverUrl, pending.deviceCode).catch(() => undefined);
   }

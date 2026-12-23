@@ -53,6 +53,8 @@ export type RemoteControlOptions = {
    * with the phone profile's borrowed sign-in (#156) instead of the TV's.
    */
   onLaunch(intent: LaunchIntent, borrowed?: BorrowedPlayback): Promise<void>;
+  /** Asks for the children's PIN before a handoff for another profile (#450); null when none is needed. */
+  permitHandoff?(deviceName: string): { answer: Promise<boolean>; withdraw(): void } | null;
   /** A borrowed sign-in expired while its player was open: close that player. */
   onBorrowedExpired(): void;
   /** A short notice on the TV ("<phone> connected"). */
@@ -322,6 +324,7 @@ export function startRemoteControl(options: RemoteControlOptions): () => void {
     ready: (id, profileId) => state.receiver.markReady(id, profileId),
     unready: (id, profileId) => state.receiver.unready(id, profileId),
     closePlayer: () => { if (running === state) state.options.onBorrowedExpired(); },
+    permit: deviceName => options.permitHandoff?.(deviceName) ?? null,
     randomToken,
     now: () => Date.now(),
     sleep: ms => new Promise(resolve => window.setTimeout(resolve, ms))
@@ -356,13 +359,14 @@ export function startRemoteControl(options: RemoteControlOptions): () => void {
   return () => { if (running === state) stopRemoteControl(); };
 }
 
-/** A new profile (or the profile picker): what the receiver may launch as. */
-export function configureRemoteControl(profile: { id: string; name: string } | null) {
+/** A new profile (or the profile picker): what the receiver may launch as. `locked`: a child's, with a PIN set (#450). */
+export function configureRemoteControl(profile: { id: string; name: string } | null, locked = false) {
   const state = running;
   if (!state) return;
   if (state.config.profile?.id === profile?.id && state.config.profile?.name === profile?.name) return;
   state.options = { ...state.options, profile };
   state.config = { ...state.config, profile };
+  if (locked) state.handoff.endUnused();
   state.receiver.configure(state.config);
 }
 
