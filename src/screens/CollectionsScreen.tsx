@@ -31,13 +31,15 @@ export function CollectionsScreen({ session, onOpen, initialCollection, onLeave 
   const [error, setError] = useState("");
   const seenCursors = useRef(new Set<string>());
   const loadSentinel = useRef<HTMLDivElement>(null);
+  /** A collection opened with the screen: its titles end the loading then, not the list of collections. */
+  const openedInitial = useRef(false);
 
   useEffect(() => {
     let alive = true;
     getCollections(session)
       .then(result => { if (alive) setCollections(result); })
       .catch(cause => { if (alive) setError(cause instanceof Error ? cause.message : "Could not load collections."); })
-      .finally(() => { if (alive) setLoading(false); });
+      .finally(() => { if (alive && !openedInitial.current) setLoading(false); });
     return () => { alive = false; };
   }, [session]);
 
@@ -55,7 +57,6 @@ export function CollectionsScreen({ session, onOpen, initialCollection, onLeave 
     return () => observer.disconnect();
   }, [selected, cursor, loading, loadingMore, error, items]);
 
-  const openedInitial = useRef(false);
   useEffect(() => {
     if (openedInitial.current) return;
     const opened = returned?.collection ?? initialCollection;
