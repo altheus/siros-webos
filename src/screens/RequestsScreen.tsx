@@ -12,10 +12,12 @@ import {
   searchRequests,
   setRequestFollow
 } from "../api/silo";
+import { errorText, refusalText } from "../api/errors";
 import { releaseWhenRemoved } from "../core/lazyImage";
 import { focusFirstContentCard } from "../navigation/spatial";
 import type { Session, SiloMediaRequest, SiloRequestResult } from "../types";
 import { LoadingState } from "../components/LoadingState";
+import { LoadError } from "../components/LoadError";
 
 type RequestsTab = "discover" | "mine";
 
@@ -36,7 +38,11 @@ export function RequestsScreen({ session }: { session: Session }) {
   const [detailLoading, setDetailLoading] = useState(false);
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
+  const [error, setError] = useState<unknown>(null);
+  const [attempt, setAttempt] = useState(0);
+  const [searchError, setSearchError] = useState<unknown>(null);
+  const [searching, setSearching] = useState(false);
+  const [searchAttempt, setSearchAttempt] = useState(0);
   const [notice, setNotice] = useState("");
   const [cancelingId, setCancelingId] = useState("");
   const [removeSupported, setRemoveSupported] = useState(false);
@@ -56,7 +62,6 @@ export function RequestsScreen({ session }: { session: Session }) {
   useEffect(() => {
     let alive = true;
     setLoading(true);
-    setError("");
     getRequestsFeatureStatus(session)
       .then(async status => {
         if (!alive) return;
@@ -64,36 +69,40 @@ export function RequestsScreen({ session }: { session: Session }) {
         setAvailable(permitted);
         setFollowSupported(status.follow_supported === true);
         setRemoveSupported(status.remove_failed_supported === true);
-        if (!permitted) return;
+        if (!permitted) { setError(null); return; }
         const [discover, mine] = await Promise.all([getRequestsDiscover(session), getMyRequests(session)]);
         if (!alive) return;
         setRows(discover);
         setRequests(mine);
+        setError(null);
       })
-      .catch(cause => { if (alive) setError(cause instanceof Error ? cause.message : "Could not load requests."); })
+      .catch(cause => { if (alive) setError(cause); })
       .finally(() => { if (alive) setLoading(false); });
     return () => { alive = false; };
-  }, [session]);
+  }, [session, attempt]);
 
   useEffect(() => {
     if (!query.trim()) {
       setSearchResults(null);
+      setSearchError(null);
       return;
     }
     let alive = true;
     const timer = window.setTimeout(() => {
+      setSearching(true);
       searchRequests(session, query.trim(), mediaType)
-        .then(result => { if (alive) setSearchResults(result); })
-        .catch(cause => { if (alive) setError(cause instanceof Error ? cause.message : "Request search failed."); });
+        .then(result => { if (alive) { setSearchResults(result); setSearchError(null); } })
+        .catch(cause => { if (alive) setSearchError(cause); })
+        .finally(() => { if (alive) setSearching(false); });
     }, 350);
     return () => {
       alive = false;
       window.clearTimeout(timer);
     };
-  }, [session, query, mediaType]);
+  }, [session, query, mediaType, searchAttempt]);
 
   useEffect(() => {
-    if (loading || selected) return;
+    if (loading || error || searchError || selected) return;
     const frame = requestAnimationFrame(focusFirstContentCard);
     return () => cancelAnimationFrame(frame);
   }, [loading, selected, tab, rows, requests, searchResults]);
@@ -105,7 +114,7 @@ export function RequestsScreen({ session }: { session: Session }) {
     try {
       setSelected(await getRequestDetail(session, item));
     } catch (cause) {
-      setActionError(cause instanceof Error ? cause.message : "Could not load request details.");
+      setActionError(errorText(cause, "Couldn't load request details."));
     } finally {
       setDetailLoading(false);
     }
@@ -121,7 +130,7 @@ export function RequestsScreen({ session }: { session: Session }) {
       setSelected(null);
       setTab("mine");
     } catch (cause) {
-      setActionError(cause instanceof Error ? cause.message : "Could not submit this request.");
+      setActionError(refusalText(cause, "Couldn't submit this request."));
     } finally {
       setBusy(false);
     }
@@ -134,7 +143,7 @@ export function RequestsScreen({ session }: { session: Session }) {
       await setRequestFollow(session, item, !item.following);
       setSelected({ ...item, following: !item.following });
     } catch (cause) {
-      setActionError(cause instanceof Error ? cause.message : "Could not update notifications.");
+      setActionError(errorText(cause, "Couldn't update notifications."));
     } finally {
       setBusy(false);
     }
@@ -148,7 +157,7 @@ export function RequestsScreen({ session }: { session: Session }) {
       listVersion.current += 1;
       setRequests(current => current.map(item => item.id === updated.id ? updated : item));
     } catch (cause) {
-      setActionError(cause instanceof Error ? cause.message : "Could not cancel this request.");
+      setActionError(errorText(cause, "Couldn't cancel this request."));
     } finally {
       setCancelingId("");
     }
@@ -203,7 +212,7 @@ export function RequestsScreen({ session }: { session: Session }) {
         if (listVersion.current === version && scopeRef.current === startedFor) setRequests(fresh);
       }
     } catch (cause) {
-      setActionError(cause instanceof Error ? cause.message : "Could not remove this request.");
+      setActionError(errorText(cause, "Couldn't remove this request."));
     } finally {
       setRemovingId("");
     }
@@ -265,8 +274,9 @@ export function RequestsScreen({ session }: { session: Session }) {
       </div>
       {notice ? <div className="success-message" role="status">{notice}</div> : null}
       {actionError ? <div className="error">{actionError}</div> : null}
-      {error ? <div className="error">{error}</div> : null}
-      {loading ? <LoadingState label="Loading requests" /> : available === false ? (
+      {error ? (
+        <LoadError title="Couldn't load requests" cause={error} busy={loading} onRetry={() => setAttempt(value => value + 1)} />
+      ) : loading ? <LoadingState label="Loading requests" /> : available === false ? (
         <div className="empty-state"><h2>Requests unavailable</h2><p>Requests are disabled for this server or profile.</p></div>
       ) : tab === "mine" ? requests.length ? (
         <div className="request-list">
@@ -293,7 +303,9 @@ export function RequestsScreen({ session }: { session: Session }) {
           ))}
         </div>
       ) : <div className="empty-state"><h2>No requests yet</h2><p>Browse titles and request something to watch.</p></div> : (
-        searchResults ? (
+        searchError ? (
+          <LoadError title="Couldn't search" cause={searchError} busy={searching} onRetry={() => setSearchAttempt(value => value + 1)} />
+        ) : searchResults ? (
           <section className="request-results">
             <h2>Search results</h2>
             <div className="request-grid">{visibleResults.map(item => <RequestCard key={`${item.mediaType}-${item.tmdbId}`} item={item} onOpen={() => void openItem(item)} />)}</div>

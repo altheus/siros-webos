@@ -11,6 +11,7 @@
  * already did), so the socket always mints its ticket with the newest proof.
  */
 import { catalogCard, requestV2 } from "./silo";
+import { errorStatus } from "./errors";
 export { roomSocketUrl } from "./silo";
 import { randomUuid } from "./playback";
 import type { Session, SiloItem } from "../types";
@@ -589,13 +590,7 @@ export async function mintRoomTicket(session: Session, proof: RoomProof): Promis
   };
 }
 
-/** The HTTP status in an error `requestV2` threw ("<path>: 403 Forbidden: ..."), 401 for AUTH_EXPIRED. */
-export function errorStatus(error: unknown): number | undefined {
-  const message = error instanceof Error ? error.message : String(error ?? "");
-  if (message === "AUTH_EXPIRED") return 401;
-  const match = /: (\d{3})(?: |$)/.exec(message);
-  return match ? Number(match[1]) : undefined;
-}
+export { errorStatus };
 
 /** Refusals that end a room for this TV: no proof, no room, the room ended, or a request the server won't take. */
 export function isTerminalRoomRefusal(error: unknown): boolean {

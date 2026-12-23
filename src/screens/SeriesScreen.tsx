@@ -7,6 +7,7 @@ import { focusFromPointer } from "../navigation/pointer";
 import { subscribePlaybackSettled } from "../core/watchState";
 import { checkSpeedBeforePlay } from "../core/bandwidthProbe";
 import { backdropUrl, getCatalogItem, getEpisodes, getRequestsFeatureStatus, getSeasonRequestState, getUnavailableEpisodes, getUnavailableEpisodesCapability, requestSeason, setSeriesRequestFollow, requestDescriptionTranslation, getSeasons, getShuffleCapability, getSimilarItems, imageUrl, isFavorite, isInWatchlist, mediaLogoUrl, setFavorite, setWatched, setWatchlist } from "../api/silo";
+import { errorText } from "../api/errors";
 import { CastSection, FactsSection, TrailersSection, factsFor, useDetailExtras } from "../components/DetailSections";
 import { PlaybackOptionsDialog, PlaybackSummary, useWatchDetail } from "../components/PlaybackOptions";
 import { GearIcon, MoreIcon, PlayIcon, RestartIcon, WatchlistIcon, TranslateIcon } from "../components/icons";
@@ -29,6 +30,7 @@ import type { Session, SiloItem } from "../types";
 import { applyWatchedState, publishWatchState } from "../core/watchState";
 import { RatingStars } from "../components/RatingStars";
 import { LoadingState } from "../components/LoadingState";
+import { LoadError } from "../components/LoadError";
 import { ResumeProgress } from "../components/ResumeProgress";
 import { hidesEpisodeImage, hidesEpisodeOverview, useEpisodeSpoilerPreferences } from "../core/episodeSpoilers";
 import { episodeLabel, labelsByAirDate } from "../core/episodeLabel";
@@ -116,6 +118,8 @@ export function SeriesScreen({ session, series, initialEpisode, onPlayEpisode, o
   const addToCollectionRef = useRef<HTMLButtonElement>(null);
   const [shuffleKinds, setShuffleKinds] = useState<string[]>([]);
   const [error, setError] = useState("");
+  /** Why the episodes aren't here. */
+  const [loadError, setLoadError] = useState<unknown>(null);
   const [reload, setReload] = useState(0);
   const [logoFailed, setLogoFailed] = useState(false);
   const extras = useDetailExtras(session, series.Id, series.LibraryId);
@@ -174,8 +178,14 @@ export function SeriesScreen({ session, series, initialEpisode, onPlayEpisode, o
         if (!alive) return;
         setSeasons(items);
         setEpisodesBySeason(Object.fromEntries(loaded));
+        setLoadError(null);
       })
-      .catch(cause => { if (alive) setError(cause instanceof Error ? cause.message : "Could not load episodes."); })
+      .catch(cause => {
+        if (!alive) return;
+        // Read again after a change: the episodes already here stay.
+        if (seasons.length) setError(errorText(cause, "Couldn't load the episodes again."));
+        else setLoadError(cause);
+      })
       .finally(() => { if (alive) setLoading(false); });
     return () => { alive = false; };
   }, [session, series.Id, reload]);
@@ -466,7 +476,7 @@ export function SeriesScreen({ session, series, initialEpisode, onPlayEpisode, o
     const next = !watchlist;
     setWatchlistState(next);
     try { await setWatchlist(session, series.Id, next); }
-    catch (cause) { setWatchlistState(!next); setError(cause instanceof Error ? cause.message : "Watchlist failed"); }
+    catch (cause) { setWatchlistState(!next); setError(errorText(cause, "Couldn't change your watchlist.")); }
   }
 
   async function toggleFavorite() {
@@ -474,7 +484,7 @@ export function SeriesScreen({ session, series, initialEpisode, onPlayEpisode, o
     setFavoriteState(next);
     closeMore();
     try { await setFavorite(session, series.Id, next); }
-    catch (cause) { setFavoriteState(!next); setError(cause instanceof Error ? cause.message : "Favorite failed"); }
+    catch (cause) { setFavoriteState(!next); setError(errorText(cause, "Couldn't change your favorites.")); }
   }
 
   async function markWatched(id: string, watched: boolean) {
@@ -498,14 +508,14 @@ export function SeriesScreen({ session, series, initialEpisode, onPlayEpisode, o
         setReload(value => value + 1);
       }
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Could not update watched state");
+      setError(errorText(cause, "Couldn't change what's marked watched."));
     }
   }
 
   async function shuffle(kind: string, id: string) {
     closeMore();
     try { await onShuffle(kind, id); }
-    catch (cause) { setError(cause instanceof Error ? cause.message : "Could not start shuffle playback."); }
+    catch (cause) { setError(errorText(cause, "Couldn't start shuffle playback.")); }
   }
 
   const seriesWatched = allEpisodes.length > 0 && allEpisodes.every(isWatched);
@@ -601,7 +611,9 @@ export function SeriesScreen({ session, series, initialEpisode, onPlayEpisode, o
           })}
         </div></div>
         {/* Slides like Home's rows (navigation/spatial slideRailItem): the strip moves, the row never scrolls. */}
-        <div className="episode-rail" ref={railRef} data-slide="true"><div className="rail-strip">
+        {loadError && !seasons.length ? (
+          <LoadError title="Couldn't load the episodes" cause={loadError} busy={loading} onRetry={() => setReload(value => value + 1)} />
+        ) : <div className="episode-rail" ref={railRef} data-slide="true"><div className="rail-strip">
           {loading ? <LoadingState label="Loading episodes" /> : railEntries.length ? railEntries.map(entry => entry.type !== "episode" ? (
             <GapCard key={entry.key} session={session} entry={entry} series={show} season={activeSeason} request={seasonRequest}
               hideImage={entry.type === "gap" && hidesEpisodeImage(entry.gap.episode, spoilerPreferences, entry.gap.episode.PosterIsEpisodeStill)}
@@ -618,7 +630,7 @@ export function SeriesScreen({ session, series, initialEpisode, onPlayEpisode, o
               onSetWatched={(changed, next) => void markWatched(changed.Id, next)}
               hideImage={hidesEpisodeImage(episode, spoilerPreferences, episode.PosterIsEpisodeStill)} />
           ))(entry.episode)) : <div className="screen-state">No episodes available</div>}
-        </div></div>
+        </div></div>}
         <div className="series-related">
           {extras ? <CastSection cast={extras.cast} restoreIndex={restoreCastIndex} onOpen={onOpenPerson} /> : null}
           {extras ? <TrailersSection trailers={extras.trailers} onPlayLocal={onPlayExtra} /> : null}

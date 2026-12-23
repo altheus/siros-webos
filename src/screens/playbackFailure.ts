@@ -12,6 +12,17 @@ const DECODER_DETAILS = new Set([
 ]);
 
 /**
+ * What to try after a stream failed. A direct-played file goes to HLS first, once per player: Silo
+ * may keep sending the file, and nothing would end that. After that, `attempt` counts failures close
+ * together: a plan that avoids the failed one, then Dolby audio converted, then nothing is left.
+ */
+export function recoveryStep({ direct, directGivenUp, attempt, dolby }: { direct: boolean; directGivenUp: boolean; attempt: number; dolby: boolean }): "without_direct" | "replan" | "without_dolby" | "give_up" {
+  if (direct && !directGivenUp) return "without_direct";
+  if (attempt > (dolby ? 2 : 1)) return "give_up";
+  return dolby && attempt === 2 ? "without_dolby" : "replan";
+}
+
+/**
  * Classifies a stream failure for a `failure_recovery` replan, with Android TV's classifications
  * (TvPlayerViewModel.failureClassification): the TV could not decode or open the media →
  * decoder_failure; the server answered with an error status → http_failure, or source_unavailable

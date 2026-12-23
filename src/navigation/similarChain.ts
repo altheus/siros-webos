@@ -12,3 +12,11 @@ export function nextInChain<T extends ChainPage<T>>(from: T, open: T): T | null 
   if (open.item.Id === from.item.Id) return null;
   return { ...open, chainStart: start };
 }
+
+/**
+ * The page Back opens from `page`: the one it was opened from (`back`: a person, a box set, another
+ * title), else the title its More Like This chain started from. Undefined: the main screen under it.
+ */
+export function pageBehind<T>(page: { back?: T; chainStart?: T }): T | undefined {
+  return page.back ?? page.chainStart;
+}

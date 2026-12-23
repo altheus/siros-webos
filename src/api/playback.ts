@@ -6,6 +6,7 @@ import { clientIdentity } from "../platform/device";
 import type { Session, SiloItem } from "../types";
 import { getDeviceId } from "../platform/device";
 import { requestV2 } from "./silo";
+import { answeredWith, ApiError, PlainError } from "./errors";
 import { noteDisplayOutput } from "../core/playbackSummary";
 import { getEffectiveSettings } from "./settings";
 import { freshProbeKbps, notePlaybackStarted, speedTestSettled } from "../core/bandwidthProbe";
@@ -666,7 +667,7 @@ export function selectPlaybackVersion(detail: Pick<WatchDetail, "versions" | "us
 }
 
 /** Silo answered a start or replan with a terminal decision: its words, and its reason code. */
-export class PlaybackRefused extends Error {
+export class PlaybackRefused extends PlainError {
   constructor(message: string, readonly reason?: string) {
     super(message);
     this.name = "PlaybackRefused";
@@ -674,7 +675,7 @@ export class PlaybackRefused extends Error {
 }
 
 function requirePlan(decision: Decision): PlaybackPlan {
-  if (decision.outcome !== "playable" || !decision.playback_plan) throw new PlaybackRefused(decision.terminal?.message ?? decision.terminal?.reason ?? "Silo could not create a playback plan.", decision.terminal?.reason);
+  if (decision.outcome !== "playable" || !decision.playback_plan) throw new PlaybackRefused(decision.terminal?.message?.trim() || "Playback is unavailable right now.", decision.terminal?.reason);
   return decision.playback_plan;
 }
 
@@ -741,7 +742,7 @@ async function optionalSiloJson<T>(session: Session, path: string): Promise<T | 
   try {
     return await requestV2<T>(session, path);
   } catch (reason) {
-    if (reason instanceof Error && /: 404[ :]/.test(reason.message)) return null;
+    if (answeredWith(reason, 404)) return null;
     throw reason;
   }
 }
@@ -817,13 +818,8 @@ export type PlaybackServerEnd = "paused_timeout" | "ended";
  * `playback_session_ended` (the last segment of the problem's `type`). Anything else is null.
  */
 export function playbackServerEnd(reason: unknown): PlaybackServerEnd | null {
-  if (!(reason instanceof Error)) return null;
-  const match = /: 410 [^{]*(\{[\s\S]*\})\s*$/.exec(reason.message);
-  if (!match) return null;
-  let problem: { type?: unknown; code?: unknown };
-  try { problem = JSON.parse(match[1]); } catch { return null; }
-  const id = typeof problem.type === "string" ? problem.type.split(/[/#]/).pop() : typeof problem.code === "string" ? problem.code : undefined;
-  return id === "playback_session_paused_timeout" ? "paused_timeout" : id === "playback_session_ended" ? "ended" : null;
+  if (!(reason instanceof ApiError) || reason.status !== 410) return null;
+  return reason.code === "playback_session_paused_timeout" ? "paused_timeout" : reason.code === "playback_session_ended" ? "ended" : null;
 }
 
 /** What the viewer is told when the server ended the session (Android's exit notices). */
