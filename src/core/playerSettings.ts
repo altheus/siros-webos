@@ -68,6 +68,23 @@ export function localForceHdrPassthrough() {
   return readLocalSetting("player.force_hdr_passthrough") === true;
 }
 
+/**
+ * Force Audio Passthrough: tell Silo the TV's own player plays DTS, or DTS and TrueHD, even when the
+ * browser doesn't say so. For TVs with support added, such as a rooted TV with DTS restored: their
+ * `canPlayType` still refuses every type. Off by default, because a TV that can't play them shows
+ * the picture with no sound and reports no error. Kept on this TV only.
+ */
+export type ForceAudioPassthrough = "off" | "dts" | "dts_truehd";
+
+export function localForceAudioPassthrough(): ForceAudioPassthrough {
+  const value = readLocalSetting("player.force_audio_passthrough");
+  return value === "dts" || value === "dts_truehd" ? value : "off";
+}
+
+export function setLocalForceAudioPassthrough(value: ForceAudioPassthrough) {
+  writeLocal("player.force_audio_passthrough", value);
+}
+
 export function setLocalHdrEnabled(value: boolean) {
   writeLocal("player.hdr_enabled", value);
 }

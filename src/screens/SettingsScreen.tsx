@@ -34,7 +34,7 @@ import { LicensesDialog } from "../components/LicensesDialog";
 import { LoadingState } from "../components/LoadingState";
 import { TvButton } from "../components/TvButton";
 import type { Account, ServerEntry, Session } from "../types";
-import { LOCAL_SETTINGS_STORAGE } from "../core/playerSettings";
+import { LOCAL_SETTINGS_STORAGE, localForceAudioPassthrough, setLocalForceAudioPassthrough, type ForceAudioPassthrough } from "../core/playerSettings";
 import { allowedPhones, subscribeAllowedPhones } from "../core/allowedPhones";
 import { forgetRemotePhone } from "../control/hub";
 import { remoteControlAvailable } from "../platform/remoteControl";
@@ -160,6 +160,9 @@ const BITRATE_CHOICES_KBPS = [200000, 100000, 60000, 40000, 20000, 15000, 10000,
 const SEEK_CHOICES = [5, 10, 15, 30, 45, 60, 90];
 const RESUME_REWIND_OPTIONS = [0, 3, 5, 7, 10, 15, 20, 30];
 const PASS_OUT_OPTIONS = [0, 2, 3, 4, 5];
+const FORCE_AUDIO_OPTIONS: Array<{ label: string; value: ForceAudioPassthrough }> = [
+  { label: "Off", value: "off" }, { label: "DTS", value: "dts" }, { label: "DTS + TrueHD", value: "dts_truehd" }
+];
 const DEVICE_DEFAULTS: Record<string, unknown> = {
   "player.hdr_enabled": true,
   "player.dolby_vision_enabled": true,
@@ -483,6 +486,7 @@ export function SettingsScreen({
   const [confirmReset, setConfirmReset] = useState(false);
   /** Playback → Advanced is open in the pane (#334). */
   const [playbackAdvanced, setPlaybackAdvanced] = useState(false);
+  const [forceAudio, setForceAudio] = useState(localForceAudioPassthrough);
   const [confirmSubtitleReset, setConfirmSubtitleReset] = useState(false);
   const [resetNotice, setResetNotice] = useState("");
   const [posterSource, setPosterSource] = useState("");
@@ -1051,6 +1055,7 @@ export function SettingsScreen({
           {deviceToggle("player.dolby_vision_enabled", "Dolby Vision")}
           {dolbyOn ? deviceToggle("player.dv_profile7_hdr10_fallback", "Profile 7 HDR10 Fallback") : null}
           {deviceToggle("player.force_hdr_passthrough", "Force HDR Passthrough")}
+          {segmentedRow("force-audio-passthrough", "Force Audio Passthrough", FORCE_AUDIO_OPTIONS, forceAudio, value => { setLocalForceAudioPassthrough(value); setForceAudio(value); })}
           {deviceToggle("player.true_black_bars", "True Black Bars")}
         </section>
       );
@@ -1656,9 +1661,10 @@ export function SettingsScreen({
       case "player.dolby_vision_enabled":
       case "player.dv_profile7_hdr10_fallback": return "Applies from the next title you start. With HDR off, Silo converts HDR titles to SDR.";
       case "player.force_hdr_passthrough": return "Sends HDR even when the TV doesn't report it. Turn on only if your TV shows HDR.";
+      case "force-audio-passthrough": return "Sends the original sound even when the TV doesn't report it. If your TV can't play it, there may be no sound.";
       case "player.true_black_bars": return "Silo stops drawing the bars around the picture. Try it if they look grey in HDR.";
       case "reset-playback": return "Use your profile's playback defaults here. Subtitles and the settings under Advanced stay as they are.";
-      case "playback-advanced": return "HDR, Dolby Vision and black bars.";
+      case "playback-advanced": return "HDR, Dolby Vision, audio passthrough and black bars.";
       case "playback-advanced-back": return "Back to Playback. The Back button does the same.";
       case "acknowledgements": return "The services whose data Hopper shows, and Hopper's license.";
       case "source-code": return "Hopper is open source. Shows a code to open its source on your phone.";

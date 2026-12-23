@@ -9,7 +9,14 @@
  * Nothing yet shows whether the browser's answers match what the TV's player does. Each answer is
  * logged and goes in Report a Problem's summary, and a test build can claim DTS whatever the
  * answers are (VITE_DTS_DIRECT_PLAY=force) to compare the two on a TV.
+ *
+ * Force Audio Passthrough (Settings, off by default) claims DTS, or DTS and TrueHD, whatever the
+ * browser says. A rooted C1 with DTS restored plays both in `<video src>` and answers "" for every
+ * type, so nothing but the viewer can tell such a TV from one that would play them silently.
+ * Silo has one name for every kind of DTS ("dts": core, ES, HD and DTS:X) and one for TrueHD, with
+ * or without Atmos.
  */
+import { localForceAudioPassthrough } from "../core/playerSettings";
 import { noteAudioProbe } from "../core/playbackSummary";
 
 /** The MIME types asked about. `dtsc` is core DTS, `dtsh`/`dtsl` DTS-HD, `dtse` DTS Express, `dtsx` DTS:X. */
@@ -22,7 +29,7 @@ export const DTS_TYPES: [label: string, mime: string][] = [
   ["vnd.dts.hd", "audio/vnd.dts.hd"],
   ["mkv dts", 'video/x-matroska; codecs="hvc1, dts"']
 ];
-/** Asked about for the record; TrueHD is never claimed. */
+/** Asked about for the record; only Force Audio Passthrough claims TrueHD. */
 const TRUEHD_TYPE = 'audio/mp4; codecs="mlpa"';
 
 const forced = import.meta.env.VITE_DTS_DIRECT_PLAY === "force";
@@ -39,14 +46,19 @@ export function dtsSupported(answers: Record<string, string>, file: boolean | nu
 
 /** Whether direct play claims DTS. */
 export function dtsDirectPlay() {
-  return forced || dtsSupported(canPlay, fileDecode);
+  return forced || dtsSupported(canPlay, fileDecode) || localForceAudioPassthrough() !== "off";
 }
 
-/** One line for the summary and the log: each answer, then whether DTS is claimed. */
+/** Whether direct play claims TrueHD: only where the viewer says the TV plays it. */
+export function trueHdDirectPlay() {
+  return localForceAudioPassthrough() === "dts_truehd";
+}
+
+/** One line for the summary and the log: each answer, then whether DTS and TrueHD are claimed. */
 export function dtsAudioDetail() {
   const answers = DTS_TYPES.map(([label]) => `${label} ${canPlay[label] || "-"}`).join(", ");
-  const claimed = dtsDirectPlay() ? (forced ? "yes (forced)" : "yes") : "no";
-  return `${answers}; file ${fileDecodeDetail}; truehd ${truehd || "-"}; claimed ${claimed}`;
+  const claimed = !dtsDirectPlay() ? "no" : forced ? "yes (forced)" : dtsSupported(canPlay, fileDecode) ? "yes" : "yes (setting)";
+  return `${answers}; file ${fileDecodeDetail}; truehd ${truehd || "-"}; claimed ${claimed}${trueHdDirectPlay() ? ", truehd yes (setting)" : ""}`;
 }
 
 type DecodingInfo = (config: unknown) => Promise<{ supported: boolean }>;

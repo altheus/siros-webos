@@ -8,7 +8,7 @@ import { noteCadence, notePlan, notePlaybackEvent } from "../core/playbackSummar
 import { frameRateLabel, nextCadence, NO_CADENCE, type Cadence } from "../core/frameRate";
 import { nextSeekStep, type SeekStep } from "../core/seekLanding";
 import { decideSeek, mountedFileRange } from "../core/seekPolicy";
-import { allowDirectPlay, pinMediaFile, PlaybackRefused, serverPlaybackFeatures, isAudioOnlyFile, pickedQualityCap, pickedQualityOf, startCapKbps, type PickedQuality, recoveryFeatureOn, planSummaryDiagnostics, reportPlanSummary, type ReportedPlan, degradationCodes, elementAudioTrack, playingFileId, playingVersion, syncProgress, isDirectPlay, allowDolbyAudio, playbackServerEnd, playbackServerEndNotice, setBufferingQualityMode, selectPlaybackVersion, getMarkers, isDolbyAudio, getTrickplay, getWatchDetail, prefetchWatchDetail, playbackUrl, replanPlaybackV3, reportProgress, saveAudioPreference, saveSubtitlePreference, startPlaybackV3, startQuality, stopPlayback, stopPlaybackKeepalive, type AudioTrack, type FileMarkers, subtitleUnplayable, type PlaybackChoices, type PlaybackFailure, type PlaybackPlan, type Quality, type SubtitleInventory, type Trickplay, type WatchDetail } from "../api/playback";
+import { allowDirectPlay, claimedAudioLeftOut, pinMediaFile, PlaybackRefused, serverPlaybackFeatures, isAudioOnlyFile, pickedQualityCap, pickedQualityOf, startCapKbps, type PickedQuality, recoveryFeatureOn, planSummaryDiagnostics, reportPlanSummary, type ReportedPlan, degradationCodes, elementAudioTrack, playingFileId, playingVersion, syncProgress, isDirectPlay, allowDolbyAudio, playbackServerEnd, playbackServerEndNotice, setBufferingQualityMode, selectPlaybackVersion, getMarkers, isDolbyAudio, getTrickplay, getWatchDetail, prefetchWatchDetail, playbackUrl, replanPlaybackV3, reportProgress, saveAudioPreference, saveSubtitlePreference, startPlaybackV3, startQuality, stopPlayback, stopPlaybackKeepalive, type AudioTrack, type FileMarkers, subtitleUnplayable, type PlaybackChoices, type PlaybackFailure, type PlaybackPlan, type Quality, type SubtitleInventory, type Trickplay, type WatchDetail } from "../api/playback";
 import { lowerQualityOfferText, lowerQualityOption, ProgressWatch, RebufferWatch, usePartyBinding, type PartyExit, type PartyPlayback } from "./playerWatchParty";
 import { WatchPartyOverPlayer } from "./WatchPartyScreen";
 import { IDLE_OBSERVATION, roomTransportAuthorized, type RoomPlayerObservation } from "../core/roomPlaybackBinding";
@@ -16,7 +16,7 @@ import { currentParty, requestSourceFallback } from "../core/watchParty";
 import type { RoomSnapshot } from "../api/watchParty";
 import { audioChoiceLabel } from "../components/PlaybackOptions";
 import { classifyPlaybackFailure } from "./playbackFailure";
-import { currentAudioTrack, isAudioOnly, nowPlayingByline } from "./playerAudio";
+import { ADDED_AUDIO_START_MS, addedAudioStuck, currentAudioTrack, isAudioOnly, nowPlayingByline, playsAddedAudio } from "./playerAudio";
 import { bookLength, bookParts, partAt, type BookPart } from "../core/audiobookParts";
 import { checkConnectionAfterPlayback, notePlaybackHeadroom } from "../core/bandwidthProbe";
 import { thumbhashToDataURL } from "../core/artwork";
@@ -723,6 +723,15 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     const startAt = requestedStart > playThroughSeconds ? requestedStart : 0;
     const beginNative = () => {
       awaitingStart.current = false;
+      // DTS or TrueHD the TV's player was said to take, and left out of the tracks it opened: play
+      // the converted stream rather than a silent or different track.
+      if (playsAddedAudio(next.plan)) {
+        const tracks = playingAudioTracks.current;
+        const index = next.plan.selected_tracks.audio?.index;
+        const listed = (video as HTMLVideoElement & { audioTracks?: { length: number } }).audioTracks?.length;
+        clientDiagnostic("direct play with DTS or TrueHD opened", { index, playerTracks: listed ?? null, fileTracks: tracks.map(track => track.codec) });
+        if (claimedAudioLeftOut(tracks, listed ?? 0, index) && recoverStream.current({ classification: "decoder_failure", message: `the TV left out the ${tracks[index!]?.codec} track` })) return;
+      }
       if (startAt > 0) video.currentTime = startAt;
       // Direct play of a chosen track (#265): Silo sent the file as it is, so turn the track on here.
       if (isDirectPlay(next.plan) && !enableAudioTrack(video, next.plan.selected_tracks.audio?.index)) {
@@ -853,6 +862,15 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
       video.src = session.accessToken ? withQueryParam(streamUrl, "token", session.accessToken) : streamUrl;
       video.load();
       awaitStart();
+      // A TV that can't play DTS or TrueHD may neither start nor report an error.
+      if (playsAddedAudio(next.plan)) {
+        let started = false;
+        video.addEventListener("playing", () => { started = true; }, { once: true });
+        window.setTimeout(() => {
+          if (unmounted.current || stateRef.current?.plan.plan_id !== next.plan.plan_id || closedSessions.current.has(next.plan.session_id)) return;
+          if (addedAudioStuck({ started, opening: awaitingStart.current, paused: video.paused })) recoverStream.current({ classification: "decoder_failure", message: "direct play with DTS or TrueHD did not start" });
+        }, ADDED_AUDIO_START_MS);
+      }
     }
   }, [session, bufferQuality.adopt, bufferQuality.trackMediaRequest, bufferQuality.noteStarting]);
 

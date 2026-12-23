@@ -6,12 +6,12 @@ import { clientIdentity } from "../platform/device";
 import type { Session, SiloItem } from "../types";
 import { getDeviceId } from "../platform/device";
 import { requestV2 } from "./silo";
-import { noteDisplayOutput } from "../core/playbackSummary";
+import { noteAudioProbe, noteDisplayOutput } from "../core/playbackSummary";
 import { getEffectiveSettings } from "./settings";
 import { freshProbeKbps, notePlaybackStarted, speedTestSettled } from "../core/bandwidthProbe";
 import { RECOVERY_FEATURE, type RecoveryEvidence } from "../core/connectionRecovery";
 import { BUFFERING_QUALITY_V1_FEATURE, LEARNED_LIMIT_IGNORE, withKeptStepDownEstimate, type BufferingPlanSummary, type BufferingQualityMode, type BufferingQualityReplan, type KeptStepDownEstimate } from "../core/bufferingQuality";
-import { dtsAudioReady, dtsDirectPlay } from "../platform/dtsAudio";
+import { dtsAudioDetail, dtsAudioReady, dtsDirectPlay, trueHdDirectPlay } from "../platform/dtsAudio";
 
 export type AudioTrack = { index?: number; codec?: string; channels?: number; layout?: string; language?: string; title?: string; embedded_title?: string; default?: boolean };
 export type SubtitleTrack = { index?: number; codec?: string; language?: string; title?: string; embedded_title?: string; forced?: boolean; hearing_impaired?: boolean; default?: boolean; external?: boolean; source?: string; file_name?: string };
@@ -182,7 +182,7 @@ export function allowDolbyAudio(allowed: boolean) { dolbyAudioAllowed = allowed;
  * it. Offered for MP4, MOV, M4V and MKV with H.264 or HEVC video and AAC, AC-3 or E-AC-3 audio
  * (#251); everything else stays on HLS. Silo checks the selected audio track, so a title whose
  * track is DTS or TrueHD is remuxed with converted audio. DTS is direct played where the TV says it can play it (#273,
- * src/platform/dtsAudio.ts); TrueHD never is. Silo names Matroska both "mkv" and
+ * src/platform/dtsAudio.ts), and DTS and TrueHD where Force Audio Passthrough says so. Silo names Matroska both "mkv" and
  * "matroska", so both are listed. Text subtitles stay sidecars; picking an image subtitle (PGS)
  * makes Silo burn it in, as before. Checked on a webOS 22 TV with MKV files of each kind, HDR10 and
  * HDR10+ included (docs/PERFORMANCE.md, "MKV direct play"). A <video src> cannot send headers, so the player puts the access
@@ -195,6 +195,13 @@ export function allowDolbyAudio(allowed: boolean) { dolbyAudioAllowed = allowed;
 const DIRECT_PLAY_CONTAINERS = ["mp4", "mov", "m4v", "mkv", "matroska"];
 const DIRECT_PLAY_VIDEO = ["h264", "hevc"];
 const DIRECT_PLAY_AUDIO = ["aac", "ac3", "eac3"];
+/**
+ * The codecs direct play adds where the TV, or the viewer, says its player takes them. Never in the
+ * HLS list: Silo reads each delivery's list on its own, so HLS still converts them.
+ */
+const addedDirectAudio = () => [...(dtsDirectPlay() ? ["dts"] : []), ...(trueHdDirectPlay() ? ["truehd"] : [])];
+/** A codec outside every TV's basic list, which only a claim got direct played. */
+export const isAddedDirectAudio = (codec?: string) => /^(dts|truehd)$/i.test(codec?.trim() ?? "");
 let directPlayAllowed = true;
 export function allowDirectPlay(allowed: boolean) { directPlayAllowed = allowed; }
 /**
@@ -235,10 +242,21 @@ export const CLIENT_SELECTED_AUDIO_CLAIM = "client_selected_audio_track_v1";
 export function elementAudioTrack(tracks: Array<Pick<AudioTrack, "codec">>, elementCount: number, index: number): number | null {
   if (!Number.isInteger(index) || index < 0 || index >= tracks.length) return null;
   if (elementCount === tracks.length) return index;
-  const playable = tracks.map((track, i) => ({ codec: (track.codec ?? "").toLowerCase(), i })).filter(track => DIRECT_PLAY_AUDIO.includes(track.codec) || (track.codec === "dts" && dtsDirectPlay())).map(track => track.i);
+  const direct = [...DIRECT_PLAY_AUDIO, ...addedDirectAudio()];
+  const playable = tracks.map((track, i) => ({ codec: (track.codec ?? "").toLowerCase(), i })).filter(track => direct.includes(track.codec)).map(track => track.i);
   if (playable.length !== elementCount) return null;
   const at = playable.indexOf(index);
   return at >= 0 ? at : null;
+}
+
+/**
+ * True when the TV's player opened the file but left out the DTS or TrueHD track Silo chose: it lists
+ * exactly the tracks that play on any TV. The claim was wrong for this file, and the TV would play
+ * another track or nothing. An empty list says nothing, so it doesn't count.
+ */
+export function claimedAudioLeftOut(tracks: Array<Pick<AudioTrack, "codec">>, elementCount: number, index: number | undefined): boolean {
+  if (index == null || !isAddedDirectAudio(tracks[index]?.codec) || elementCount < 1 || elementCount >= tracks.length) return false;
+  return elementCount === tracks.filter(track => DIRECT_PLAY_AUDIO.includes((track.codec ?? "").toLowerCase())).length;
 }
 export const isDolbyAudio = (codec?: string) => /^(e?-?ac-?3|ec-3)$/i.test(codec ?? "");
 
@@ -292,10 +310,11 @@ function snapshot(audioOnly = false) {
   const detected = probePlaybackCapabilities();
   const video = Object.entries(detected.codecs).filter(([name, ok]) => ok && ["h264", "hevc", "vp9", "av1"].includes(name)).map(([name]) => name);
   const audio = Object.entries(detected.codecs).filter(([name, ok]) => ok && ["aac", "ac3", "eac3", "opus"].includes(name) && (dolbyAudioAllowed || !isDolbyAudio(name))).map(([name]) => name);
-  // DTS is claimed for direct play only, where the TV says it can play it (#273). HLS keeps its own
-  // list without it, and Silo reads each delivery's list on its own, so HLS still converts DTS.
-  const directDts = directPlayAllowed && dtsDirectPlay();
-  const deviceAudio = directDts ? [...audio, "dts"] : audio;
+  // DTS is claimed for direct play only, where the TV says it can play it (#273), and with TrueHD
+  // where Force Audio Passthrough does. HLS keeps its own list without them, and Silo reads each
+  // delivery's list on its own, so HLS still converts them.
+  const added = directPlayAllowed ? addedDirectAudio() : [];
+  const deviceAudio = [...audio, ...added];
   const subtitles = { embedded_text: false, sidecar_text: true, ass_styling: false, embedded_bitmap: false, sidecar_bitmap: false, font_attachments: false };
   const delivery = (containers: string[]) => ({ enabled: true, supported_on_device: true, containers, video_codecs: video, audio_decode_codecs: audio, audio_passthrough_codecs: [], max_channels: 8, subtitles, features: [], auth_header_refresh: false, validated_claims: [], transformations: [] });
   const unavailable = { ...delivery([]), enabled: false, supported_on_device: false, failure_reason: "webos_html_video_requires_hls_execution" };
@@ -303,7 +322,7 @@ function snapshot(audioOnly = false) {
   const audioFile = audioOnly ? audioFileDirectPlay(probeAudioFileCodecs()) : null;
   const direct = !directPlayAllowed ? unavailable
     : audioFile ? { ...delivery(audioFile.containers), video_codecs: [], audio_decode_codecs: audioFile.codecs }
-    : { ...delivery(DIRECT_PLAY_CONTAINERS), video_codecs: video.filter(codec => DIRECT_PLAY_VIDEO.includes(codec)), audio_decode_codecs: deviceAudio.filter(codec => DIRECT_PLAY_AUDIO.includes(codec) || codec === "dts"), validated_claims: mediaAudioTracksSupported() ? [CLIENT_SELECTED_AUDIO_CLAIM] : [] };
+    : { ...delivery(DIRECT_PLAY_CONTAINERS), video_codecs: video.filter(codec => DIRECT_PLAY_VIDEO.includes(codec)), audio_decode_codecs: deviceAudio.filter(codec => DIRECT_PLAY_AUDIO.includes(codec) || added.includes(codec)), validated_claims: mediaAudioTracksSupported() ? [CLIENT_SELECTED_AUDIO_CLAIM] : [] };
   const display = hdrDisplayClaim(localHdrEnabled(), localForceHdrPassthrough(), displaySupportsHdr(), displayHdrEvidence());
   const hdrOutput = display.hdr;
   const dolbyProfiles = advertisableDolbyVisionProfiles(localDolbyVisionEnabled());
@@ -323,6 +342,7 @@ function logDisplayOutput(capabilities: ReturnType<typeof snapshot>, session: Se
   // The DTS line says whether the TV qualifies; this says whether this request offered it, since
   // a replay after a failed direct play leaves it out (#273).
   const dts = dtsDirectPlay() ? capabilities.client_capabilities.codecs_audio.includes("dts") : undefined;
+  const trueHd = trueHdDirectPlay() ? capabilities.client_capabilities.codecs_audio.includes("truehd") : undefined;
   console.info("[Hopper] playback display", {
     hdrEvidence: display.hdr_evidence,
     hdr10: hdr_details.hdr10,
@@ -332,9 +352,12 @@ function logDisplayOutput(capabilities: ReturnType<typeof snapshot>, session: Se
     hdrPassthrough: localHdrEnabled(),
     forceHdr: localForceHdrPassthrough(),
     tvAnswer: displayHdrDetail(),
-    dts
+    dts,
+    trueHd
   });
   if (session.temporary) return;
+  // Again here: Force Audio Passthrough may have changed since launch.
+  noteAudioProbe(dtsAudioDetail());
   noteDisplayOutput({
     hdrEvidence: display.hdr_evidence,
     hdr10: hdr_details.hdr10,
@@ -343,7 +366,8 @@ function logDisplayOutput(capabilities: ReturnType<typeof snapshot>, session: Se
     hdrPassthrough: localHdrEnabled(),
     dolbyVision: localDolbyVisionEnabled(),
     forceHdr: localForceHdrPassthrough(),
-    dts
+    dts,
+    trueHd
   });
 }
 

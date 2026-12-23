@@ -1,4 +1,4 @@
-import type { AudioTrack, FileVersion } from "../api/playback";
+import { isAddedDirectAudio, isDirectPlay, type AudioTrack, type FileVersion, type PlaybackPlan } from "../api/playback";
 import type { SiloItem } from "../types";
 
 /** Item types that are sound only. */
@@ -11,6 +11,23 @@ const AUDIO_TYPES = new Set(["audio", "musicalbum", "music", "track", "audiobook
 export function isAudioOnly(type: string | undefined, version: Pick<FileVersion, "codec_video" | "audio_tracks"> | undefined): boolean {
   if (type && AUDIO_TYPES.has(type.toLowerCase())) return true;
   return version != null && !version.codec_video?.trim() && Boolean(version.audio_tracks?.length);
+}
+
+/** How long a direct-played file with DTS or TrueHD gets to start. A normal start takes 1.4 to 4.1 s (docs/PERFORMANCE.md). */
+export const ADDED_AUDIO_START_MS = 20_000;
+
+/** Whether the plan plays a file as it is with DTS or TrueHD, on the word of the browser or the viewer. */
+export function playsAddedAudio(plan: Pick<PlaybackPlan, "delivery" | "effective_recipe" | "source">): boolean {
+  return isDirectPlay(plan as PlaybackPlan) && Boolean(plan.source?.video_codec) && isAddedDirectAudio(plan.effective_recipe?.audio_codec);
+}
+
+/**
+ * Whether such a file never got going in that time: the TV's player hasn't opened it, or opened it
+ * and shows no frame though nobody paused it. A file held on its first frame by a pause (the
+ * viewer's or a Watch Party's) is not stuck.
+ */
+export function addedAudioStuck(state: { started: boolean; opening: boolean; paused: boolean }): boolean {
+  return !state.started && (state.opening || !state.paused);
 }
 
 /** The line under the title: an audiobook's authors, else the year. */

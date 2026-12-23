@@ -36,6 +36,11 @@ describe("playbackSummary (#269)", () => {
     expect(playbackSummaryLines()).toContain("Sent: exact, hdr10 true, hlg true, dv none; passthrough on, dv setting off; dts sent");
   });
 
+  it("says whether this request offered TrueHD, where Force Audio Passthrough claims it", () => {
+    noteDisplayOutput({ hdrEvidence: "exact", hdr10: true, hlg: true, dolbyVisionProfiles: [], hdrPassthrough: true, dolbyVision: false, dts: true, trueHd: true });
+    expect(playbackSummaryLines()).toContain("Sent: exact, hdr10 true, hlg true, dv none; passthrough on, dv setting off; dts sent, truehd sent");
+  });
+
   it("says when Force HDR Passthrough was on (#310)", () => {
     noteDisplayOutput({ hdrEvidence: "exact", hdr10: true, hlg: true, dolbyVisionProfiles: [], hdrPassthrough: true, dolbyVision: false, forceHdr: true });
     expect(playbackSummaryLines()).toContain("Sent: exact, hdr10 true, hlg true, dv none; passthrough on, dv setting off, force hdr on");
