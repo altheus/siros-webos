@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { candidateScore, navRowEntry, navRowInDirection } from "./spatial";
+import { describe, expect, it, vi } from "vitest";
+import { candidateScore, installSpatialNavigation, navRowEntry, navRowInDirection } from "./spatial";
 
 const box = (x: number, y: number, width = 100, height = 100) => ({ left: x, top: y, width, height, right: x + width, bottom: y + height, x, y, toJSON() { return this; } }) as DOMRect;
 
@@ -65,5 +65,29 @@ describe("rows of controls (data-nav-row)", () => {
     expect(navRowInDirection(filters.getBoundingClientRect(), "down", filters)).toBe(week);
     expect(navRowEntry(filters)?.textContent).toBe("Trending");
     expect(navRowEntry(week)?.textContent).toBe("Previous week");
+  });
+});
+
+describe("holding OK on a card", () => {
+  it("lets nothing be clicked until the key is let go", () => {
+    vi.useFakeTimers();
+    document.body.innerHTML = `<button data-tv-focusable="true" data-menu-context="true">Card</button><button data-tv-focusable="true">Play</button>`;
+    const [card, play] = Array.from(document.querySelectorAll("button"));
+    const played = vi.fn();
+    play.addEventListener("click", played);
+    const uninstall = installSpatialNavigation();
+    const key = (type: string, repeat = false) => document.activeElement!.dispatchEvent(new KeyboardEvent(type, { key: "Enter", repeat, bubbles: true, cancelable: true }));
+    card.focus();
+    key("keydown");
+    vi.advanceTimersByTime(500);
+    play.focus();
+    key("keydown", true);
+    play.click();
+    expect(played).not.toHaveBeenCalled();
+    key("keyup");
+    play.click();
+    expect(played).toHaveBeenCalledTimes(1);
+    uninstall();
+    vi.useRealTimers();
   });
 });

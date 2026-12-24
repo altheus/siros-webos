@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { mainCast, PAUSE_SCREEN_DELAY_MS, pauseFacts, pauseRest, pauseTimeLeft } from "../../core/pauseScreen";
+import { childsApp } from "../../core/childProfile";
 import { loadPlayerTitle, type PlayerTitle } from "../../core/playerTitle";
 import type { Session, SiloItem } from "../../types";
 
@@ -7,7 +8,7 @@ import type { Session, SiloItem } from "../../types";
 const LEAVE_MS = 260;
 const TICK_MS = 10_000;
 
-/** True once the bare paused picture has been up long enough. `allowed` is `pauseScreenAllowed`. */
+/** True once the controls have been gone a moment. `allowed` is `pauseScreenAllowed`. */
 export function usePauseScreen(allowed: boolean): boolean {
   const [due, setDue] = useState(false);
   useEffect(() => {
@@ -23,7 +24,9 @@ export function usePauseScreen(allowed: boolean): boolean {
  * paused picture. It never takes focus or the pointer; the player's key map decides what a key does
  * while it shows. Nothing of it is on the page while the title plays.
  */
-export function PauseScreen({ allowed, shown, session, item, seriesId, name, episodeLine, overview, position, duration }: {
+export function PauseScreen({ preparing, allowed, shown, session, item, seriesId, name, episodeLine, overview, position, duration }: {
+  /** Paused after the first frame: the title and logo are read now, while the controls are still up. */
+  preparing: boolean;
   allowed: boolean;
   shown: boolean;
   session: Session;
@@ -50,24 +53,25 @@ export function PauseScreen({ allowed, shown, session, item, seriesId, name, epi
     return () => window.clearTimeout(timer);
   }, [allowed]);
 
-  // Read as the bare picture waits, so the text is whole when it fades in.
+  // Read as soon as the title is paused, so the text is whole when it fades in.
+  const reading = preparing || allowed;
   useEffect(() => {
-    if (!allowed) return;
+    if (!reading) return;
     let alive = true;
     loadPlayerTitle(session, item, seriesId).then(next => { if (alive) setTitle(next); }).catch(() => undefined);
     return () => { alive = false; };
-  }, [allowed, session, item, seriesId]);
+  }, [reading, session, item, seriesId]);
 
   // The logo takes the name's place only if it has loaded before the text shows: they never swap in view.
   useEffect(() => {
     const url = title?.logo;
-    if (!allowed || shown || !url) return;
+    if (!reading || shown || !url) return;
     const image = new Image();
     let alive = true;
     image.onload = () => { if (alive) setLogo(url); };
     image.src = url;
     return () => { alive = false; image.onload = null; };
-  }, [allowed, shown, title]);
+  }, [reading, shown, title]);
 
   useEffect(() => {
     if (!shown) return;
@@ -79,7 +83,7 @@ export function PauseScreen({ allowed, shown, session, item, seriesId, name, epi
 
   if (!mounted && !allowed) return null;
   const rest = pauseRest(shown ? now - shownAt.current : 0);
-  const facts = pauseFacts(title?.item ?? item, duration);
+  const facts = pauseFacts(title?.item ?? item, duration, childsApp(session));
   const cast = mainCast(title?.cast ?? []);
   const left = pauseTimeLeft(position, duration, new Date(now));
   return (
