@@ -1,4 +1,4 @@
-> Siros is a fork of [Hopper](https://github.com/wjbeckett/hopper-webos). This guide is Hopper's, and its setup, build and install steps apply here too. A fix that isn't about direct play or DTS and TrueHD passthrough belongs in Hopper.
+> Siros is a fork of [Hopper](https://github.com/wjbeckett/hopper-webos). This guide is Hopper's, and its setup, build and install steps apply here too. The [README](README.md) says what Siros changes and why. A fix for something Hopper has too belongs in Hopper, so that both apps get it. Send changes to direct play, passthrough, the Stats button or the Android TV look here.
 
 # Contributing to Hopper
 
@@ -114,4 +114,4 @@ Maintainers: the full process is in [`docs/MAINTAINING.md`](docs/MAINTAINING.md)
 
 To change the icon, edit `brand/icon.svg`, run `brand/render.sh`, and keep `src/components/BrandMark.tsx` and the splash in `index.html` in step.
 
-The Hopper name and artwork are not under the AGPL. Contributions to the artwork are welcome. A fork you distribute needs its own name, artwork and app ID; see [`TRADEMARK.md`](TRADEMARK.md).
+The Hopper name and artwork are not under the AGPL. Contributions to the artwork are welcome. A fork you distribute needs its own name, artwork and app ID; see Hopper's [`TRADEMARK.md`](https://github.com/wjbeckett/hopper-webos/blob/main/TRADEMARK.md).

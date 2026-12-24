@@ -4,6 +4,16 @@ What Hopper deliberately does differently from the official TV apps, and what it
 
 Hopper is its own client. The Android TV app (`silo-android/androidTvApp/`) is the reference for how the app works with a remote (focus, Back, menus, layout) and the first place to read server contracts. The Apple tvOS app is the reference for features, where it is ahead of Android TV, and for the player's buttons and information. Both are references, not checklists. Decided by the maintainer on 2026-12-19.
 
+## Where Siros differs from Hopper
+
+This file is Hopper's and uses its name. Siros follows it, apart from these points. The [README](../README.md) has the full list of changes.
+
+- The look follows Android TV more closely than Hopper does: Inter with Android's weights and letter spacing, its spacing for rows, grids, Search and title pages, its top bar size, and its places and sizes for the player's buttons and menus. People who use Silo on another TV should find things where they expect them.
+- The shade behind the player's controls is lighter than Hopper's but darker than Android TV's, so white text stays readable over a bright HDR picture.
+- Title logos show on Home on a TV, once focus has rested on a title for 200 ms, so holding a direction key loads none. If the logo isn't ready within 700 ms, the name shows.
+- The player has a Stats button that keeps a panel of live figures over the film while it plays. Android TV, tvOS and Hopper show theirs as a page inside the Playback menu. The button is there so a viewer can check that the original file is playing.
+- Direct Play, Force Audio Passthrough and Force Profile 7 Passthrough are described in the direct play entries below.
+
 ## Where Hopper differs
 
 Deliberate differences from the official TV apps (Android TV unless an entry says otherwise). Do not "fix" these to match either app without the maintainer's say-so. Add a line here whenever a new difference is decided.
