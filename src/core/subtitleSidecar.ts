@@ -1,3 +1,4 @@
+import { mediaHeaders } from "../api/credentials";
 import { playbackUrl, type PlaybackPlan, type SubtitleInventory } from "../api/playback";
 import type { Session } from "../types";
 
@@ -71,15 +72,16 @@ export function sidecarSubtitleArtifact(plan: PlaybackPlan) {
   return plan.selected_tracks.subtitle && plan.subtitle.artifact?.url ? plan.subtitle.artifact : null;
 }
 
-export async function attachSidecarSubtitle(video: HTMLVideoElement, plan: PlaybackPlan, session: Session, headers: Record<string, string>, previous: TextTrack | null, delayMs = 0): Promise<TextTrack | null> {
+export async function attachSidecarSubtitle(video: HTMLVideoElement, plan: PlaybackPlan, session: Session, previous: TextTrack | null, delayMs = 0): Promise<TextTrack | null> {
   if (previous) previous.mode = "disabled";
   const artifact = sidecarSubtitleArtifact(plan);
   if (!artifact) return null;
-  return loadCueTrack(video, session, headers, artifact.url, artifact.format, sidecarCueShift(plan), "Sidecar", delayMs);
+  return loadCueTrack(video, session, plan.stream.headers, artifact.url, artifact.format, sidecarCueShift(plan), "Sidecar", delayMs);
 }
 
-async function fetchCues(session: Session, headers: Record<string, string>, url: string, format: string | undefined, signal?: AbortSignal) {
-  const response = await fetch(playbackUrl(session, url), { headers, signal });
+async function fetchCues(session: Session, planHeaders: Record<string, string> | undefined, url: string, format: string | undefined, signal?: AbortSignal) {
+  const target = playbackUrl(session, url);
+  const response = await fetch(target, { headers: mediaHeaders(session, target, planHeaders), signal });
   if (!response.ok) return null;
   let text = await response.text();
   if (!/webvtt/i.test(format ?? "") && (format ?? "").toLowerCase() !== "vtt" && !text.trimStart().startsWith("WEBVTT")) {
@@ -99,8 +101,8 @@ export function addSidecarCues(track: TextTrack, cues: Array<{ start: number; en
   }
 }
 
-async function loadCueTrack(video: HTMLVideoElement, session: Session, headers: Record<string, string>, url: string, format: string | undefined, shift: number, label: string, delayMs: number): Promise<TextTrack | null> {
-  const cues = await fetchCues(session, headers, url, format);
+async function loadCueTrack(video: HTMLVideoElement, session: Session, planHeaders: Record<string, string> | undefined, url: string, format: string | undefined, shift: number, label: string, delayMs: number): Promise<TextTrack | null> {
+  const cues = await fetchCues(session, planHeaders, url, format);
   if (!cues?.length) return null;
   const track = video.addTextTrack("subtitles", label, "");
   track.mode = "showing";
@@ -114,22 +116,12 @@ async function loadCueTrack(video: HTMLVideoElement, session: Session, headers: 
  * mean reading the whole film, and its words come in order from the start. A subtitle file is small
  * and comes whole; `whole` says so. Null when it can't be read.
  */
-export async function loadSidecarWindow(session: Session, headers: Record<string, string>, track: SubtitleInventory, from: number, to: number, signal?: AbortSignal) {
+export async function loadSidecarWindow(session: Session, planHeaders: Record<string, string> | undefined, track: SubtitleInventory, from: number, to: number, signal?: AbortSignal) {
   if (!track.url) return null;
   const whole = track.source.trim().toLowerCase() !== "embedded";
   const url = whole ? track.url : `${track.url}${track.url.includes("?") ? "&" : "?"}position=${from}&duration=${to - from}`;
-  const cues = await fetchCues(session, headers, url, track.codec, signal);
+  const cues = await fetchCues(session, planHeaders, url, track.codec, signal);
   return cues && { cues, whole };
-}
-
-/** The headers a sidecar is fetched with: the sign-in's, the profile's and the stream's own. */
-export function sidecarHeaders(session: Session, plan: Pick<PlaybackPlan, "stream">): Record<string, string> {
-  return {
-    Authorization: `Bearer ${session.accessToken}`,
-    ...(session.profileId ? { "X-Profile-Id": session.profileId } : {}),
-    ...(session.profileToken ? { "X-Profile-Token": session.profileToken } : {}),
-    ...(plan.stream.headers ?? {})
-  };
 }
 
 /** Image subtitles can't be drawn as text, and styled ASS/SSA needs a renderer Hopper doesn't have. */
@@ -151,10 +143,10 @@ export function secondarySubtitleChoices(plan: Pick<PlaybackPlan, "subtitle" | "
  * sidecar (`timing_origin_seconds` 0), with the viewer's subtitle delay. Null when the track isn't
  * a choice in this plan or has no cues Hopper can read.
  */
-export async function attachSecondarySubtitle(video: HTMLVideoElement, plan: PlaybackPlan, session: Session, headers: Record<string, string>, previous: TextTrack | null, trackId: string | null, delayMs = 0): Promise<TextTrack | null> {
+export async function attachSecondarySubtitle(video: HTMLVideoElement, plan: PlaybackPlan, session: Session, previous: TextTrack | null, trackId: string | null, delayMs = 0): Promise<TextTrack | null> {
   if (previous) previous.mode = "disabled";
   const track = trackId ? secondarySubtitleChoices(plan).find(candidate => candidate.track_id === trackId) : undefined;
   if (!track?.url) return null;
   const offset = plan.timeline.timeline_offset_seconds ?? 0;
-  return loadCueTrack(video, session, headers, track.url, track.codec, Number.isFinite(offset) ? -offset : 0, "Secondary", delayMs);
+  return loadCueTrack(video, session, plan.stream.headers, track.url, track.codec, Number.isFinite(offset) ? -offset : 0, "Secondary", delayMs);
 }

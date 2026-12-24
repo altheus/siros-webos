@@ -7,6 +7,7 @@ import { answeredWith, PlainError } from "../api/errors";
 import { pinFocusedRailItem } from "../navigation/spatial";
 import { noteCadence, notePlan, notePlaybackEvent } from "../core/playbackSummary";
 import { frameRateLabel, nextCadence, NO_CADENCE, type Cadence } from "../core/frameRate";
+import { accountHeaders, mediaElementUrl, mediaHeaders } from "../api/credentials";
 import { playerBack } from "../core/playerBack";
 import { nextSeekStep, type SeekStep } from "../core/seekLanding";
 import { decideSeek, mountedFileRange, mountedStreamRange } from "../core/seekPolicy";
@@ -100,12 +101,6 @@ function rangesOf(ranges: TimeRanges) {
 /** How often a skip still on its way is checked (see checkSkip). */
 const SKIP_CHECK_MS = 250;
 
-/** `url` with one query parameter added (or replaced). */
-function withQueryParam(url: string, name: string, value: string) {
-  const parsed = new URL(url, window.location.href);
-  parsed.searchParams.set(name, value);
-  return parsed.toString();
-}
 // Seek grammar mirrors the Android TV player exactly (TvSeekRateLadder):
 // a signed 1x..32x ladder, a 100 ms tick carrying 2.0s of content per tick
 // per rate unit, and a hidden-controls hold that ramps 1 -> 2 -> 4 -> 8.
@@ -813,13 +808,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     else video.removeAttribute("crossorigin");
     video.addEventListener("playing", () => { if (stateRef.current === next) startingAt.current = null; }, { once: true });
     const streamUrl = playbackUrl(session, next.plan.stream.url);
-    const sidecarHeaders = {
-      Authorization: `Bearer ${session.accessToken}`,
-      ...(session.profileId ? { "X-Profile-Id": session.profileId } : {}),
-      ...(session.profileToken ? { "X-Profile-Token": session.profileToken } : {}),
-      ...(next.plan.stream.headers ?? {})
-    };
-    void attachSidecarSubtitle(video, next.plan, session, sidecarHeaders, sidecarTrack.current, subtitleDelayRef.current).then(track => { sidecarTrack.current = track; skipBackSubtitles.stepAside(); }).catch(() => undefined);
+    void attachSidecarSubtitle(video, next.plan, session, sidecarTrack.current, subtitleDelayRef.current).then(track => { sidecarTrack.current = track; skipBackSubtitles.stepAside(); }).catch(() => undefined);
     hlsRef.current?.destroy();
     hlsRef.current = null;
     console.info("[Hopper] installing playback-v3 plan", {
@@ -886,12 +875,8 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     const isHls = next.plan.stream.protocol.toLowerCase() === "hls" || /mpegurl/i.test(next.plan.stream.mime_type ?? "") || /\.m3u8(?:\?|$)/i.test(streamUrl);
     const nativeHls = video.canPlayType("application/vnd.apple.mpegurl") !== "";
     if (isHls) {
-      const headers: Record<string, string> = {
-        Authorization: `Bearer ${session.accessToken}`,
-        ...(session.profileId ? { "X-Profile-Id": session.profileId } : {}),
-        ...(session.profileToken ? { "X-Profile-Token": session.profileToken } : {}),
-        ...(next.plan.stream.headers ?? {})
-      };
+      // The sign-in as the stream started with it; each request takes it only on the server's own origin.
+      const account = accountHeaders(session);
       // The TV's own HLS player first (#352, platform/nativeHls); hls.js if it fails.
       if (tvPlaysHls(video, Boolean(next.plan.subtitle.hls_rendition))) {
         tvHlsPlayer.current = true;
@@ -952,7 +937,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
             // Opening here lets the segment URL get its token back; hls.js skips its own open.
             if (!xhr.readyState) xhr.open("GET", /\.m3u8(?:\?|$)/i.test(url) ? url : withPlaylistToken(url, segmentToken), true);
             if (!/\.m3u8(?:\?|$)/i.test(url)) bufferQuality.trackMediaRequest(xhr);
-            Object.entries(headers).forEach(([name, value]) => xhr.setRequestHeader(name, value));
+            Object.entries(mediaHeaders(session, url, next.plan.stream.headers, account)).forEach(([name, value]) => xhr.setRequestHeader(name, value));
           }
         });
         hlsRef.current = hls;
@@ -987,8 +972,8 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     } else {
       // Direct play, and the progressive MP4 Silo makes of an audio-only file (#280): the TV's player
       // fetches the file itself and cannot send headers, so the access token goes in the server's
-      // `token` parameter (see allowDirectPlay).
-      video.src = session.accessToken ? withQueryParam(streamUrl, "token", session.accessToken) : streamUrl;
+      // `token` parameter (see allowDirectPlay). A delivery node's address carries its own token.
+      video.src = mediaElementUrl(session, streamUrl);
       video.load();
       awaitStart();
     }
@@ -2175,9 +2160,8 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     if (!plan || !video) return;
     const chosen = secondarySubtitleId && secondarySubtitleChoices(plan).some(track => track.track_id === secondarySubtitleId) ? secondarySubtitleId : null;
     if (secondarySubtitleId && !chosen) { setSecondarySubtitleId(null); return; }
-    const headers = { Authorization: `Bearer ${session.accessToken}`, ...(session.profileId ? { "X-Profile-Id": session.profileId } : {}), ...(session.profileToken ? { "X-Profile-Token": session.profileToken } : {}), ...(plan.stream.headers ?? {}) };
     setSecondaryFailed(false);
-    void attachSecondarySubtitle(video, plan, session, headers, secondaryTrack.current, chosen, subtitleDelayRef.current)
+    void attachSecondarySubtitle(video, plan, session, secondaryTrack.current, chosen, subtitleDelayRef.current)
       .then(track => {
         if (load !== secondaryLoad.current) { if (track) track.mode = "disabled"; return; }
         secondaryTrack.current = track;
@@ -2190,8 +2174,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     const active = stateRef.current;
     const video = videoRef.current;
     if (!active || !video || active.plan.subtitle.inventory.find(track => track.track_id === active.plan.selected_tracks.subtitle?.id)?.sync_key !== key) return;
-    const headers = { Authorization: `Bearer ${session.accessToken}`, ...(session.profileId ? { "X-Profile-Id": session.profileId } : {}), ...(session.profileToken ? { "X-Profile-Token": session.profileToken } : {}), ...(active.plan.stream.headers ?? {}) };
-    void attachSidecarSubtitle(video, active.plan, session, headers, sidecarTrack.current, subtitleDelayRef.current).then(track => { sidecarTrack.current = track; skipBackSubtitles.stepAside(); }).catch(() => undefined);
+    void attachSidecarSubtitle(video, active.plan, session, sidecarTrack.current, subtitleDelayRef.current).then(track => { sidecarTrack.current = track; skipBackSubtitles.stepAside(); }).catch(() => undefined);
   };
   useEffect(() => {
     if (aiFileId == null) return;
