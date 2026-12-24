@@ -1,4 +1,5 @@
-/* Plain numbers only: a font-face descriptor drops var(), and all four files then count as one weight (#436). */
+/* Plain numbers only: a font-face descriptor drops var(), and all the files then count as one weight (#436).
+   Bold covers 700 to 899, so only a rule that asks for 900 gets Black, as on Android TV. */
 @font-face {
   font-family: Inter;
   src: url("/fonts/inter-medium.otf") format("opentype");
@@ -27,13 +28,34 @@
   font-family: Inter;
   src: url("/fonts/inter-bold.otf") format("opentype");
   font-style: normal;
-  font-weight: 700;
+  font-weight: 700 899;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: Inter;
+  src: url("/fonts/inter-black.otf") format("opentype");
+  font-style: normal;
+  font-weight: 900;
+  font-display: swap;
+}
+
+/* The film's name on its own page, where there is no logo: Android TV's TvDetailHero. */
+@font-face {
+  font-family: "Inter Tight";
+  src: url("/fonts/inter-tight-black.ttf") format("truetype");
+  font-style: normal;
+  font-weight: 900;
   font-display: swap;
 }
 
 :root {
-  --font-body: Outfit, Inter, ui-sans-serif, system-ui, sans-serif;
-  --font-display: Outfit, Inter, ui-sans-serif, system-ui, sans-serif;
+  /* Android TV's fonts, weights and letter spacing (theme/Type.kt): titles are Black, headings and card
+     names SemiBold, and letters keep Inter's own spacing except in capitals and codes. Its spacing is in
+     sp, written here as a share of the text size so it follows the text-size setting. */
+  --font-body: Inter, ui-sans-serif, system-ui, sans-serif;
+  --font-display: Inter, ui-sans-serif, system-ui, sans-serif;
+  --font-title: "Inter Tight", Inter, ui-sans-serif, system-ui, sans-serif;
   --font-weight-ui: 400;
   --font-weight-medium-ui: 500;
   --font-weight-bold-ui: 700;
@@ -104,7 +126,7 @@ h1 {
   font-size: 3rem;
 }
 
-h2, h3 { font-family: var(--font-display); font-weight: var(--font-weight-bold-ui); }
+h2, h3 { font-family: var(--font-display); font-weight: calc(600 + var(--font-weight-boost)); }
 
 .login-shell {
   min-height: 100vh;
@@ -404,7 +426,7 @@ textarea:hover:not(:focus) {
 .pair-code {
   margin: 30px 0 18px;
   font-size: clamp(3rem, 5vw, 5.4rem);
-  font-weight: calc(900 + var(--font-weight-boost));
+  font-weight: calc(700 + var(--font-weight-boost));
   letter-spacing: .12em;
   font-variant-numeric: tabular-nums;
 }
@@ -472,7 +494,7 @@ textarea:hover:not(:focus) {
   place-items: center;
   color: #10141d;
   font-size: 3rem;
-  font-weight: calc(900 + var(--font-weight-boost));
+  font-weight: calc(700 + var(--font-weight-boost));
   opacity: .25;
 }
 
@@ -524,7 +546,7 @@ textarea:hover:not(:focus) {
   border-radius: 14px;
   display: grid;
   place-items: center;
-  font-weight: calc(900 + var(--font-weight-boost));
+  font-weight: calc(700 + var(--font-weight-boost));
   border: 0;
 }
 
@@ -2106,7 +2128,7 @@ textarea:hover:not(:focus) {
 .player-hud-eyebrow { margin: 0 20px 12px; color: rgba(237,237,237,.60); font-size: 22px; line-height: 28px; font-weight: 600; letter-spacing: .14em; text-transform: uppercase; }
 .player-options .option-row + .player-hud-eyebrow, .player-hud-video-grid > div + div { margin-top: 24px; }
 .player-hud-columns { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); gap: 52px; }
-.player-hud-columns h2 { margin: 8px 20px 16px; font-size: 36.12px; line-height: 44.72px; }
+.player-hud-columns h2 { margin: 8px 20px 16px; font-size: 36.12px; font-weight: 700; line-height: 44.72px; }
 .player-hud-columns p { margin: 8px 20px; color: rgba(237,237,237,.60); font-size: 24.08px; font-variant-numeric: tabular-nums; }
 .player-hud-episode { display: block; margin: 16px 20px 0; color: rgba(237,237,237,.60); font-size: 20.64px;
  letter-spacing: .12em; text-transform: uppercase; }
@@ -2602,8 +2624,7 @@ textarea:hover:not(:focus) {
   /* Capped in px, not rem: this title is huge already, and at the larger text sizes it pushed the
      overview out of the hero (#458). */
   font-size: clamp(2.6rem, 5vw, 80px);
-  font-weight: calc(850 + var(--font-weight-boost));
-  letter-spacing: -.045em;
+  font-weight: 900;
   line-height: 1;
   transition: opacity 240ms ease-out;
 }
@@ -2624,7 +2645,7 @@ textarea:hover:not(:focus) {
   gap: 4px 10px;
   color: var(--muted-foreground);
   font-size: 1.25rem;
-  font-weight: calc(550 + var(--font-weight-boost));
+  font-weight: calc(500 + var(--font-weight-boost));
 }
 
 .home-featured-metadata span + span::before {
@@ -3465,8 +3486,8 @@ body {
   margin: 0;
   color: #f5f5f3;
   font-size: clamp(2rem, 3vw, 2.45rem);
-  font-weight: calc(800 + var(--font-weight-boost));
-  letter-spacing: -.035em;
+  font-weight: 900;
+  letter-spacing: -.025em;
   line-height: 1.15;
 }
 
@@ -3504,7 +3525,7 @@ body {
 .search-intro h1 {
   margin: 6px 0 0;
   font-size: clamp(2.35rem, 3.1vw, 3.25rem);
-  letter-spacing: -.035em;
+  font-weight: 900;
   line-height: 1.08;
 }
 
@@ -3512,7 +3533,7 @@ body {
   color: var(--muted-foreground);
   opacity: 1;
   font-size: 1.25rem;
-  letter-spacing: .12em;
+  letter-spacing: .107em;
 }
 
 .media-rail {
@@ -3523,7 +3544,6 @@ body {
   margin: 0 0 12px;
   color: var(--foreground);
   font-size: 1.38rem;
-  letter-spacing: -.015em;
 }
 
 .rail-track {
@@ -3648,7 +3668,7 @@ body {
   margin-top: 10px;
   color: var(--foreground);
   font-size: 1.25rem;
-  font-weight: var(--font-weight-bold-ui);
+  font-weight: calc(600 + var(--font-weight-boost));
   line-height: 1.18;
   white-space: normal;
   display: -webkit-box;
@@ -3662,7 +3682,7 @@ body {
   margin-top: 5px;
   color: var(--muted-foreground);
   font-size: 1.25rem;
-  font-weight: var(--font-weight-medium-ui);
+  font-weight: var(--font-weight-ui);
   line-height: 1.2;
   opacity: 1;
   overflow: hidden;
@@ -3886,7 +3906,7 @@ body {
   margin: 0 10px;
   color: rgba(255,255,255,.6);
   font: 600 1.25rem/1.625rem ui-monospace, SFMono-Regular, Menlo, monospace;
-  letter-spacing: 2px;
+  letter-spacing: .143em;
 }
 
 .browse-panel-title {
@@ -4021,7 +4041,7 @@ body {
   padding: 14px 12px 4px;
   color: rgba(255,255,255,.6);
   font: 600 1.25rem/1.625rem ui-monospace, SFMono-Regular, Menlo, monospace;
-  letter-spacing: 2px;
+  letter-spacing: .143em;
 }
 
 .browse-panel-row[aria-disabled="true"] {
@@ -4195,7 +4215,8 @@ body {
 .details-content h1 {
   margin: 10px 0 4px;
   font-size: clamp(3rem, 4.5vw, 5rem);
-  letter-spacing: -.04em;
+  font-family: var(--font-title);
+  font-weight: 900;
   line-height: 1.02;
 }
 
@@ -4237,7 +4258,8 @@ body {
 .series-copy h1 {
   margin: 8px 0 16px;
   font-size: clamp(2.8rem, 4vw, 4.6rem);
-  letter-spacing: -.04em;
+  font-family: var(--font-title);
+  font-weight: 900;
   line-height: 1.04;
 }
 
@@ -4261,6 +4283,7 @@ body {
 .season-tab.active {
   color: var(--selected-foreground);
   background: var(--selected);
+  font-weight: calc(600 + var(--font-weight-boost));
 }
 
 .season-tab:focus {
@@ -4434,7 +4457,6 @@ body {
   padding-top: 10px;
   color: var(--foreground);
   font-size: 1.35rem;
-  letter-spacing: -.015em;
 }
 
 .collection-section-grid {
@@ -4570,7 +4592,8 @@ body {
   padding: 1px 7px;
   border: 1px solid rgba(255,255,255,.7);
   border-radius: 3px;
-  font-weight: calc(800 + var(--font-weight-boost));
+  font-weight: 900;
+  letter-spacing: .035em;
   font-size: 1.25rem;
 }
 
@@ -5292,12 +5315,12 @@ body {
 .settings-picker .option-row:focus .settings-swatch { border-color: rgba(0,0,0,.4); }
 .settings-picker-detail { display: block; font-size: 1.75rem; line-height: 2.125rem; opacity: .72; font-weight: calc(400 + var(--font-weight-boost)); }
 .settings-confirm { width: 760px; max-width: 80vw; padding: 36px !important; display: grid; gap: 16px; }
-.settings-confirm h2 { margin: 0; font-size: 2.625rem; line-height: 3.125rem; }
+.settings-confirm h2 { margin: 0; font-size: 2.625rem; line-height: 3.125rem; font-weight: calc(700 + var(--font-weight-boost)); }
 .settings-confirm p { margin: 0 0 12px; font-size: 1.75rem; line-height: 2.375rem; color: rgba(255,255,255,.7); }
 .settings-confirm-actions { display: flex; gap: 16px; }
 /* #334: Android TV's Acknowledgements dialog, in two columns so it shows whole and Done is its one focus stop. */
 .settings-acknowledgements { width: 1320px; max-width: 90vw; padding: 36px !important; display: grid; gap: 20px; }
-.settings-acknowledgements h2 { margin: 0; font-size: 2.625rem; line-height: 3.125rem; }
+.settings-acknowledgements h2 { margin: 0; font-size: 2.625rem; line-height: 3.125rem; font-weight: calc(700 + var(--font-weight-boost)); }
 .settings-acknowledgements-actions { display: flex; gap: 16px; }
 .settings-acknowledgements-body h3 { margin: 12px 0 8px; font-size: 1.25rem; letter-spacing: 2px; text-transform: uppercase; color: rgba(255,255,255,.62); }
 .settings-credits { display: grid; grid-template-columns: 1fr 1fr; column-gap: 40px; }
@@ -5306,7 +5329,7 @@ body {
 .settings-acknowledgements-body p { margin: 0; font-size: 1.25rem; line-height: 1.875rem; color: rgba(255,255,255,.72); }
 .settings-acknowledgements-body p.settings-credit-notice { margin-top: 4px; color: rgba(255,255,255,.5); }
 .settings-privacy-dialog { width: 760px; max-width: 80vw; padding: 36px !important; display: grid; justify-items: center; gap: 16px; text-align: center; }
-.settings-privacy-dialog h2 { margin: 0; font-size: 2.625rem; line-height: 3.125rem; }
+.settings-privacy-dialog h2 { margin: 0; font-size: 2.625rem; line-height: 3.125rem; font-weight: calc(700 + var(--font-weight-boost)); }
 .settings-privacy-dialog p { margin: 0; max-width: 620px; font-size: 1.625rem; line-height: 2.25rem; color: rgba(255,255,255,.7); }
 .settings-privacy-dialog strong { font-size: 1.5rem; font-weight: calc(500 + var(--font-weight-boost)); }
 .settings-privacy-qr { width: 320px; height: 320px; background: white; padding: 10px; border-radius: 8px; }
@@ -5407,7 +5430,7 @@ html[data-poster-size="large"] .wide-rail .media-card:focus { transform: scale(1
 .audiobook-detail-poster-fallback { position: relative; overflow: hidden; }
 .audiobook-detail-copy { width: min(1040px, 62vw); display: flex; flex-direction: column; align-items: flex-start; gap: 20px; }
 .audiobook-eyebrow { color: rgba(255,255,255,.78); font-size: 1.935rem; font-weight: calc(700 + var(--font-weight-boost)); letter-spacing: 2.58px; }
-.audiobook-detail-copy h1 { max-width: 100%; margin: 0; font-size: 3.4375rem; line-height: 1.12; letter-spacing: -.025em; }
+.audiobook-detail-copy h1 { max-width: 100%; margin: 0; font-size: 3.4375rem; line-height: 1.12; letter-spacing: -.012em; }
 .audiobook-detail-metadata { color: rgba(255,255,255,.72); font-size: 2.15rem; line-height: 1.35; }
 .audiobook-detail-publisher { color: rgba(255,255,255,.58); font-size: 1.935rem; line-height: 1.35; }
 .audiobook-detail-overview { max-width: 1040px; margin: 0; color: rgba(255,255,255,.76); font-size: 1.935rem; line-height: 2.625rem; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
@@ -5608,7 +5631,7 @@ html[data-poster-size="large"] .wide-rail .media-card:focus { transform: scale(1
   color: rgba(255,255,255,.6);
   font-size: 1.25rem;
   font-weight: calc(600 + var(--font-weight-boost));
-  letter-spacing: .08em;
+  letter-spacing: .114em;
   text-transform: uppercase;
 }
 .profile-form-section-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
@@ -5669,7 +5692,7 @@ html[data-poster-size="large"] .wide-rail .media-card:focus { transform: scale(1
 .profile-form-toggle.on { background: var(--server-accent, var(--primary)); }
 .profile-form-toggle.on::after { transform: translateX(20px); }
 .profile-form-panel { display: grid; gap: 10px; padding: 18px; border-radius: 16px; background: rgba(255,255,255,.04); }
-.profile-form-panel h3 { margin: 6px 0 0; color: rgba(255,255,255,.6); font-size: 1.25rem; font-weight: calc(600 + var(--font-weight-boost)); letter-spacing: .08em; text-transform: uppercase; }
+.profile-form-panel h3 { margin: 6px 0 0; color: rgba(255,255,255,.6); font-size: 1.25rem; font-weight: calc(600 + var(--font-weight-boost)); letter-spacing: .114em; text-transform: uppercase; }
 .profile-form-ladder { display: flex; gap: 2px; }
 .profile-form-segment {
   flex: 1 1 0;
@@ -6365,14 +6388,14 @@ html[data-poster-size="large"] .wide-rail .media-card:focus { transform: scale(1
 
 /* Watch Party (#329): the hub, the join code dialog and the lobby, laid out as Android TV's. */
 .watch-party-screen { position: relative; height: 100vh; overflow: hidden; color: var(--foreground); }
-.party-eyebrow { color: rgba(255,255,255,.7); font-size: 1.25rem; font-weight: calc(600 + var(--font-weight-boost)); letter-spacing: .08em; text-transform: uppercase; }
+.party-eyebrow { color: rgba(255,255,255,.7); font-size: 1.25rem; font-weight: calc(600 + var(--font-weight-boost)); letter-spacing: .1em; text-transform: uppercase; }
 .party-caption { margin: 0; color: rgba(255,255,255,.72); font-size: 1.25rem; line-height: 1.4; }
 .party-banner { margin-top: 18px; padding: 12px 16px; border-radius: 12px; background: rgba(255,255,255,.08); color: rgba(255,255,255,.88); font-size: 1.25rem; line-height: 1.4; }
 .party-banner.warning { background: rgba(210,64,64,.16); color: #ffc0c0; }
 
 .party-hub { display: flex; justify-content: space-between; gap: 80px; padding: 170px 110px 0; }
 .party-hub-pitch { width: 600px; }
-.party-hub-pitch h1 { margin: 14px 0 16px; font-size: 3.4rem; line-height: 1.06; font-weight: calc(700 + var(--font-weight-boost)); letter-spacing: -.02em; }
+.party-hub-pitch h1 { margin: 14px 0 16px; font-size: 3.4rem; line-height: 1.06; font-weight: calc(700 + var(--font-weight-boost)); letter-spacing: -.016em; }
 .party-hub-pitch p { margin: 0; color: rgba(255,255,255,.72); font-size: 1.5rem; line-height: 1.4; }
 .party-hub-actions { display: grid; align-content: start; gap: 36px; width: 460px; }
 .party-hub-section { display: grid; gap: 14px; }
@@ -6404,11 +6427,11 @@ html[data-poster-size="large"] .wide-rail .media-card:focus { transform: scale(1
 .party-dot.good i { background: #3ccf7a; }
 .party-dot.warning i { background: #f0b43c; }
 .party-header-spacer { flex: 1 1 auto; }
-.party-code-pill, .party-options-button { height: 48px; padding: 0 20px; border: 1px solid rgba(255,255,255,.18); border-radius: 999px; background: rgba(255,255,255,.08); color: var(--foreground); font: calc(700 + var(--font-weight-boost)) 1.25rem/1 ui-monospace, Menlo, monospace; letter-spacing: .08em; }
+.party-code-pill, .party-options-button { height: 48px; padding: 0 20px; border: 1px solid rgba(255,255,255,.18); border-radius: 999px; background: rgba(255,255,255,.08); color: var(--foreground); font: calc(700 + var(--font-weight-boost)) 1.25rem/1 ui-monospace, Menlo, monospace; letter-spacing: .176em; }
 .party-options-button { letter-spacing: .1em; }
 .party-code-pill:focus, .party-options-button:focus { outline: none; background: #fff; color: #000; }
 .party-lobby-hero { flex: 1 1 auto; width: 620px; padding-top: 70px; }
-.party-lobby-hero h1 { margin: 12px 0 10px; font-size: 3.4rem; line-height: 1.06; font-weight: calc(700 + var(--font-weight-boost)); letter-spacing: -.02em; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.party-lobby-hero h1 { margin: 12px 0 10px; font-size: 3.4rem; line-height: 1.06; font-weight: calc(700 + var(--font-weight-boost)); letter-spacing: -.01em; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .party-lobby-hero h1.loading { color: rgba(255,255,255,.6); }
 .party-facts { margin-bottom: 8px; color: rgba(255,255,255,.85); font-size: 1.25rem; }
 .party-overview { margin: 14px 0 0; color: rgba(255,255,255,.72); font-size: 1.5rem; line-height: 1.4; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
@@ -6440,7 +6463,7 @@ html[data-poster-size="large"] .wide-rail .media-card:focus { transform: scale(1
 .party-invite { display: flex; align-items: center; gap: 40px; width: min(980px, 86vw); padding: 40px; }
 .party-invite-copy { display: grid; gap: 14px; flex: 1 1 auto; justify-items: start; }
 .party-invite-copy h2 { margin: 0; }
-.party-invite-code { font: calc(700 + var(--font-weight-boost)) 3.6rem/1 ui-monospace, Menlo, monospace; letter-spacing: .1em; }
+.party-invite-code { font: calc(700 + var(--font-weight-boost)) 3.6rem/1 ui-monospace, Menlo, monospace; letter-spacing: .2em; }
 .party-invite-qr { width: 280px; height: 280px; border-radius: 16px; background: #fff; }
 .party-confirm { width: min(620px, 80vw); }
 .party-confirm-actions { display: flex; justify-content: flex-end; gap: 14px; margin-top: 14px; }

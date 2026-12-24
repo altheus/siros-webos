@@ -47,7 +47,7 @@ export function readLicenses(root) {
   }
   const font = join(root, "public/fonts/OFL.txt");
   if (!existsSync(font)) throw new Error("public/fonts/OFL.txt is missing");
-  entries.push({ title: "Inter (SIL Open Font License 1.1)", text: readFileSync(font, "utf8").replace(/\r/g, "").trim() });
+  entries.push({ title: "Inter and Inter Tight (SIL Open Font License 1.1)", text: readFileSync(font, "utf8").replace(/\r/g, "").trim() });
   entries.push({ title: "Apache License, Version 2.0", text: readFileSync(join(root, "licenses/Apache-2.0.txt"), "utf8").trim() });
   return entries;
 }
