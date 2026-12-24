@@ -40,6 +40,7 @@ import { LoadingState } from "../components/LoadingState";
 import { TvButton } from "../components/TvButton";
 import type { Account, ServerEntry, Session } from "../types";
 import { LOCAL_SETTINGS_STORAGE, localDirectPlay, localForceAudioPassthrough, localSubtitlesAfterSkipBack, setLocalDirectPlay, setLocalForceAudioPassthrough, setLocalSubtitlesAfterSkipBack, type DirectPlayMode, type ForceAudioPassthrough } from "../core/playerSettings";
+import { DEVICE_DEFAULTS, addDeviceValues } from "../core/deviceSettings";
 import { allowedPhones, subscribeAllowedPhones } from "../core/allowedPhones";
 import { forgetRemotePhone } from "../control/hub";
 import { remoteControlAvailable } from "../platform/remoteControl";
@@ -141,7 +142,7 @@ const TEXT_APPEARANCE_KEYS = ["ui.text_scale", "ui.text_weight", "ui.high_contra
  * Keys newer servers added. An older server refuses a read that names a key it doesn't know (422),
  * which would fail every setting in that read, so each is read on its own once the contract has it.
  */
-const NEWER_KEYS = ["playback.next_up_enabled", ADVISORY_AGE_KEY];
+const NEWER_KEYS = ["playback.next_up_enabled", ADVISORY_AGE_KEY, "player.force_hdr_passthrough", "player.force_dv_profile7", "player.true_black_bars"];
 const RESOLUTION_OPTIONS: Array<{ label: string; value: string }> = [
   { label: "Auto", value: "auto" }, { label: "4K", value: "2160p" }, { label: "1080p", value: "1080p" },
   { label: "720p", value: "720p" }, { label: "480p", value: "480p" }
@@ -176,14 +177,6 @@ const FORCE_AUDIO_OPTIONS: Array<{ label: string; value: ForceAudioPassthrough }
 const DIRECT_PLAY_OPTIONS: Array<{ label: string; value: DirectPlayMode }> = [
   { label: "Auto", value: "auto" }, { label: "Preferred", value: "prefer" }, { label: "Only", value: "only" }
 ];
-const DEVICE_DEFAULTS: Record<string, unknown> = {
-  "player.hdr_enabled": true,
-  "player.dolby_vision_enabled": true,
-  "player.dv_profile7_hdr10_fallback": false,
-  "player.force_hdr_passthrough": false,
-  "player.force_dv_profile7": false,
-  "player.true_black_bars": false
-};
 
 const UNSET_LANGUAGE_LABELS: Record<string, string> = {
   "catalog.metadata_language": "Library default",
@@ -565,20 +558,12 @@ export function SettingsScreen({
         }
         const resolved =new Map(Array.from(effective.entries()).map(([key, entry]) => [key, entry.value]));
         setSources(new Map(Array.from(effective.entries()).map(([key, entry]) => [key, entry.source ?? ""])));
-        const local = readLocalSettings();
-        for (const definition of loadedContract.definitions) {
-          if (!isClientLocal(definition) || !allKeys.includes(definition.key)) continue;
-          resolved.set(definition.key, definition.key in local ? local[definition.key] : definition.default_value);
-        }
-        for (const [key, fallback] of Object.entries(DEVICE_DEFAULTS)) {
-          if (!allKeys.includes(key)) continue;
-          if (!resolved.has(key) || resolved.get(key) == null) resolved.set(key, key in local && !loadedContract.definitions.some(definition => definition.key === key && !isClientLocal(definition)) ? local[key] : fallback);
-        }
+        addDeviceValues(resolved, loadedContract.definitions, readLocalSettings(), allKeys);
         // What the menu does, whatever default an older server names for it.
         resolved.set(SHOW_AUDIOBOOKS_KEY, audiobooksShown());
         setValues(resolved);
         mirrorForPlayer(resolved);
-        for (const key of NEWER_KEYS) if (loadedContract.definitions.some(definition => definition.key === key)) void refreshPlaybackValue(key);
+        for (const key of NEWER_KEYS) if (loadedContract.definitions.some(definition => definition.key === key && !isClientLocal(definition))) void refreshPlaybackValue(key);
         for (const [key, item] of effective) if (item.suggested_values?.length) languageSuggestions.set(key, item.suggested_values);
         const appearance = effective.get("playback.subtitle_appearance")?.value;
         const parsedAppearance = typeof appearance === "string" ? (() => { try { return JSON.parse(appearance); } catch { return null; } })() : appearance;
@@ -854,21 +839,11 @@ export function SettingsScreen({
       const effective = await getEffectiveSettings(session, allKeys);
       const resolved = new Map(Array.from(effective.entries()).map(([key, entry]) => [key, entry.value]));
       setSources(new Map(Array.from(effective.entries()).map(([key, entry]) => [key, entry.source ?? ""])));
-      const local2 = readLocalSettings();
-      if (contract) {
-        for (const definition of contract.definitions) {
-          if (!isClientLocal(definition) || !allKeys.includes(definition.key)) continue;
-          resolved.set(definition.key, definition.key in local2 ? local2[definition.key] : definition.default_value);
-        }
-      }
-      for (const [key, fallback] of Object.entries(DEVICE_DEFAULTS)) {
-        if (!allKeys.includes(key)) continue;
-        if (!resolved.has(key) || resolved.get(key) == null) resolved.set(key, fallback);
-      }
+      addDeviceValues(resolved, contract?.definitions ?? [], readLocalSettings(), allKeys);
       resolved.set(SHOW_AUDIOBOOKS_KEY, audiobooksShown());
       setValues(resolved);
       mirrorForPlayer(resolved);
-      for (const key of NEWER_KEYS) if (definitions.has(key)) await refreshPlaybackValue(key);
+      for (const key of NEWER_KEYS) { const definition = definitions.get(key); if (definition && !isClientLocal(definition)) await refreshPlaybackValue(key); }
       // Playback reads these two outside Settings (#199, #330).
       void loadPreferredResolution(session);
       void loadSavedBitrateCap(session);
