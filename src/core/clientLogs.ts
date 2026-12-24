@@ -1,4 +1,4 @@
-import { clientIdentity } from "../platform/device";
+import { clientIdentity, HOPPER_BASE } from "../platform/device";
 
 const ENABLED_KEY = "silo-webos-debug-logging";
 const LOGS_KEY = "silo-webos-debug-logs";
@@ -131,7 +131,7 @@ function createZip(filename: string, content: string) {
 export function exportClientLogs() {
   const entries = readEntries();
   if (!entries.length) return false;
-  const metadata = { type: "export_metadata", client: "Siros for webOS", platform: "webOS", app_version: clientIdentity.version, dev_build: clientIdentity.dev, build: clientIdentity.build, commit: clientIdentity.commit, exported_at: new Date().toISOString() };
+  const metadata = { type: "export_metadata", client: "Siros for webOS", platform: "webOS", app_version: clientIdentity.version, beta: clientIdentity.beta, based_on: HOPPER_BASE, build: clientIdentity.build, commit: clientIdentity.commit, exported_at: new Date().toISOString() };
   const lines = [JSON.stringify(metadata), ...entries.map(entry => JSON.stringify(entry))].join("\n") + "\n";
   const blob = createZip("debug-logs.jsonl", lines);
   const url = URL.createObjectURL(blob);

@@ -24,10 +24,10 @@ import { requestV2 } from "../api/silo";
 import { profileLaunchChoices, readProfileLaunchBehavior, writeProfileLaunchBehavior } from "../core/profileLaunch";
 import type { ProfileLaunchBehavior } from "../core/profileLaunch";
 import { HomeSectionsEditor } from "../components/HomeSectionsEditor";
-import { clientIdentity } from "../platform/device";
+import { clientIdentity, HOPPER_BASE } from "../platform/device";
 import { describeTv, getTvInfo } from "../platform/tvInfo";
 import { reportProblemUrl } from "../core/reportProblem";
-import { versionLabel } from "../core/appVersion";
+import { shortVersion, versionLabel } from "../core/appVersion";
 import { SettingsGlyph } from "../components/icons";
 import { isChildProfile } from "../api/diagnostics";
 import { clearClientLogs, exportClientLogs, getClientLogCount, getClientLogEntries, isDebugLoggingEnabled, setDebugLoggingEnabled } from "../core/clientLogs";
@@ -1728,6 +1728,7 @@ export function SettingsScreen({
         <section className="settings-group">
           <h3>About</h3>
           <div className="option-row settings-static"><span>App Version</span><strong>{versionLabel(clientIdentity)}</strong></div>
+          <div className="option-row settings-static"><span>Based on</span><strong>{HOPPER_BASE}</strong></div>
           <button data-tv-focusable="true" data-setting-key="acknowledgements" className="option-row settings-row" onClick={() => setShowAcknowledgements(true)}><span>Acknowledgements</span></button>
           <button data-tv-focusable="true" data-setting-key="privacy-policy" className="option-row settings-row" onClick={() => setQrLink(PRIVACY_LINK)}><span>Privacy Policy</span></button>
           <button data-tv-focusable="true" data-setting-key="source-code" className="option-row settings-row" onClick={() => setQrLink(SOURCE_LINK)}><span>Source Code</span></button>
@@ -1805,7 +1806,7 @@ export function SettingsScreen({
           <SettingsGlyph name="signout" />
           <span className="settings-category-text"><span>Sign Out</span></span>
         </button>
-        <small className="settings-version">Siros {clientIdentity.version}</small>
+        <small className="settings-version">Siros {shortVersion(clientIdentity)}</small>
       </nav>
 
       <section className="settings-pane" aria-label={categories.find(entry => entry.id === category)?.label} onFocus={event => setFocusedKey((event.target as HTMLElement).closest("[data-setting-key]")?.getAttribute("data-setting-key") ?? null)} onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setFocusedKey(null); }}>

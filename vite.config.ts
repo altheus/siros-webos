@@ -9,25 +9,19 @@ import { licensesText, readLicenses, unlistedPackages } from "./scripts/licenses
 import { flexGapFallback } from "./src/platform/flexGapFallback";
 
 /**
- * The version is semantic, MAJOR.MINOR.PATCH (#339). A release build gets it from the Release
- * workflow in HOPPER_VERSION, worked out from the merged pull requests' Release note lines; any
- * other build carries the latest full release on its history and is labelled a dev build
- * (src/platform/buildVersion.ts). package.json's version is a placeholder. Builds are told apart
- * by the build number, the count of commits on the branch being built, and the commit hash, with
- * "+" when the working tree has uncommitted changes. The build number is not part of the version.
- * Without git (a source archive) both are empty. Nothing here needs the network.
+ * Siros's version comes from package.json (src/platform/buildVersion.ts). Builds are told apart by the
+ * build number, the count of commits on the branch being built, and the commit hash, with "+" when the
+ * working tree has uncommitted changes. Without git (a source archive) both are empty. Nothing here
+ * needs the network.
  */
 function buildVersion() {
-  const packageVersion = JSON.parse(readFileSync(resolve(__dirname, "package.json"), "utf8")).version as string;
+  const { version, beta } = resolveBuildVersion(JSON.parse(readFileSync(resolve(__dirname, "package.json"), "utf8")).version);
   const git = (command: string) => execSync(`git ${command}`, { cwd: __dirname, stdio: ["ignore", "pipe", "ignore"] }).toString().trim();
-  let tags: string[] = [];
-  try { tags = git(`tag --merged HEAD --list "v*"`).split("\n"); } catch { /* no git */ }
-  const { version, dev } = resolveBuildVersion({ hopperVersion: process.env.HOPPER_VERSION, tags, packageVersion });
   try {
     const commit = git("rev-parse --short HEAD") + (git("status --porcelain") ? "+" : "");
-    return { version, dev, build: git("rev-list --count HEAD"), commit };
+    return { version, beta, build: git("rev-list --count HEAD"), commit };
   } catch {
-    return { version, dev, build: "", commit: "" };
+    return { version, beta, build: "", commit: "" };
   }
 }
 
@@ -37,7 +31,7 @@ export default defineConfig({
   define: {
     __APP_VERSION__: JSON.stringify(build.version),
     __APP_BUILD__: JSON.stringify(build.build),
-    __APP_DEV_BUILD__: JSON.stringify(build.dev),
+    __APP_BETA__: JSON.stringify(build.beta),
     __APP_COMMIT__: JSON.stringify(build.commit)
   },
   plugins: [

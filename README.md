@@ -157,7 +157,7 @@ Other TVs, including ones without root, haven't been tested.
 
 ## Install
 
-Download the `.ipk` from [Releases](https://github.com/altheus/siros-webos/releases) and install it with [webOS Dev Manager](https://github.com/webosbrew/dev-manager-desktop) or LG's `ares-install`. The TV has to be in Developer Mode or rooted. These are beta versions.
+Download the `.ipk` from [Releases](https://github.com/altheus/siros-webos/releases) and install it with [webOS Dev Manager](https://github.com/webosbrew/dev-manager-desktop) or LG's `ares-install`. The TV has to be in Developer Mode or rooted. These are beta versions, with Siros's own numbers from 0.1.0. Settings shows which Hopper they are based on.
 
 To build it yourself you need Node.js and LG's webOS CLI; [CONTRIBUTING.md](CONTRIBUTING.md) covers the setup.
 

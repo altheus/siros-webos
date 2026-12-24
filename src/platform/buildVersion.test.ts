@@ -1,24 +1,23 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { resolveBuildVersion } from "./buildVersion";
 
 describe("resolveBuildVersion", () => {
-  it("uses the release's version when the Release workflow gives one", () => {
-    expect(resolveBuildVersion({ hopperVersion: "1.3.0", tags: ["v1.2.670"], packageVersion: "0.0.0" })).toEqual({ version: "1.3.0", dev: false });
+  it("takes the version from package.json, and calls anything below 1.0.0 a beta", () => {
+    expect(resolveBuildVersion("0.1.0")).toEqual({ version: "0.1.0", beta: true });
+    expect(resolveBuildVersion("0.12.3")).toEqual({ version: "0.12.3", beta: true });
+    expect(resolveBuildVersion("1.0.0")).toEqual({ version: "1.0.0", beta: false });
+    expect(resolveBuildVersion("10.0.0")).toEqual({ version: "10.0.0", beta: false });
   });
 
-  it("refuses a release version that isn't MAJOR.MINOR.PATCH", () => {
-    expect(() => resolveBuildVersion({ hopperVersion: "1.3", tags: [], packageVersion: "0.0.0" })).toThrow();
-    expect(() => resolveBuildVersion({ hopperVersion: "v1.3.0", tags: [], packageVersion: "0.0.0" })).toThrow();
+  it("refuses a version webOS wouldn't take", () => {
+    for (const version of ["0.1", "v0.1.0", "0.1.0-beta.1", ""]) expect(() => resolveBuildVersion(version)).toThrow();
   });
 
-  it("gives any other build the highest full release on its history, as a dev build", () => {
-    const tags = ["v1.0.518", "v1.2.670", "v1.3.0", "v1.3.1-rc.1", "v1.10.0-rc.2", "v1.3.1", "nightly"];
-    expect(resolveBuildVersion({ tags, packageVersion: "0.0.0" })).toEqual({ version: "1.3.1", dev: true });
-    expect(resolveBuildVersion({ hopperVersion: "", tags: ["v1.2.670", "v1.10.0", "v1.9.0"], packageVersion: "0.0.0" })).toEqual({ version: "1.10.0", dev: true });
-  });
-
-  it("falls back to package.json's placeholder without tags", () => {
-    expect(resolveBuildVersion({ tags: [], packageVersion: "0.0.0" })).toEqual({ version: "0.0.0", dev: true });
-    expect(resolveBuildVersion({ tags: ["v1.3.0-rc.1"], packageVersion: "0.0.0" })).toEqual({ version: "0.0.0", dev: true });
+  it("has a real version in package.json, the same as in its lock file", () => {
+    const { version } = JSON.parse(readFileSync("package.json", "utf8"));
+    const lock = JSON.parse(readFileSync("package-lock.json", "utf8"));
+    expect(version).not.toBe("0.0.0");
+    expect([lock.version, lock.packages[""].version]).toEqual([version, version]);
   });
 });
