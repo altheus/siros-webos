@@ -16,10 +16,16 @@ import { dtsAudioDetail, dtsAudioReady, dtsDirectPlay, trueHdDirectPlay } from "
 import { soundOutput, soundOutputReady, type SoundbarCodec } from "../platform/soundOutput";
 import type { SubtitleTrackSignature } from "../core/autoSubtitle";
 
-export type AudioTrack = { index?: number; codec?: string; channels?: number; layout?: string; language?: string; title?: string; embedded_title?: string; default?: boolean };
+export type AudioTrack = { index?: number; codec?: string; channels?: number; layout?: string; language?: string; title?: string; embedded_title?: string; default?: boolean; /** The rest is only read for the Stats panel. */ profile?: string; bitrate?: number; sample_rate?: number; bit_depth?: number };
+/** The picture as Silo's probe found it in the file; only read for the Stats panel. Everything can be missing. */
+export type VideoTrack = {
+  codec?: string; profile?: string; level?: number; width?: number; height?: number; frame_rate?: string | number; bit_depth?: number; interlaced?: boolean;
+  pixel_format?: string; color_range?: string; color_primaries?: string; color_space?: string; color_transfer?: string; hdr10_plus?: boolean;
+  dv_profile?: number; dv_level?: number; dv_bl_compat_id?: number; dv_bl_present?: boolean; dv_el_present?: boolean; dv_rpu_present?: boolean; dv_enhancement_layer?: string;
+};
 export type SubtitleTrack = { index?: number; codec?: string; language?: string; title?: string; embedded_title?: string; forced?: boolean; hearing_impaired?: boolean; default?: boolean; external?: boolean; source?: string; file_name?: string };
 export type Chapter = { index: number; title?: string; start_seconds: number; end_seconds?: number; source?: string; thumbnail_url?: string; thumbnail_thumbhash?: string };
-export type FileVersion = { file_id: number; resolution?: string; codec_video?: string; codec_audio?: string; container?: string; edition_raw?: string; edition_key?: string; bitrate?: number; hdr?: boolean; file_size?: number; duration?: number; duration_seconds?: number; audio_tracks?: AudioTrack[]; subtitle_tracks?: SubtitleTrack[]; chapters?: Chapter[]; effective_audio_track_index?: number; effective_audio_language?: string; presentation_kind?: string; presentation_group_key?: string; presentation_part_index?: number; presentation_part_total?: number };
+export type FileVersion = { file_id: number; resolution?: string; codec_video?: string; codec_audio?: string; container?: string; edition_raw?: string; edition_key?: string; bitrate?: number; hdr?: boolean; file_size?: number; duration?: number; duration_seconds?: number; video_tracks?: VideoTrack[]; audio_tracks?: AudioTrack[]; subtitle_tracks?: SubtitleTrack[]; chapters?: Chapter[]; effective_audio_track_index?: number; effective_audio_language?: string; presentation_kind?: string; presentation_group_key?: string; presentation_part_index?: number; presentation_part_total?: number };
 /**
  * `effective_subtitle_*` is what the profile's settings and the series' remembered choice come to on this
  * TV (#422); a setting nobody has set is left out. `readAt` is Hopper's own: when the read was sent.

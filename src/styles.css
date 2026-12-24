@@ -1640,6 +1640,28 @@ textarea:hover:not(:focus) {
 }
 .player-sleep-chip svg { width: 26px; height: 26px; }
 
+/* The Stats button's panel: top left, small enough to watch around. Solid, not blurred, over the video. */
+.nerd-stats {
+  position: absolute;
+  z-index: 4;
+  top: 52px;
+  left: 96px;
+  margin: 0;
+  padding: 18px 26px;
+  border-radius: 20px;
+  background: rgba(0,0,0,.72);
+  color: #EDEDED;
+  font-size: 22px;
+  line-height: 30px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+.nerd-stats-group + .nerd-stats-group { margin-top: 12px; }
+.nerd-stats-group > div { display: flex; }
+.nerd-stats dt { flex: 0 0 132px; color: rgba(237,237,237,.66); }
+.nerd-stats dd { margin: 0; white-space: nowrap; }
+
 /* The scrubber: preview card above the puck, 4/5/7dp bar, clocks row. */
 .player-scrubber {
   margin-top: 0;
@@ -6695,6 +6717,7 @@ html[data-poster-size="large"] .wide-rail .media-card:focus { transform: scale(1
 /* The Watch Party lobby is a page of its own over the player. */
 .player-hdr .party-over-player { color: var(--foreground); }
 .player-hdr .player-title-text,
+.player-hdr .nerd-stats,
 .player-hdr .player-eyebrow,
 .player-hdr .player-delivered,
 .player-hdr .scrub-clocks,
