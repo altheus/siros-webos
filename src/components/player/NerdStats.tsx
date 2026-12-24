@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
 import { fromDeliveryNode, isDirectPlay, type AudioTrack, type FileVersion, type PlaybackPlan } from "../../api/playback";
-import { audioHandling, deliveredParts } from "../../core/deliveredFormat";
+import { audioHandling, deliveredParts, deliveryReasons } from "../../core/deliveredFormat";
 import { ArrivalRate, audioFormat, audioSamples, bitrateLabel, colourFormat, dolbyVisionLayers, dynamicRange, fileSizeLabel, pictureSize, StallCounter, stallsLabel, videoFormat } from "../../core/nerdStats";
 import { refreshSoundOutput, soundOutput } from "../../platform/soundOutput";
 import type { Session } from "../../types";
@@ -73,6 +73,10 @@ export function NerdStats({ shown, session, plan, file, audio, subtitles, videoR
   const track = file?.video_tracks?.[0];
   const recipe = plan.effective_recipe;
   const source = plan.source;
+  // Silo's reason, except where it only says that the file plays as it is, which Route already does.
+  const reason = plan.decision_reason ?? "";
+  const handling = reason === "client_dv7_to_dv81" ? "Plays as Dolby Vision Profile 8.1 · enhancement layer not used"
+    : /^(validated_original_playback|client_managed_dynamic_range)$/.test(reason) ? "" : deliveryReasons(plan)[0] ?? "";
   // The file's own details, whichever way it is sent; what a conversion makes of it has a row of its own.
   const groups: Array<Array<[string, string]>> = [
     [
@@ -90,9 +94,9 @@ export function NerdStats({ shown, session, plan, file, audio, subtitles, videoR
     ],
     [
       ["File", [(file?.container || plan.stream.container)?.toUpperCase(), fileSizeLabel(file?.file_size), filmKbps ? `${bitrateLabel(filmKbps)} average` : ""].filter(Boolean).join(" · ")],
-      ["Route", [direct ? "Direct play" : "Converted", fromDeliveryNode(session, plan) ? "delivery node" : "main server"].join(" · ")],
+      ["Route", [direct ? "Direct play, file untouched" : "Converted by Silo", fromDeliveryNode(session, plan) ? "delivery node" : "main server"].join(" · ")],
       ["Sent", direct ? "" : [pictureSize(recipe?.width, recipe?.height, recipe?.frame_rate), video.replace(/^\S+ · /, ""), sentAudio, bitrateLabel(recipe?.bitrate_kbps)].filter(Boolean).join(" · ")],
-      ["Plan", plan.decision_reason ?? ""]
+      ["On the TV", handling]
     ],
     [
       ["Buffer", live?.ahead == null ? "Not reported" : `${live.ahead.toFixed(1)} s ahead`],
