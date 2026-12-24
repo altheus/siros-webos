@@ -17,13 +17,13 @@ export function CastRow({ session, item, seriesId }: { session: Session; item: S
   const [cast, setCast] = useState<DetailPerson[] | null>(null);
   useEffect(() => {
     let alive = true;
-    // Without an answer Info simply has no cast; the next time it opens asks again.
+    // Without an answer Info shows no cast; the next time it opens asks again.
     loadPlayerTitle(session, item, seriesId).then(title => { if (alive) setCast(title.cast.slice(0, MAX_PEOPLE)); }).catch(() => { if (alive) setCast([]); });
     return () => { alive = false; };
   }, [session, item, seriesId]);
-  // While it is read the row keeps its place, so the text above doesn't jump when it arrives.
-  if (!cast) return <div className="player-cast" />;
-  if (!cast.length) return null;
+  // The row keeps its place, empty, while it is read and when there is no cast or the read failed:
+  // Info sits on the bottom of the screen, so the text above would drop when the space went.
+  if (!cast?.length) return <div className="player-cast" />;
   return (
     <div className="player-cast">
       <div className="player-info-heading">Cast</div>
