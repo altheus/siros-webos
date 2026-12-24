@@ -127,6 +127,7 @@ h1 {
 }
 
 h2, h3 { font-family: var(--font-display); font-weight: calc(600 + var(--font-weight-boost)); }
+strong, b { font-weight: calc(600 + var(--font-weight-boost)); }
 
 .login-shell {
   min-height: 100vh;
@@ -220,7 +221,7 @@ textarea:hover:not(:focus) {
   padding: 14px 24px;
   background: var(--primary);
   color: var(--primary-foreground);
-  font-weight: var(--font-weight-bold-ui);
+  font-weight: calc(600 + var(--font-weight-boost));
   cursor: pointer;
   transition: transform .22s ease-out, box-shadow .22s ease-out;
 }
@@ -4571,7 +4572,7 @@ body {
   margin-right: .35em;
 }
 .hero-rating-score {
-  font-weight: calc(700 + var(--font-weight-boost));
+  font-weight: calc(500 + var(--font-weight-boost));
   font-variant-numeric: tabular-nums;
 }
 
@@ -4833,8 +4834,8 @@ body {
   font-size: 1.25rem;
 }
 
-.detail-facts-row span { color: var(--muted-foreground); }
-.detail-facts-row strong { font-weight: calc(500 + var(--font-weight-boost)); }
+.detail-facts-row span { color: var(--muted-foreground); font-weight: calc(700 + var(--font-weight-boost)); letter-spacing: .071em; text-transform: uppercase; }
+.detail-facts-row strong { font-weight: calc(400 + var(--font-weight-boost)); }
 
 .person-screen { display: block; height: 100vh; overflow-y: auto; }
 
