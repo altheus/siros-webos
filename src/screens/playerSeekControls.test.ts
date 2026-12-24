@@ -105,3 +105,42 @@ describe("what ends a seek along the bar", () => {
     expect(scanning()).toBe(false);
   });
 });
+
+describe("a seek held with the controls hidden", () => {
+  const chrome = () => host.querySelector<HTMLElement>(".player-chrome")!;
+  async function hold() {
+    await open();
+    await act(async () => { video().dispatchEvent(new Event("playing")); });
+    await act(async () => { host.querySelector<HTMLElement>("[aria-label^='Playback'].transport-button")!.focus(); });
+    // Any key arms the auto-hide.
+    await press("keydown", "Shift");
+    await wait(20_000);
+    expect(controlsUp()).toBe(false);
+    await press("keydown", "ArrowRight");
+    await wait(1000);
+  }
+
+  it("shows the player's own timeline alone, and hides it again on release", async () => {
+    await hold();
+    const focused = document.activeElement;
+    expect(controlsUp()).toBe(true);
+    expect(chrome().dataset.timelineOnly).toBe("true");
+    expect(scanning()).toBe(true);
+    await press("keyup", "ArrowRight");
+    expect(controlsUp()).toBe(false);
+    expect(scanning()).toBe(false);
+    // Still marked as it fades out, so the title and buttons don't flash in.
+    expect(chrome().dataset.timelineOnly).toBe("true");
+    expect(document.activeElement).toBe(focused);
+    await press("keydown", "ArrowUp");
+    expect(controlsUp()).toBe(true);
+    expect(chrome().dataset.timelineOnly).toBeUndefined();
+  });
+
+  it("is cancelled by Back, leaving the controls hidden", async () => {
+    await hold();
+    await press("keydown", "Escape");
+    expect(controlsUp()).toBe(false);
+    expect(scanning()).toBe(false);
+  });
+});
