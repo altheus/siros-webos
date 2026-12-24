@@ -16,7 +16,7 @@ import { GearIcon, MoreIcon, PlayIcon, RestartIcon, WatchlistIcon, TranslateIcon
 import { MediaRail } from "../components/MediaRail";
 import { HeroFacts } from "../components/HeroFacts";
 import { childFacts, childsApp } from "../core/childProfile";
-import { seriesEpisodeFacts, titleFacts, titleRatings } from "../core/heroMetadata";
+import { seriesEpisodeFacts, titleFacts } from "../core/heroMetadata";
 import { ExpandableOverview } from "../components/ExpandableOverview";
 import { anchorOf, combinedOverview, episodeCount, rangeSuffix } from "../core/episodeRange";
 import { claimAutoTranslation, hasMachineTranslatedOverview, releaseAutoTranslation, runDescriptionTranslation } from "../core/descriptionTranslation";
@@ -499,7 +499,7 @@ export function SeriesScreen({ session, series, initialEpisode, onPlayEpisode, o
   // an episode has focus, as on Android TV: this is the only place that shows it.
   const started = useMemo(() => seriesStarted(allEpisodes), [allEpisodes]);
   const factsEpisode = focusedEpisode ?? (started ? target : undefined);
-  const heroFacts = child ? childFacts(factsEpisode ?? show, seasonCount) : factsEpisode ? seriesEpisodeFacts(factsEpisode, titleRatings(show)) : titleFacts(show, seasonCount);
+  const heroFacts = child ? childFacts(factsEpisode ?? show, seasonCount) : factsEpisode ? seriesEpisodeFacts(factsEpisode) : titleFacts(show, seasonCount);
   const heroBackdrop = backdropUrl(session, show);
   // What this page shows, for the player to show while an episode starts (#445).
   useStartArt(show.Id, { backdrop: show.BackdropUrl ? heroBackdrop : "", logo: logoFailed ? "" : logo, hash: show.BackdropThumbhash });

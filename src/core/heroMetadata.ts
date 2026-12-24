@@ -113,9 +113,10 @@ export function titleFacts(item: SiloItem, seasonCount?: number, nameType = fals
 /**
  * The Series page with an episode focused (Android's seriesEpisodeFactsLine and
  * seriesEpisodeSourceTokens): the episode's air date and runtime, how many episodes a
- * multi-episode file plays, the show's ratings, then its season and episode.
+ * multi-episode file plays, its own ratings (none when it has none: the show's would read as its
+ * score, #512, silo-android #1363), then its season and episode. The season's episode list sends them.
  */
-export function seriesEpisodeFacts(episode: SiloItem, showRatings: DisplayRating[]): HeroFacts {
+export function seriesEpisodeFacts(episode: SiloItem): HeroFacts {
   const facts = [abbreviatedDate(episode.AirDate ?? episode.ReleaseDate), runtimeText(episode.RuntimeMinutes)].filter(Boolean);
   const count = episodeCount(episode);
   if (count && count > 1) facts.push(`${count} episodes`);
@@ -126,5 +127,5 @@ export function seriesEpisodeFacts(episode: SiloItem, showRatings: DisplayRating
     labelsByAirDate(episode.EpisodeLabels) && calendarDay(episode.AirDate) ? ""
       : end != null ? `Episodes ${episode.IndexNumber}–${end}` : episodeNumber(episode)
   ].filter(Boolean);
-  return { facts, ratings: showRatings, sources, keepSources: true };
+  return { facts, ratings: titleRatings(episode), sources, keepSources: true };
 }
