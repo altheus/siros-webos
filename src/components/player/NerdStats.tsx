@@ -3,7 +3,6 @@ import { fromDeliveryNode, isDirectPlay, type AudioTrack, type FileVersion, type
 import { audioHandling, deliveredParts, deliveryReasons } from "../../core/deliveredFormat";
 import { ArrivalRate, audioFormat, audioSamples, bitrateLabel, colourFormat, dolbyVisionLayers, dynamicRange, fileSizeLabel, pictureSize, StallCounter, stallsLabel, videoFormat } from "../../core/nerdStats";
 import { refreshSoundOutput, soundOutput } from "../../platform/soundOutput";
-import type { Session } from "../../types";
 
 /** Where the buffer at the playhead ends, on the video's clock; null when nothing there is buffered. */
 function bufferEnd(video: HTMLVideoElement): number | null {
@@ -18,7 +17,7 @@ function bufferEnd(video: HTMLVideoElement): number | null {
  * no focus and asks the server for nothing. Stalls are counted from the start of the title, open or not;
  * everything else is read once a second, and only while the panel shows.
  */
-export function NerdStats({ shown, session, plan, file, audio, subtitles, videoRef }: { shown: boolean; session: Session; plan: PlaybackPlan | undefined; file: FileVersion | undefined; audio: AudioTrack | undefined; subtitles: string; videoRef: RefObject<HTMLVideoElement | null> }) {
+export function NerdStats({ shown, plan, file, audio, subtitles, videoRef }: { shown: boolean; plan: PlaybackPlan | undefined; file: FileVersion | undefined; audio: AudioTrack | undefined; subtitles: string; videoRef: RefObject<HTMLVideoElement | null> }) {
   const stalls = useRef(new StallCounter()).current;
   const arrival = useRef(new ArrivalRate()).current;
   const [live, setLive] = useState<{ ahead: number | null; kbps: number | null; stalls: string; dropped?: number; sound: string }>();
