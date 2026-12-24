@@ -2728,7 +2728,10 @@ textarea:hover:not(:focus) {
 .home-rails .rail-track {
   padding-top: 56px;
   padding-bottom: 40px;
-  margin: -30px -24px -24px;
+  /* Out to both edges of the screen, where the cards run off it. */
+  margin: -30px calc(var(--page-inset) * -1) -24px;
+  padding-right: var(--page-inset);
+  padding-left: var(--page-inset);
   gap: clamp(26px, 2.084vw, 40px);
   grid-auto-columns: clamp(117px, 9.167vw, 176px);
 }
