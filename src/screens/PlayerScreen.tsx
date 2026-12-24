@@ -2835,6 +2835,12 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
           else leaveWhenHidden.current();
           return;
         }
+        // The Stop key leaves, from the Up Next card or the page a film ends on.
+        if (lgMediaKey(event) === "stop") {
+          event.preventDefault(); event.stopPropagation();
+          if (!event.repeat) leaveWhenHidden.current();
+          return;
+        }
         if (["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(event.key)) {
           event.preventDefault(); event.stopPropagation();
           if (event.repeat) return;

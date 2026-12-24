@@ -30,26 +30,65 @@ const sent = () => vi.mocked(service.sendControlMessage).mock.calls.map(call => 
 const lastState = () => sent().filter(message => message.type === "state").pop()!.state!;
 const playingFlag = () => vi.mocked(service.updateControlService).mock.calls.pop()![0].txt!.find(entry => entry.startsWith("playing="));
 let receive: (message: unknown) => void;
+let connect: () => void;
+let close: () => void;
+const start = () => startRemoteControl({ getSession: () => session, profile: { id: "p", name: "Alex" }, onLaunch: async () => undefined, onBorrowedExpired: () => undefined, onNotice: () => undefined });
 
 beforeEach(async () => {
   localStorage.clear();
   vi.clearAllMocks();
   over = false;
   allowPhone("phone", "Phone");
-  startRemoteControl({ getSession: () => session, profile: { id: "p", name: "Alex" }, onLaunch: async () => undefined, onBorrowedExpired: () => undefined, onNotice: () => undefined });
+  start();
   await vi.waitFor(() => expect(service.startControlService).toHaveBeenCalled());
   await Promise.resolve();
   const onEvent = vi.mocked(service.subscribeControlEvents).mock.calls[0][0];
   receive = message => onEvent({ type: "message", id: "c1", message } as never);
   unregister = registerRemotePlayer("m1", { snapshot: () => snapshot, command, finished: () => over }, session);
-  onEvent({ type: "connected", id: "c1" } as never);
-  receive({ type: "hello", v: 2, hello: { role: "phone", deviceName: "Phone", deviceId: "phone", serverId: serverIdOf(session.serverUrl), supportedVersions: [2], features: ["replace_confirmation"] } });
+  close = () => onEvent({ type: "closed", id: "c1" } as never);
+  connect = () => {
+    onEvent({ type: "connected", id: "c1" } as never);
+    receive({ type: "hello", v: 2, hello: { role: "phone", deviceName: "Phone", deviceId: "phone", serverId: serverIdOf(session.serverUrl), supportedVersions: [2], features: ["replace_confirmation"] } });
+  };
+  connect();
 });
 afterEach(() => { unregister(); stopRemoteControl(); });
 
 const film = () => { over = true; remoteStateChanged(); };
 const control = (name: string) => receive({ type: "control", v: 2, control: { name } });
 const offer = () => receive({ type: "handoff_offer", v: 2, handoffOffer: { requestId: "r1", serverId: serverIdOf(session.serverUrl), serverURL: session.serverUrl, profileId: "other" } });
+
+describe("a film that ends around a connection (#497)", () => {
+  it("finishes a launch whose film ended with no phone listening", async () => {
+    receive({ type: "handoff_offer", v: 2, handoffOffer: { requestId: "r1", serverId: serverIdOf(session.serverUrl), serverURL: session.serverUrl, profileId: "p" } });
+    unregister();
+    receive({ type: "launch", v: 2, launch: { serverId: serverIdOf(session.serverUrl), playback: { contentId: "m2", startFromBeginning: false } } });
+    expect(lastState().contentId).toBe("m2");
+    close();
+    unregister = registerRemotePlayer("m2", { snapshot: () => snapshot, command, finished: () => over }, session);
+    film();
+    vi.mocked(service.sendControlMessage).mockClear();
+    connect();
+    expect(lastState().contentId).toBeNull();
+  });
+
+  it("advertises a film that ended while the service was starting", async () => {
+    unregister();
+    stopRemoteControl();
+    vi.clearAllMocks();
+    let started: (port: number) => void = () => undefined;
+    vi.mocked(service.startControlService).mockImplementationOnce(() => new Promise(resolve => { started = resolve; }));
+    unregister = registerRemotePlayer("m1", { snapshot: () => snapshot, command, finished: () => over }, session);
+    start();
+    await vi.waitFor(() => expect(service.startControlService).toHaveBeenCalled());
+    expect(vi.mocked(service.startControlService).mock.calls[0][0].txt).toContain("playing=1");
+    film();
+    expect(service.updateControlService).not.toHaveBeenCalled();
+    started(1);
+    await vi.waitFor(() => expect(service.updateControlService).toHaveBeenCalled());
+    expect(playingFlag()).toBe("playing=0");
+  });
+});
 
 describe("a film that has ended with its page still up (#497)", () => {
   it("is reported while it plays, and as nothing playing once it has ended", () => {
@@ -66,15 +105,6 @@ describe("a film that has ended with its page still up (#497)", () => {
     expect(command).not.toHaveBeenCalled();
     control("stop");
     expect(command).toHaveBeenCalledWith(expect.objectContaining({ name: "stop" }));
-  });
-
-  it("doesn't send the film again when Stop closes the page", () => {
-    film();
-    vi.mocked(service.sendControlMessage).mockClear();
-    // Leaving clears the player's finished flag before it unmounts.
-    command.mockImplementationOnce(() => { over = false; return { ok: true as const }; });
-    control("stop");
-    expect(sent().filter(message => message.type === "state")).toEqual([]);
   });
 
   it("asks no other profile to confirm replacing it", () => {

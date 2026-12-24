@@ -195,13 +195,14 @@ function launchPending(state: Running) {
 
 /** Sends the state to the phones: every tick while a title plays, once on a change otherwise. */
 function publishState(state: Running) {
+  // A launch is done when a player opened for it, not when the same title was already playing. A
+  // film that has ended since (#497), or with no phone listening, still counts.
+  if (state.launch && player && player.contentId === state.launch.contentId && player.at >= state.launch.at) state.launch = null;
   if (!state.receiver.authorizedCount()) return;
-  const player = nowPlaying();
-  if (player) {
-    // A launch is done when a player opened for it, not when the same title was already playing.
-    if (state.launch && player.contentId === state.launch.contentId && player.at >= state.launch.at) state.launch = null;
+  const shown = nowPlaying();
+  if (shown) {
     state.lastIdle = "";
-    state.receiver.setState(envelope("state", "state", stateBody(player.adapter.snapshot())));
+    state.receiver.setState(envelope("state", "state", stateBody(shown.adapter.snapshot())));
     return;
   }
   const pending = launchPending(state) ? state.launch!.contentId : "";
@@ -224,16 +225,12 @@ function applyCommand(state: Running, id: string, command: ControlCommand) {
     if (command.name !== "stop") send(id, errorMessage("player_not_ready", "Nothing is playing on the TV."));
     return;
   }
-  const finished = player.adapter.finished?.() === true;
-  if (command.name !== "stop" && finished) {
+  if (command.name !== "stop" && player.adapter.finished?.()) {
     send(id, errorMessage("player_not_ready", "Nothing is playing on the TV."));
     return;
   }
   const result = player.adapter.command(command);
   if (!result.ok) send(id, errorMessage(result.code, result.message));
-  // Stop on a finished film clears its flag before the player has gone, and the film would be
-  // sent as loaded again (#497). The phones already have the idle state.
-  if (finished) return;
   state.lastIdle = "";
   publishState(state);
 }
@@ -362,14 +359,18 @@ export function startRemoteControl(options: RemoteControlOptions): () => void {
     state.receiver.configure(state.config);
     state.unsubscribe = subscribeControlEvents(event => onEvent(state, event));
     try {
+      const advertised = txt(state);
       await startControlService({
         hello: tvHello(state.identity),
         instance: `Hopper-${state.identity.deviceId.replace(/[^a-z0-9]/gi, "").slice(0, 8)}`,
         id: state.identity.deviceId,
-        txt: txt(state)
+        txt: advertised
       });
       if (running !== state) return;
       state.started = true;
+      // A player that opened, or a film that ended, while the service was starting (#497).
+      const current = txt(state);
+      if (current.join() !== advertised.join()) void updateControlService({ txt: current });
       updateTicking(state);
     } catch (reason) {
       console.warn("[Hopper] remote control did not start", reason);

@@ -83,6 +83,12 @@ describe("onDeckReturn", () => {
     expect(onDeckReturn(left, film("f2")).back).toEqual({ name: "details", item: film("f2"), back: boxSet });
   });
 
+  it("goes back to the chain's starting page when the pick is that film, not a copy over it (#497)", () => {
+    const start: Page = { name: "details", item: film("f2"), back: main };
+    const left = { item: film("f1"), back: { name: "details", item: film("f1"), chainStart: start } as Page };
+    expect(onDeckReturn(left, film("f2")).back).toBe(start);
+  });
+
   it("keeps nothing for an unrelated title", () => {
     const left = { item: ep("e1"), back: main, returnTo: { series, selectedEpisode: ep("e1"), back: main } };
     expect(onDeckReturn(left, ep("x1", "other"))).toEqual({});

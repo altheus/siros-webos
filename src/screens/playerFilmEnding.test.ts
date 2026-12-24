@@ -81,6 +81,22 @@ describe("the phone remote and the page after a film (#497)", () => {
     expect(remoteStateChanged).toHaveBeenCalled();
     await act(async () => { remote.command({ name: "stop" }); });
     expect(onEnded).toHaveBeenCalledTimes(1);
+    // This player stays mounted, as it does for the moment before the app has left it.
+    expect(remote.finished?.()).toBe(true);
+  });
+
+  it("stays over after the five-minute exit", async () => {
+    const remote = vi.mocked(registerRemotePlayer).mock.calls.slice(-1)[0][1];
+    await idle(ENDED_PAGE_IDLE_MS + 1000);
+    expect(onEnded).toHaveBeenCalledTimes(1);
+    expect(remote.finished?.()).toBe(true);
+  });
+});
+
+describe("the Stop key on the page after a film (#497)", () => {
+  it("leaves", async () => {
+    await press("MediaStop", 413);
+    expect(onEnded).toHaveBeenCalledTimes(1);
   });
 });
 

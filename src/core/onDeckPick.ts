@@ -50,6 +50,8 @@ export function onDeckReturn<P extends Page, C>(
   if (left.item.Type !== "Movie" || pick.Type !== "Movie" || !left.back) return {};
   const page: Page = left.back;
   if (page.name !== "details" || page.item?.Id !== left.item.Id) return { back: left.back };
+  // The film the More Like This chain started from: its own page, not a second copy over it.
+  if ((page.chainStart as Page | undefined)?.item?.Id === pick.Id) return { back: page.chainStart as P };
   // Not the first film's card or cast place: this is another film's page.
   return page.back || page.chainStart ? { back: { name: "details", item: pick, back: page.back, chainStart: page.chainStart } as Page as P } : {};
 }

@@ -99,6 +99,14 @@ describe("Back on the Up Next card (#428)", () => {
     expect(onPlayNext).not.toHaveBeenCalled();
   });
 
+  it.each([["while it plays", false], ["after the end", true]])("leaves at the Stop key %s (#497)", async (_name, ended) => {
+    await show();
+    if (ended) await end(); else await openWhilePlaying();
+    await act(async () => { (document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent("keydown", { key: "MediaStop", bubbles: true, cancelable: true })); });
+    expect(onBack).toHaveBeenCalledTimes(1);
+    expect(onPlayNext).not.toHaveBeenCalled();
+  });
+
   it("ignores the release of an OK pressed before the card came up", async () => {
     await show();
     const ok = (type: "keydown" | "keyup") => act(async () => { document.body.dispatchEvent(new KeyboardEvent(type, { key: "Enter", bubbles: true, cancelable: true })); });
