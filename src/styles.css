@@ -2083,7 +2083,7 @@ textarea:hover:not(:focus) {
 .player-options[data-place="pictures"] .player-hud-card { left: 96px; width: auto; padding: 40px 44px 36px; }
 .player-options[data-place="stats"] .player-hud-readonly strong { white-space: normal; text-align: right; word-break: break-word; }
 /* Info is read, so it gets the top of the screen and the controls give way. */
-.player-options[data-place="info"] .player-hud-card { top: 60px; right: 0; bottom: auto; left: 0; width: 860px; max-height: 960px; margin: 0 auto; padding: 28px 28px 24px; border-radius: 24px; }
+.player-options[data-place="info"] .player-hud-card { top: 60px; right: 0; bottom: auto; left: 0; width: 1120px; max-height: 960px; margin: 0 auto; padding: 40px 44px 36px; }
 .player-chrome[data-menu="info"] .player-scrim, .player-chrome[data-menu="info"] .player-overlay-block { opacity: 0; }
 /* A picker takes its menu's place. The menu stays, unseen, because focus goes back to its row. */
 .player-options[data-picking] .player-hud-card { opacity: 0; }
@@ -2127,24 +2127,8 @@ textarea:hover:not(:focus) {
 .player-cast .detail-cast-card:focus .detail-cast-photo { box-shadow: 0 0 0 4px #EDEDED; }
 .player-cast .detail-cast-card:focus small { color: rgba(237,237,237,.86); }
 
-/* Info's text is as small as still reads from a sofa, smaller than the menus': it covers the film. */
-.player-options[data-place="info"] .player-hud-eyebrow { margin-bottom: 8px; font-size: 16px; line-height: 22px; }
-.player-options[data-place="info"] .player-hud-columns { gap: 32px; }
-.player-options[data-place="info"] .player-hud-columns h2 { margin: 4px 20px 8px; font-size: 28px; line-height: 34px; }
-.player-options[data-place="info"] .player-hud-columns p { margin: 6px 20px; font-size: 18px; }
-.player-options[data-place="info"] .player-hud-episode { margin-top: 10px; font-size: 16px; }
-.player-options[data-place="info"] .player-hud-chip { margin: 10px 20px; padding: 5px 14px; font-size: 16px; }
-.player-options[data-place="info"] .player-hud-readonly { min-height: 38px; }
-.player-options[data-place="info"] .player-hud-readonly span, .player-options[data-place="info"] .player-hud-readonly strong { font-size: 18px; }
-.player-options[data-place="info"] .player-cast { margin-top: 22px; }
-.player-options[data-place="info"] .player-cast-track { gap: 14px; padding: 10px 20px 4px; }
-.player-options[data-place="info"] .detail-cast-card { width: 142px; }
-.player-options[data-place="info"] .detail-cast-photo { width: 92px; height: 92px; margin-bottom: 10px; font-size: 32px; }
-.player-options[data-place="info"] .detail-cast-card strong { font-size: 17px; line-height: 22px; }
-.player-options[data-place="info"] .detail-cast-card small { font-size: 16px; line-height: 20px; }
-
 /* Info: what the file had where Silo changed it, under the rows for what it sends (#447). */
-.player-options[data-place="info"] .player-hud-columns .player-delivered-from { margin: -4px 20px 8px; text-align: right; font-size: 16px; line-height: 20px; }
+.player-hud-columns .player-delivered-from { margin: -8px 20px 14px; text-align: right; font-size: 22.36px; line-height: 28px; }
 /* Stats: why the title plays this way (#447). */
 .player-delivery-why { margin: 20px 20px 0; padding-top: 20px; border-top: 2px solid rgba(255,255,255,.08); }
 .player-hud-columns .player-delivery-why p { margin: 0 0 10px; color: rgba(237,237,237,.75); line-height: 32px; }
@@ -6197,12 +6181,12 @@ html[data-poster-size="large"] .wide-rail .media-card:focus { transform: scale(1
 
 /*
  * Poster badges (#175). Sizes follow the official apps' proportions (Android OverlayPresets, at
- * the 185-unit reference card), in rem so the profile's text size reaches them, with text never
- * under 1.25rem (20 px) at the default size. Static: no transitions, so no compositor layers.
+ * the 185-unit reference card), in rem so the profile's text size reaches them. Text is .875rem
+ * (14 px) at the default size, the least that still reads from a sofa: they cover the artwork. Static: no transitions, so no compositor layers.
  */
 .card-badges {
   --badge-size: 1;
-  --u: calc(0.125rem * var(--badge-size));
+  --u: calc(0.0875rem * var(--badge-size));
   position: absolute;
   inset: 0;
   z-index: 2;
@@ -6229,7 +6213,7 @@ html[data-poster-size="large"] .wide-rail .media-card:focus { transform: scale(1
   padding: calc(var(--u) * 2) calc(var(--u) * 8);
   border: 1px solid rgba(255, 255, 255, .15);
   border-radius: 999px;
-  font-size: max(1.25rem, calc(var(--u) * 10));
+  font-size: max(.875rem, calc(var(--u) * 10));
   font-weight: calc(600 + var(--font-weight-boost));
   line-height: 1.15;
   letter-spacing: .025em;
@@ -6255,7 +6239,7 @@ html[data-poster-size="large"] .wide-rail .media-card:focus { transform: scale(1
   padding: 0 calc(var(--u) * 4);
   border: 0;
   border-radius: calc(var(--u) * 8);
-  font-size: max(1.25rem, calc(var(--u) * 9));
+  font-size: max(.875rem, calc(var(--u) * 9));
   letter-spacing: .1em;
   text-shadow: 0 1px 2px rgba(0, 0, 0, .85);
 }
@@ -6276,7 +6260,7 @@ html[data-poster-size="large"] .wide-rail .media-card:focus { transform: scale(1
   border: 0;
   border-left: calc(var(--u) * 2) solid transparent;
   border-radius: calc(var(--u) * 8);
-  font-size: max(1.25rem, calc(var(--u) * 9));
+  font-size: max(.875rem, calc(var(--u) * 9));
   font-weight: calc(700 + var(--font-weight-boost));
   letter-spacing: .1em;
 }
