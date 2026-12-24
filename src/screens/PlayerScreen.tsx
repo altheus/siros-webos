@@ -1072,8 +1072,18 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     setScrubPreview(null);
   }, [stopAutoSeek]);
 
+  const stopCleanSeek = useCallback(() => {
+    if (cleanSeekLoop.current) window.clearInterval(cleanSeekLoop.current);
+    if (cleanSeekRamp.current) window.clearTimeout(cleanSeekRamp.current);
+    if (cleanSeekHold.current) window.clearTimeout(cleanSeekHold.current);
+    cleanSeekLoop.current = cleanSeekRamp.current = cleanSeekHold.current = undefined;
+    pendingCleanPress.current = null;
+    setCleanSeek(null);
+  }, []);
+
   const commitApproachingEnd = useCallback((videoEnded: boolean) => {
     cancelScrub();
+    stopCleanSeek();
     upNextHandled.current = true;
     upNextPendingEnd.current = null;
     const threshold = localPassOutThreshold();
@@ -1087,7 +1097,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     setUpNextCard({ videoEnded });
     setUpNextCountdown(initial == null ? null : { seconds: initial, total: Math.max(initial, 1) });
     setHud(false);
-  }, [autoPlayNext, nextUpEnabled, cancelScrub]);
+  }, [autoPlayNext, nextUpEnabled, cancelScrub, stopCleanSeek]);
 
   const onApproachingEnd = useCallback((videoEnded: boolean) => {
     reachedEnd.current = true;
@@ -1113,11 +1123,11 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
       playBookPart.current(current.index + 1);
       return;
     }
-    // A seek along the bar still running has nowhere left to go, and the controls it held up go too.
-    if (ui.current.autoSeekRate !== 0) {
-      cancelScrub();
-      setHud(false);
-    }
+    // A seek still running has nowhere left to go, and the controls it held up go too. A held
+    // arrow that has not started one yet is dropped with it.
+    if (ui.current.autoSeekRate !== 0 || ui.current.cleanSeek) setHud(false);
+    cancelScrub();
+    stopCleanSeek();
     if (shuffle || (nextUpEnabled && resolveNextEpisode && item.Type === "Episode")) {
       onApproachingEnd(true);
       return;
@@ -1126,7 +1136,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     const stopped = closePlayback(false);
     const leave = () => onEnded?.({ stopped });
     if (!filmEndingRef.current.filmEnded(stopped, leave)) leave();
-  }, [resolveNextEpisode, item.Type, onApproachingEnd, closePlayback, onEnded, nextUpEnabled, cancelScrub]);
+  }, [resolveNextEpisode, item.Type, onApproachingEnd, closePlayback, onEnded, nextUpEnabled, cancelScrub, stopCleanSeek]);
 
   const keepWatching = useCallback(() => {
     upNextHandled.current = true;
@@ -1558,7 +1568,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     audioLanguage: () => currentAudioTrack(playingFile?.audio_tracks ?? [], Number(stateRef.current?.plan.selected_tracks.audio?.id.match(/audio:(\d+)$/)?.[1]), playingFile?.effective_audio_track_index)?.language,
     profileLanguage: () => detail ? profileSubtitleLanguage(session, detail) : null,
     delayMs: () => subtitleDelayRef.current
-  }, plan, hud && cueAppearance?.position !== "top");
+  }, plan, (hud || cleanSeek != null) && cueAppearance?.position !== "top");
 
   /** Seek the negotiated stream to a source-timeline position (re-anchors when the server demands it). */
   /** `onFailed`: the server refused a re-anchoring seek, so the video stayed where it was. */
@@ -1728,15 +1738,21 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     void replan("quality_change", offer.label, tracks?.audio, tracks?.subtitle).then(changed => { if (!changed) setQualityOfferDismissed(false); });
   }
 
-  /** A seek the viewer asked for: in a party, a request to the room; otherwise done here. */
+  /**
+   * A seek the viewer asked for: in a party, a request to the room; otherwise done here. It ends any
+   * scan still running, which would take a later OK or release back to where it had got to. The
+   * automatic skips call seekToPosition, so they leave a viewer's scan alone.
+   */
   const userSeek = useCallback((target: number, onFailed?: () => void, intent: "seek" | "skip-intro" | "skip-recap" = "seek") => {
+    cancelScrub();
+    stopCleanSeek();
     const binding = partyPlayback.binding.current;
     if (partyRef.current) {
       binding?.requestSeek(target, intent);
       return;
     }
     seekToPosition(target, onFailed);
-  }, [seekToPosition]);
+  }, [seekToPosition, cancelScrub, stopCleanSeek]);
 
   const commitScrub = useCallback(() => {
     const target = ui.current.scrubPreview;
@@ -1764,15 +1780,6 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
       setScrubPreview(preview);
     }, TICK_MS);
   }
-
-  const stopCleanSeek = useCallback(() => {
-    if (cleanSeekLoop.current) window.clearInterval(cleanSeekLoop.current);
-    if (cleanSeekRamp.current) window.clearTimeout(cleanSeekRamp.current);
-    if (cleanSeekHold.current) window.clearTimeout(cleanSeekHold.current);
-    cleanSeekLoop.current = cleanSeekRamp.current = cleanSeekHold.current = undefined;
-    pendingCleanPress.current = null;
-    setCleanSeek(null);
-  }, []);
 
   /** Begin the hidden-controls hold session at 1x, ramping 1 -> 2 -> 4 -> 8 on a 1.2s beat. */
   function beginCleanSeek(direction: number) {
@@ -1815,6 +1822,8 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
   /** A quick skip: seek by the interval and surface the delta chip for 1.2s. */
   const performRelativeSeek = useCallback((deltaSeconds: number, reveal: boolean) => {
     noteViewerActivity();
+    cancelScrub();
+    stopCleanSeek();
     // In a party a skip builds on the last skip the room hasn't answered yet, not on the old position.
     const binding = partyRef.current ? partyPlayback.binding.current : null;
     const origin = binding ? binding.relativeSeekOrigin(sourcePosition()) : sourcePosition();
@@ -1830,7 +1839,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     // skips again (Android TV: TvIdleOverlayFocusTarget.Scrubber). Without it the next press
     // moved along the buttons instead.
     if (reveal) revealHud(ui.current.hud ? undefined : "scrubber");
-  }, [revealHud, seekToPosition]);
+  }, [revealHud, seekToPosition, cancelScrub, stopCleanSeek]);
 
   // A pill's countdown creeps only while playback runs; a pause holds the fill where it is
   // (Android freezes the timer while paused), and so does Up Next covering the pill. A rebuffer
@@ -2956,8 +2965,6 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
       if (mediaKey === "rewind") {
         event.preventDefault(); event.stopPropagation();
         if (!event.repeat) {
-          stopCleanSeek();
-          cancelScrub();
           performRelativeSeek(-skipRef.current.back, true);
         }
         return;
@@ -2965,8 +2972,6 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
       if (mediaKey === "forward") {
         event.preventDefault(); event.stopPropagation();
         if (!event.repeat) {
-          stopCleanSeek();
-          cancelScrub();
           performRelativeSeek(skipRef.current.forward, true);
         }
         return;
@@ -3040,7 +3045,9 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
 
       if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
         const direction = event.key === "ArrowLeft" ? -1 : 1;
-        if (!snapshot.hud) {
+        // An arrow still held from hidden controls stays a hidden-controls press, even if the pointer
+        // has brought them up since: its repeats must not start a second scan on the timeline.
+        if (!snapshot.hud || pendingCleanPress.current) {
           // Clean playback: tap = quick skip, hold = preview session.
           event.preventDefault(); event.stopPropagation();
           if (event.repeat) return;
@@ -3185,15 +3192,23 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
 
       if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
         const direction = event.key === "ArrowLeft" ? -1 : 1;
-        if (!snapshot.hud && !snapshot.panel) {
+        // Decided by the press, not by whether the controls are hidden now: a pointer move during
+        // it brings them up, and the release still has to land it.
+        const press = pendingCleanPress.current;
+        if (press && !snapshot.panel) {
           event.preventDefault(); event.stopPropagation();
-          const press = pendingCleanPress.current;
-          if (!press || press.direction !== direction) return;
+          if (press.direction !== direction) return;
           const held = press.becameHold || snapshot.cleanSeek != null;
           pendingCleanPress.current = null;
           if (cleanSeekHold.current) window.clearTimeout(cleanSeekHold.current);
           if (held) commitCleanSeek();
           else performRelativeSeek(direction < 0 ? -skipRef.current.back : skipRef.current.forward, true);
+          return;
+        }
+        // A menu opened during the press takes over from it.
+        if (press) stopCleanSeek();
+        if (!snapshot.hud && !snapshot.panel) {
+          event.preventDefault(); event.stopPropagation();
           return;
         }
         if (document.activeElement === scrubberRef.current) {
@@ -3302,7 +3317,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
   const subtitleRange = subtitleRangeForPlan(plan, { known: displayHdrEvidence() === "exact", hdr: displaySupportsHdr(), dolbyVision: detectedDolbyVisionProfiles().length > 0 });
   const brightnessPercent = subtitleMatchesDevice ? 100 : brightness.value[subtitleRange];
   const subtitleCss = cueAppearance ? subtitleCueCss(cueAppearance, brightnessPercent) : "";
-  const labelSeconds = scrubPreview ?? position;
+  const labelSeconds = cleanSeek?.preview ?? scrubPreview ?? position;
   const remaining = Math.max(0, duration - labelSeconds);
   const endsAt = remaining > 0 ? new Date(Date.now() + remaining * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) : null;
   const playedFraction = duration > 0 ? Math.max(0, Math.min(1, labelSeconds / duration)) : 0;
@@ -3313,7 +3328,12 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
   const secondaryChoices = plan ? secondarySubtitleChoices(plan) : [];
   const secondarySubtitle = secondaryChoices.find(track => track.track_id === secondarySubtitleId);
   const previewCard = tileBackground(320, 180);
-  const holdCard = cleanSeek ? tileBackground(480, 270) : null;
+  // A hold-seek with the controls hidden shows the timeline alone, where it sits with them up. The
+  // mark stays until they are next shown, so the title and buttons don't flash in as it fades out.
+  const timelineOnly = useRef(false);
+  if (hud) timelineOnly.current = false;
+  else if (cleanSeek) timelineOnly.current = true;
+  const scanRate = cleanSeek ? cleanSeek.rate : autoSeekRate !== 0 ? autoSeekRate : null;
   const pillFill = pill?.secondsRemaining != null ? 1 - pill.secondsRemaining / SKIP_PROMPT_SECONDS : null;
 
   // Segmented track: chapter starts become 2px gaps (dropped when a title has
@@ -3499,7 +3519,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
       name={seriesLine || (detail?.title ?? item.Name)} episodeLine={titleLine}
       overview={overviewHidden ? undefined : detail?.overview || item.Overview} position={position} duration={duration} />
 
-    <div className={`player-chrome ${hud && (started || startTouched || audioOnly) ? "visible" : ""}`} data-raised={panel === "chapters"} data-info={infoOpen || undefined}>
+    <div className={`player-chrome ${cleanSeek || (hud && (started || startTouched || audioOnly)) ? "visible" : ""}`} data-timeline-only={timelineOnly.current || undefined} data-raised={panel === "chapters"} data-info={infoOpen || undefined}>
       <div className="player-scrim" />
       {sleepRemaining != null ? <div className="player-sleep-chip" aria-label={`Sleep timer ${formatClock(sleepRemaining)}`}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.2A8 8 0 1 1 9.8 4a6.3 6.3 0 0 0 10.2 10.2z" fill="currentColor" /></svg><span>{formatClock(sleepRemaining)}</span></div> : null}
       <div className="player-overlay-block">
@@ -3509,23 +3529,24 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
           {audioOnly ? null : <DeliveredLine plan={plan} />}
         </div>
 
-        <div ref={scrubberRef} className="player-scrubber" tabIndex={-1} data-active={scrubberFocused || scrubPreview != null} data-focused={scrubberFocused}
+        <div ref={scrubberRef} className="player-scrubber" tabIndex={-1} data-active={scrubberFocused || scrubPreview != null || timelineOnly.current} data-focused={scrubberFocused || timelineOnly.current}
           role="slider" aria-label="Playback position" aria-valuemin={0} aria-valuemax={Math.round(duration)} aria-valuenow={Math.round(labelSeconds)} aria-valuetext={`${formatClock(labelSeconds)} of ${formatClock(duration)}`}
           onFocus={() => setScrubberFocused(true)} onBlur={() => setScrubberFocused(false)}>
-          {previewSeconds != null && (previewCard || autoSeekRate !== 0) ? <div className="scrub-preview-stack" data-fast={autoSeekRate !== 0} style={{ left: `clamp(168px, ${playedFraction * 100}%, calc(100% - 168px))` }}>
+          {tileSeconds != null && (previewCard || scanRate != null) ? <div className="scrub-preview-stack" data-fast={scanRate != null} style={{ left: `clamp(168px, ${playedFraction * 100}%, calc(100% - 168px))` }}>
             {previewCard ? <div className="scrub-preview-card">
               <div className="trickplay-frame" style={previewCard} />
-              <span className="scrub-preview-time">{formatClock(previewSeconds)}</span>
+              <span className="scrub-preview-time">{formatClock(tileSeconds)}</span>
             </div> : null}
-            {autoSeekRate !== 0 ? <div className="auto-seek-chip"><svg viewBox="0 0 24 24" aria-hidden="true"><SkipArc forward={autoSeekRate > 0} strokeWidth={2.4} /></svg>{Math.abs(autoSeekRate)}x</div> : null}
+            {scanRate === 0 ? <div className="auto-seek-chip">Paused</div> : scanRate != null ? <div className="auto-seek-chip"><svg viewBox="0 0 24 24" aria-hidden="true"><SkipArc forward={scanRate > 0} strokeWidth={2.4} /></svg>{Math.abs(scanRate)}x</div> : null}
           </div> : null}
           {skipFeedback && !cleanSeek && !panel && !upNextCard && hud ? <div className="skip-feedback-docked" data-raised={previewSeconds != null && previewCard != null} data-nonce={skipFeedback.nonce}><div className="skip-feedback-chip"><strong>{skipFeedback.delta < 0 ? `−${-skipFeedback.delta}s` : `+${skipFeedback.delta}s`}</strong><span>{formatClock(skipFeedback.target)}</span></div></div> : null}
           <div ref={timelineRef} className="scrub-bar"
             onClick={event => {
               // Pointer: a click on the bar seeks there.
               const rect = event.currentTarget.getBoundingClientRect();
-              // A seek still running would take a later OK back to where it had got to.
+              // A scan ends on this click even while the length is unknown and there is nowhere to seek.
               cancelScrub();
+              stopCleanSeek();
               if (duration > 0 && rect.width > 0) userSeek(clampSeek(((event.clientX - rect.left) / rect.width) * duration, duration));
             }}>
             {segments.map(([start, end], index) => {
@@ -3545,7 +3566,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
                 <b className="scrub-fill" style={{ width: `${local(playedFraction) * 100}%` }} />
               </div>;
             })}
-            <b className="scrub-puck" style={{ left: `${playedFraction * 100}%`, opacity: scrubberFocused || scrubPreview != null ? 1 : 0 }} />
+            <b className="scrub-puck" style={{ left: `${playedFraction * 100}%`, opacity: scrubberFocused || scrubPreview != null || timelineOnly.current ? 1 : 0 }} />
           </div>
           <div className="scrub-clocks">
             <span>{formatClock(labelSeconds)}</span>
@@ -3572,8 +3593,8 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     </div>
 
     {/* Outside .player-chrome, which is invisible while the controls are hidden. The skip pill shows in
-        both states (Android's TvIntroAutoSkipBanner), and the hold-seek preview and skip chip exist only
-        while the controls are hidden (#67). */}
+        both states (Android's TvIntroAutoSkipBanner), and the skip chip here exists only while the
+        controls are hidden (#67). */}
     {/* Watch Party quality offer (Android TV): bottom left, clear of the skip pill. */}
     {qualityOfferVisible && offeredQuality ? <div className="party-quality-offer" role="status" onClick={takeQualityOffer}>{lowerQualityOfferText(offeredQuality.preserves_source ? "Original" : offeredQuality.label)}</div> : null}
     {/* Buffering quality (Android TvPlayerNoticeOverlay): top left, a notice over the pill. */}
@@ -3590,19 +3611,12 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
         </div>
       </div> : null}
     </div> : null}
-    {pill && !panel && !upNextCard && !partyLobby && (pill.secondsRemaining != null || hud) ? <div className="skip-pill" data-controls={hud}>
+    {pill && !panel && !upNextCard && !partyLobby && (pill.secondsRemaining != null || hud) ? <div className="skip-pill" data-controls={hud || cleanSeek != null}>
       {pill.undo ? <small className="skip-pill-caption">Intro skipped</small> : null}
       <div ref={pillRef} className="skip-pill-capsule" tabIndex={-1} role="button" onClick={selectPill} data-prompt={pill.kind}>
         {pillFill != null ? <b className="skip-pill-fill" style={{ width: `${Math.max(0, Math.min(1, pillFill)) * 100}%` }} /> : null}
         <span>{pill.label}</span>
       </div>
-    </div> : null}
-
-    {cleanSeek ? <div className="hold-seek-indicator">
-      <div className="hold-seek-frame" style={holdCard ?? undefined} />
-      <div className="hold-seek-chip"><strong>{cleanSeek.rate === 0 ? "Paused" : `${cleanSeek.rate < 0 ? "-" : ""}${Math.abs(cleanSeek.rate)}×`}</strong><span>{formatClock(cleanSeek.preview)}</span></div>
-      {duration > 0 ? <div className="hold-seek-track"><b style={{ width: `${Math.max(0, Math.min(1, cleanSeek.preview / duration)) * 100}%` }} /></div> : null}
-      <div className="hold-seek-hint">← → speed · ◉ play · ↩ cancel</div>
     </div> : null}
 
     {skipFeedback && !cleanSeek && !panel && !upNextCard && !hud ? <div className="skip-feedback" data-nonce={skipFeedback.nonce} data-controls={hud}>
