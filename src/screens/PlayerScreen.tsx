@@ -3189,7 +3189,12 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
         // So does the offer during a film's credits, or while the pointer or Up has put focus on it.
         if ((!snapshot.hud || document.activeElement?.closest(".player-ending-offer")) && filmEndingRef.current.pressTakesOffer()) { openFilmEnding(); return; }
         if (!snapshot.hud) {
-          togglePlayPause();
+          // OK during a held seek lands it there, as on tvOS.
+          if (snapshot.cleanSeek) { commitCleanSeek(); return; }
+          // OK only brings the controls up, on Pause or Play, as on Android TV and tvOS: the next press
+          // acts. A keyboard's Space still plays or pauses, as on Android TV.
+          if (event.key === " ") togglePlayPause();
+          else noteViewerActivity();
           revealHud("transport");
           return;
         }
