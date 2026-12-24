@@ -15,6 +15,45 @@ export function onDeckStart(pick: SiloItem) {
   return { item: pick, resumeSaved: true, autoAdvanceCount: 0, returnTo };
 }
 
+/** A page behind the player: the app's route, as far as this needs it. */
+type Page = { name: string; item?: SiloItem; back?: Page; chainStart?: unknown };
+
+/**
+ * What a pick made inside the player keeps of where Back led (#431, #446, #454), to lay over
+ * `onDeckStart`. Another episode of the series still returns to the series page with it selected,
+ * and the pages behind that page stay. The next film of a box set returns to the box set page it
+ * was played from, or to its own page with the pages behind the first film's. An unrelated title
+ * keeps nothing.
+ */
+export function onDeckReturn<P extends Page, C>(
+  left: { item: SiloItem; back?: P; returnTo?: { series: SiloItem; chainStart?: C; back?: P } },
+  pick: SiloItem
+): { returnTo?: { series: SiloItem; selectedEpisode: SiloItem; chainStart?: C; back?: P }; back?: P } {
+  const start = onDeckStart(pick);
+  if (start.returnTo) {
+    const seriesId = left.returnTo?.series.Id ?? (left.item.Type === "Episode" ? left.item.SeriesId : undefined);
+    if (pick.SeriesId !== seriesId) return {};
+    const returnTo: { series: SiloItem; selectedEpisode: SiloItem } = start.returnTo;
+    if (!left.back) {
+      return { returnTo: left.returnTo ? { ...returnTo, series: left.returnTo.series, chainStart: left.returnTo.chainStart, back: left.returnTo.back } : returnTo };
+    }
+    // The page of an episode of this series, or of the series, is what the series page replaces.
+    let behind: Page | undefined = left.back;
+    let chainStart: C | undefined;
+    while (behind && (behind.name === "details" || behind.name === "series") && (behind.item?.Id === seriesId || behind.item?.SeriesId === seriesId)) {
+      chainStart = behind.chainStart as C | undefined;
+      behind = behind.back;
+    }
+    // Everything behind one of the app's pages is one of its pages too.
+    return { returnTo: { ...returnTo, chainStart, back: behind as P | undefined } };
+  }
+  if (left.item.Type !== "Movie" || pick.Type !== "Movie" || !left.back) return {};
+  const page: Page = left.back;
+  if (page.name !== "details" || page.item?.Id !== left.item.Id) return { back: left.back };
+  // Not the first film's card or cast place: this is another film's page.
+  return page.back || page.chainStart ? { back: { name: "details", item: pick, back: page.back, chainStart: page.chainStart } as Page as P } : {};
+}
+
 /**
  * Where a start with `resumeSaved` begins, in seconds, from the position /watch gives: the card may be
  * older than the last time the title was watched. The rules are those of the title's own Play button: the
