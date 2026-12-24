@@ -21,6 +21,14 @@ vi.mock("../platform/capabilities", async importOriginal => ({
   probePlaybackCapabilities: () => ({ platform: "webOS", userAgent: "", codecs: { h264: true, hevc: true, aac: true, ac3: true, eac3: true }, mediaSource: true, eme: true })
 }));
 
+// The amplifier, as the TV last described it.
+const amp = vi.hoisted(() => ({ trueHd: false }));
+vi.mock("../platform/soundOutput", async importOriginal => ({
+  ...(await importOriginal<object>()),
+  soundOutputReady: async () => undefined,
+  soundOutput: () => ({ dolby: [], trueHd: amp.trueHd, label: "", detail: "" })
+}));
+
 const { allowDirectPlay, claimedAudioLeftOut, elementAudioTrack, replanPlaybackV3, startPlaybackV3 } = await import("./playback");
 const { dtsAudioDetail } = await import("../platform/dtsAudio");
 type FileVersion = import("./playback").FileVersion;
@@ -41,7 +49,7 @@ function siloRoute(sent: Sent, codec: string, channels: number) {
   return declared && ["aac", "ac3", "eac3", "mp3"].includes(codec) && hls.audio_decode_codecs.includes(codec) ? "hls copy" : "hls converted";
 }
 
-beforeEach(() => { requests.length = 0; localStorage.clear(); allowDirectPlay(true); });
+beforeEach(() => { amp.trueHd = false; requests.length = 0; localStorage.clear(); allowDirectPlay(true); });
 afterEach(() => { localStorage.clear(); allowDirectPlay(true); });
 
 // Silo's scanner stores ffprobe's codec_name: one name for all DTS and one for all TrueHD.
@@ -84,8 +92,32 @@ describe("Force Audio Passthrough", () => {
     expect(siloRoute(sent, codec, channels)).toBe("original");
   });
 
+  it.each(DTS)("Auto: %s goes out as the original file, whatever the amplifier takes", async (_name, codec, channels) => {
+    setLocalForceAudioPassthrough("auto");
+    for (const trueHd of [true, false]) {
+      amp.trueHd = trueHd;
+      expect(siloRoute(await start(film(codec, channels)), codec, channels)).toBe("original");
+    }
+  });
+
+  it.each(TRUEHD)("Auto: %s goes out as the original file only while the amplifier takes it", async (_name, codec, channels) => {
+    setLocalForceAudioPassthrough("auto");
+    amp.trueHd = true;
+    expect(siloRoute(await start(film(codec, channels)), codec, channels)).toBe("original");
+    amp.trueHd = false;
+    expect(siloRoute(await start(film(codec, channels)), codec, channels)).toBe("hls converted");
+  });
+
+  it("the amplifier's answer changes nothing on the other settings", async () => {
+    amp.trueHd = true;
+    for (const value of ["off", "dts"] as const) {
+      setLocalForceAudioPassthrough(value);
+      expect(siloRoute(await start(film("truehd", 8)), "truehd", 8)).toBe("hls converted");
+    }
+  });
+
   it.each(DOLBY)("%s goes out as the original file whatever the setting", async (_name, codec, channels) => {
-    for (const value of ["off", "dts", "dts_truehd"] as const) {
+    for (const value of ["off", "auto", "dts", "dts_truehd"] as const) {
       setLocalForceAudioPassthrough(value);
       expect(siloRoute(await start(film(codec, channels)), codec, channels)).toBe("original");
     }
@@ -135,6 +167,10 @@ describe("Force Audio Passthrough", () => {
     expect(dtsAudioDetail()).toMatch(/claimed yes \(setting\)$/);
     setLocalForceAudioPassthrough("dts_truehd");
     expect(dtsAudioDetail()).toMatch(/claimed yes \(setting\), truehd yes \(setting\)$/);
+    setLocalForceAudioPassthrough("auto");
+    expect(dtsAudioDetail()).toMatch(/claimed yes \(setting\), truehd no \(output\)$/);
+    amp.trueHd = true;
+    expect(dtsAudioDetail()).toMatch(/truehd yes \(setting\)$/);
   });
 });
 

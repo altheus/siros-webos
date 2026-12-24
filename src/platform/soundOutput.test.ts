@@ -42,6 +42,16 @@ describe("readSoundOutput (#464)", () => {
     }
   });
 
+  it("takes TrueHD only on eARC, Pass Through, with TrueHD listed in surround", () => {
+    expect(readSoundOutput(settings(), earc).trueHd).toBe(true);
+    for (const digital of ["auto", "pcm", ""]) expect(readSoundOutput(settings("external_arc", digital), earc).trueHd).toBe(false);
+    for (const output of ["tv_speaker", "external_optical", "bt_soundbar"]) expect(readSoundOutput(settings(output), earc).trueHd).toBe(false);
+    expect(readSoundOutput(settings(), { ...earc, arcActivation: "ARC" }).trueHd).toBe(false);
+    expect(readSoundOutput(settings(), { ...earc, advancedEarcCapability: [{ audioCodingType: "DD+", maxChannelNumber: 8 }] }).trueHd).toBe(false);
+    expect(readSoundOutput(settings(), { ...earc, advancedEarcCapability: [{ audioCodingType: "TrueHD", maxChannelNumber: 2 }] }).trueHd).toBe(false);
+    expect(readSoundOutput(settings(), null).trueHd).toBe(false);
+  });
+
   it("claims nothing for plain ARC, or when eARC isn't active", () => {
     expect(readSoundOutput(settings(), { returnValue: true, arcActivation: "ARC", arcProfile: "ATMOS" }).dolby).toEqual([]);
     for (const arcActivation of ["ARC", "", undefined, 1]) expect(readSoundOutput(settings(), { ...earc, arcActivation }).dolby).toEqual([]);
@@ -49,7 +59,7 @@ describe("readSoundOutput (#464)", () => {
 
   it("claims nothing when either call is refused, lost or incomplete, and says why", () => {
     const denied = { returnValue: false, errorCode: -1, errorText: "Denied method call \"getARCState\"" };
-    expect(readSoundOutput(null, earc)).toEqual({ dolby: [], label: "", detail: "settings no reply" });
+    expect(readSoundOutput(null, earc)).toEqual({ dolby: [], trueHd: false, label: "", detail: "settings no reply" });
     expect(readSoundOutput(denied, earc).dolby).toEqual([]);
     expect(readSoundOutput(settings(), null).dolby).toEqual([]);
     expect(readSoundOutput(settings(), denied).dolby).toEqual([]);
@@ -103,6 +113,6 @@ describe("asking the TV (#464)", () => {
   it("asks nothing in a desktop browser", async () => {
     const { soundOutput, soundOutputReady } = await import("./soundOutput");
     await soundOutputReady();
-    expect(soundOutput()).toEqual({ dolby: [], label: "", detail: "not asked" });
+    expect(soundOutput()).toEqual({ dolby: [], trueHd: false, label: "", detail: "not asked" });
   });
 });

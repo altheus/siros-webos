@@ -31,7 +31,7 @@ A webOS app is a web page, and it normally asks the browser which formats play. 
 
 | Setting | What it tells Silo |
 | --- | --- |
-| **Force Audio Passthrough** (Off, DTS, DTS + TrueHD) | Adds `dts` and `truehd` to the formats this TV plays directly. The HLS list stays as it was. |
+| **Force Audio Passthrough** (Off, Auto, DTS, DTS + TrueHD) | Adds `dts` and `truehd` to the formats this TV plays directly. The HLS list stays as it was. Auto adds `truehd` only while the TV is on eARC and Pass Through with an amplifier that lists TrueHD; otherwise Silo converts the sound. |
 | **Force Profile 7 Passthrough** (needs Dolby Vision on) | Silo sends a Profile 7 file as it is only to a client that says it converts the video itself. Siros claims `client_dv7_to_dv81` and `client_dv7_to_hdr10`, because the TV does that step (see 4). |
 | **Direct Play** (Auto, Preferred, Only) | **Only** offers Silo no HLS or other converted delivery. It asks for original quality, and leaves out the speed estimate, the learned limit and Maximum Bitrate, because each can make Silo convert. If Silo still answers with a converted stream, Siros refuses it and shows an error. **Preferred** asks in the same way, and lets Silo convert only when the original can't play. **Auto** leaves the choice to Silo. |
 

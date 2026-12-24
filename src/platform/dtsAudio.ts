@@ -18,6 +18,7 @@
  */
 import { localForceAudioPassthrough } from "../core/playerSettings";
 import { noteAudioProbe } from "../core/playbackSummary";
+import { soundOutput } from "./soundOutput";
 
 /** The MIME types asked about. `dtsc` is core DTS, `dtsh`/`dtsl` DTS-HD, `dtse` DTS Express, `dtsx` DTS:X. */
 export const DTS_TYPES: [label: string, mime: string][] = [
@@ -49,16 +50,20 @@ export function dtsDirectPlay() {
   return forced || dtsSupported(canPlay, fileDecode) || localForceAudioPassthrough() !== "off";
 }
 
-/** Whether direct play claims TrueHD: only where the viewer says the TV plays it. */
+/**
+ * Whether direct play claims TrueHD: only where the viewer says the TV plays it. The TV can't decode
+ * TrueHD itself, so Auto also needs an amplifier that takes it now; without one Silo converts the sound.
+ */
 export function trueHdDirectPlay() {
-  return localForceAudioPassthrough() === "dts_truehd";
+  const setting = localForceAudioPassthrough();
+  return setting === "dts_truehd" || (setting === "auto" && soundOutput().trueHd);
 }
 
 /** One line for the summary and the log: each answer, then whether DTS and TrueHD are claimed. */
 export function dtsAudioDetail() {
   const answers = DTS_TYPES.map(([label]) => `${label} ${canPlay[label] || "-"}`).join(", ");
   const claimed = !dtsDirectPlay() ? "no" : forced ? "yes (forced)" : dtsSupported(canPlay, fileDecode) ? "yes" : "yes (setting)";
-  return `${answers}; file ${fileDecodeDetail}; truehd ${truehd || "-"}; claimed ${claimed}${trueHdDirectPlay() ? ", truehd yes (setting)" : ""}`;
+  return `${answers}; file ${fileDecodeDetail}; truehd ${truehd || "-"}; claimed ${claimed}${trueHdDirectPlay() ? ", truehd yes (setting)" : localForceAudioPassthrough() === "auto" ? ", truehd no (output)" : ""}`;
 }
 
 type DecodingInfo = (config: unknown) => Promise<{ supported: boolean }>;

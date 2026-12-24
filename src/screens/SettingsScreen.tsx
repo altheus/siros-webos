@@ -172,7 +172,7 @@ const SEEK_CHOICES = [5, 10, 15, 30, 45, 60, 90];
 const RESUME_REWIND_OPTIONS = [0, 3, 5, 7, 10, 15, 20, 30];
 const PASS_OUT_OPTIONS = [0, 2, 3, 4, 5];
 const FORCE_AUDIO_OPTIONS: Array<{ label: string; value: ForceAudioPassthrough }> = [
-  { label: "Off", value: "off" }, { label: "DTS", value: "dts" }, { label: "DTS + TrueHD", value: "dts_truehd" }
+  { label: "Off", value: "off" }, { label: "Auto", value: "auto" }, { label: "DTS", value: "dts" }, { label: "DTS + TrueHD", value: "dts_truehd" }
 ];
 const DIRECT_PLAY_OPTIONS: Array<{ label: string; value: DirectPlayMode }> = [
   { label: "Auto", value: "auto" }, { label: "Preferred", value: "prefer" }, { label: "Only", value: "only" }
@@ -1701,7 +1701,8 @@ export function SettingsScreen({
       case "direct-play": return directPlay === "only" ? "Plays the original file or shows an error. Silo never converts picture, sound or quality for this TV."
         : directPlay === "prefer" ? "Plays the original file at full quality. Silo converts it only when the original can't play."
           : "Silo chooses, and may convert to fit your quality settings and connection.";
-      case "force-audio-passthrough": return "Sends the original sound even when the TV doesn't report it. If your TV can't play it, there may be no sound.";
+      case "force-audio-passthrough": return forceAudio === "auto" ? "For a TV with DTS added. Sends DTS as it is, and TrueHD only when your amplifier takes it. Otherwise Silo converts the sound."
+        : "Sends the original sound even when the TV doesn't report it. If your TV can't play it, there may be no sound.";
       case "player.true_black_bars": return "Silo stops drawing the bars around the picture. Try it if they look grey in HDR.";
       case "reset-playback": return "Use your profile's playback defaults here. Subtitles and the settings under Advanced stay as they are.";
       case "playback-advanced": return "HDR, Dolby Vision, audio passthrough and black bars.";
