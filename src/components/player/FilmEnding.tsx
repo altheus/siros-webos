@@ -2,11 +2,13 @@ import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "re
 import { artUrl, cardBackdropUrl } from "../../api/silo";
 import { resumePosition } from "../../core/episodeNavigation";
 import type { FilmEndingContent } from "../../core/filmEnding";
+import { childsApp } from "../../core/childProfile";
 import { runtimeText } from "../../core/heroMetadata";
 import type { Session, SiloItem } from "../../types";
 import { RatingStars } from "../RatingStars";
 
-const facts = (item: SiloItem) => [item.ProductionYear ? String(item.ProductionYear) : "", runtimeText(item.RuntimeMinutes), item.ContentRating?.trim() ?? ""].filter(Boolean);
+/** A child's profile (#450) gets the length and the certificate only, as on its title pages. */
+const facts = (item: SiloItem, child: boolean) => [item.ProductionYear && !child ? String(item.ProductionYear) : "", runtimeText(item.RuntimeMinutes), item.ContentRating?.trim() ?? ""].filter(Boolean);
 
 type PageProps = {
   session: Session;
@@ -28,6 +30,7 @@ type PageProps = {
  */
 export function FilmEnding({ session, film, content, ended, pane, onPlay, onOpen, onKeepWatching, onExit, onRated }: PageProps) {
   const { next, similar } = content;
+  const child = childsApp(session);
   const page = useRef<HTMLElement>(null);
   const [fadesIn] = useState(ended);
   // On the first thing to do, and there again when the control in focus goes as the film ends.
@@ -48,7 +51,7 @@ export function FilmEnding({ session, film, content, ended, pane, onPlay, onOpen
         <div className="player-next-up-panel">
           <div className="player-next-up-eyebrow">{next ? `Next in ${content.boxSetTitle}` : ended ? "The End" : "Almost Finished"}</div>
           <h2>{shown.Name}</h2>
-          <div className="player-next-up-line">{facts(shown).map(fact => <span key={fact}>{fact}</span>)}</div>
+          <div className="player-next-up-line">{facts(shown, child).map(fact => <span key={fact}>{fact}</span>)}</div>
           {next?.Overview ? <p className="player-next-up-overview">{next.Overview}</p> : null}
           {!next && rating ? <div className="player-ending-rating" data-picture-row="true" data-ending-first={asks ? "" : undefined}><h3>How was it?</h3>{rating}</div> : null}
           <div className="player-ending-actions" data-picture-row="true" data-ending-first={next || !asks ? "" : undefined}>
@@ -68,7 +71,7 @@ export function FilmEnding({ session, film, content, ended, pane, onPlay, onOpen
             return <button key={title.Id} type="button" data-tv-focusable="true" className="player-on-deck-card" onClick={() => onOpen(title)}>
               <span className="player-on-deck-art">{url ? <img src={url} alt="" /> : null}</span>
               <strong>{title.Name}</strong>
-              <small>{title.Type === "Series" ? ["Series", title.ProductionYear].filter(Boolean).join(" · ") : facts(title).slice(0, 2).join(" · ")}</small>
+              <small>{title.Type === "Series" ? ["Series", child ? "" : title.ProductionYear].filter(Boolean).join(" · ") : facts(title, child).slice(0, 2).join(" · ")}</small>
             </button>;
           })}
         </div></div> : null}
