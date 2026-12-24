@@ -674,8 +674,8 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
   const ui = useRef<UiSnapshot>({ upNextOpen: false, upNextEnded: false, hud: true, panel: null, hudTab: "Video", audioAvailable: false, subtitlesAvailable: false, scrubPreview: null, autoSeekRate: 0, cleanSeek: null, pill: null, position: 0, duration: 0, playing: false });
   ui.current = { upNextOpen: upNextCard != null || filmEnding.page != null, upNextEnded: upNextCard?.videoEnded === true || filmEnding.page === "ended", hud, panel, hudTab, audioAvailable: Boolean(playingFile?.audio_tracks?.length), subtitlesAvailable: Boolean(plan?.subtitle.inventory.length), scrubPreview, autoSeekRate, cleanSeek, pill, position, duration, playing };
 
-  /** The failure dialog is on screen. It waits behind Up Next, whose card still has somewhere to go. */
-  const failedShown = failure != null && upNextCard == null;
+  /** The failure dialog is on screen. It waits behind Up Next and a film's ending, which still have somewhere to go. */
+  const failedShown = failure != null && upNextCard == null && filmEnding.page == null;
   const failedRef = useRef(failedShown);
   failedRef.current = failedShown;
   const failedDialog = useRef<HTMLDivElement>(null);
@@ -3405,7 +3405,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     menu: Boolean(panel || hudPicker || subtitleSearch || aiDialog || partyLobby),
     upNext: upNextCard != null || filmEnding.page != null,
     trouble: Boolean(error) || connectionLost || busy || buffering,
-    pill: pill?.secondsRemaining != null || bufferQuality.notice != null || bufferQuality.pill.kind !== "hidden" || offeredQuality != null,
+    pill: pill?.secondsRemaining != null || bufferQuality.notice != null || bufferQuality.pill.kind !== "hidden" || offeredQuality != null || filmEnding.offered,
     seeking: cleanSeek != null || scrubPreview != null || tapPreview != null || skipFeedback != null
   });
   const pauseShown = usePauseScreen(pauseAllowed);
@@ -3475,7 +3475,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     </div> : null}
 
     {audioOnly ? null : <StartArtwork art={startArt} name={seriesLine || (detail?.title ?? item.Name)} line={titleLine} started={started} quiet={connectionLost || failure != null} />}
-    <PauseScreen allowed={pauseAllowed} shown={pauseShown} session={session} item={item} seriesId={item.SeriesId ?? detail?.series_id}
+    <PauseScreen preparing={!playing && hasPlayed.current} allowed={pauseAllowed} shown={pauseShown} session={session} item={item} seriesId={item.SeriesId ?? detail?.series_id}
       name={seriesLine || (detail?.title ?? item.Name)} episodeLine={titleLine}
       overview={overviewHidden ? undefined : detail?.overview || item.Overview} position={position} duration={duration} />
 
