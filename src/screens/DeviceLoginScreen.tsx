@@ -7,6 +7,7 @@ import {
   sessionFromApprovedDeviceLogin,
   type DeviceLoginStart
 } from "../api/deviceLogin";
+import { errorText } from "../api/errors";
 import { TvButton } from "../components/TvButton";
 import type { Session } from "../types";
 
@@ -16,7 +17,8 @@ type Props = {
   notice?: string;
   onLogin: (session: Session) => void;
   onPasswordLogin: () => void;
-  onChangeServer: () => void;
+  /** Absent while signing in again to remove a forgotten PIN (#450): only this account will do. */
+  onChangeServer?: () => void;
 };
 
 export function DeviceLoginScreen({
@@ -118,7 +120,7 @@ export function DeviceLoginScreen({
             timer = window.setTimeout(poll, intervalSeconds * 1000);
           } catch (err) {
             if (stopped.current) return;
-            setError(err instanceof Error ? err.message : "Could not check sign-in status.");
+            setError(errorText(err, "Couldn't check the sign-in."));
             timer = window.setTimeout(poll, Math.max(5, intervalSeconds) * 1000);
           }
         };
@@ -127,7 +129,7 @@ export function DeviceLoginScreen({
       } catch (err) {
         if (stopped.current) return;
         setStatus("Could not create code");
-        setError(err instanceof Error ? err.message : "Device sign-in is unavailable.");
+        setError(errorText(err, "Couldn't create a sign-in code."));
       }
     }
 
@@ -178,9 +180,9 @@ export function DeviceLoginScreen({
             <TvButton className="secondary" onClick={onPasswordLogin}>
               Use password instead
             </TvButton>
-            <TvButton className="secondary" onClick={onChangeServer}>
+            {onChangeServer ? <TvButton className="secondary" onClick={onChangeServer}>
               Change server
-            </TvButton>
+            </TvButton> : null}
           </div>
         </div>
 

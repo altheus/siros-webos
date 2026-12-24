@@ -5,6 +5,7 @@ import { MediaCard } from "../components/MediaCard";
 import { focusFirstContentCard, focusNavigationTarget } from "../navigation/spatial";
 import type { Session, SiloLibrary } from "../types";
 import { LoadingState } from "../components/LoadingState";
+import { LoadError } from "../components/LoadError";
 
 export type GroupKind = "author" | "series";
 
@@ -32,7 +33,7 @@ export function AudiobookGroupsScreen({ session, library, kind, onOpen }: {
   const [groups, setGroups] = useState<AudiobookGroup[]>([]);
   const [cursor, setCursor] = useState<string | undefined>();
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
+  const [error, setError] = useState<unknown>(null);
   const [nonce, setNonce] = useState(0);
   const loadingMore = useRef(false);
   const sentinel = useRef<HTMLDivElement>(null);
@@ -41,7 +42,6 @@ export function AudiobookGroupsScreen({ session, library, kind, onOpen }: {
   useEffect(() => {
     let alive = true;
     setLoading(true);
-    setError("");
     setGroups([]);
     setCursor(undefined);
     getAudiobookGroupsPage(session, library.id, kind)
@@ -49,14 +49,15 @@ export function AudiobookGroupsScreen({ session, library, kind, onOpen }: {
         if (!alive) return;
         setGroups(page.groups);
         setCursor(page.nextCursor);
+        setError(null);
       })
-      .catch(cause => { if (alive) setError(cause instanceof Error ? cause.message : "Could not load audiobook groups."); })
+      .catch(cause => { if (alive) setError(cause); })
       .finally(() => { if (alive) setLoading(false); });
     return () => { alive = false; };
   }, [session, library.id, kind, nonce]);
 
   useEffect(() => {
-    if (loading) return;
+    if (loading || error) return;
     const frame = requestAnimationFrame(() => {
       const remembered = lastFocused.get(scopeKey);
       const target = remembered ? document.querySelector<HTMLElement>(`[data-group-key="${CSS.escape(remembered)}"] button`) : null;
@@ -68,7 +69,7 @@ export function AudiobookGroupsScreen({ session, library, kind, onOpen }: {
       }
     });
     return () => cancelAnimationFrame(frame);
-  }, [loading, scopeKey]);
+  }, [loading, error, scopeKey]);
 
   const loadMore = useCallback(async () => {
     if (!cursor || loadingMore.current) return;
@@ -80,8 +81,7 @@ export function AudiobookGroupsScreen({ session, library, kind, onOpen }: {
         return [...current, ...page.groups.filter(group => !names.has(group.name))];
       });
       setCursor(page.nextCursor === cursor ? undefined : page.nextCursor);
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Could not load more.");
+    } catch {
       setCursor(undefined);
     } finally {
       loadingMore.current = false;
@@ -102,16 +102,9 @@ export function AudiobookGroupsScreen({ session, library, kind, onOpen }: {
 
   return (
     <main className="content-screen collection-screen">
-      {loading ? <LoadingState label="Loading" /> : error && !groups.length ? (
-        <div className="screen-state browse-error-state">
-          <div>{error}</div>
-          <div className="browse-error-actions">
-            <button type="button" data-tv-focusable="true" className="browse-dropdown-trigger" onClick={() => setNonce(value => value + 1)}>
-              <span>Retry</span>
-            </button>
-          </div>
-        </div>
-      ) : !groups.length ? <div className="screen-state">{`No audiobook ${noun} found.`}</div> : (
+      {error ? (
+        <LoadError title={`Couldn't load the ${noun}`} cause={error} busy={loading} onRetry={() => setNonce(value => value + 1)} />
+      ) : loading ? <LoadingState label="Loading" /> : !groups.length ? <div className="screen-state">{`No audiobook ${noun} found.`}</div> : (
         <>
           <div className="collection-grid audiobook-group-grid">
             {groups.map(group => {
@@ -125,6 +118,7 @@ export function AudiobookGroupsScreen({ session, library, kind, onOpen }: {
                     caption={groupSubtitle(group)}
                     variant="browse"
                     square
+                    menu={false}
                     onOpen={() => { lastFocused.set(scopeKey, group.name); onOpen(group); }}
                   />
                 </div>

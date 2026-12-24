@@ -1,11 +1,14 @@
 import type { CustomOverlayEntry } from "../core/cardOverlays";
 import { titleArtEnabled } from "../core/titleArt";
 import type { ThemeSelection } from "../core/themeMusic";
+import { childsApp, posterSizeFor } from "../core/childProfile";
 import type { DisplayRating, HomeRail, ItemsResponse, Session, TemporaryLane, SiloCalendarDay, SiloBoxSet, SiloCalendarItem, SiloCollection, SiloItem, SiloLibrary, SiloMediaRequest, SiloProfile, SiloRequestResult } from "../types";
 import { serverRegistry } from "../core/serverRegistry";
 import { pickerCategories, type AvatarCategory } from "../core/profileAvatars";
+import { FILMOGRAPHY_SORTS, type FilmographyCounts, type FilmographyType, type FilmographyView } from "../core/personPage";
 import { getDeviceId } from "../platform/device";
 import { publishSessionExpired, serverFetch } from "./connection";
+import { answeredWith, apiError, authExpired, PlainError, refusalText, responseError } from "./errors";
 
 function normalizeServerUrl(input: string): string {
   return input.trim().replace(/\/+$/, "");
@@ -44,16 +47,13 @@ async function requestApi<T>(
     expireSession(session);
   }
 
-  if (response.status === 401) throw new Error("AUTH_EXPIRED");
-  if (!response.ok) {
-    const body = await response.text().catch(() => "");
-    throw new Error(`${path}: ${response.status} ${response.statusText}${body ? `: ${body}` : ""}`);
-  }
+  if (response.status === 401) throw authExpired(path);
+  if (!response.ok) throw await responseError(path, response);
   if (response.status === 204) return undefined as T;
 
   const contentType = response.headers.get("content-type") ?? "";
   if (!contentType.includes("application/json")) {
-    throw new Error(`${path}: Silo returned ${contentType || "a non-JSON response"}`);
+    throw apiError(path, 0, contentType || "no content type", { code: "not_json" });
   }
   return response.json() as Promise<T>;
 }
@@ -129,7 +129,7 @@ const temporaryRefreshes = new WeakMap<TemporaryLane, Promise<void>>();
  * only, never to the server registry. A refusal ends the borrowed sign-in, not the TV's.
  */
 async function refreshTemporary(session: Session, lane: TemporaryLane): Promise<void> {
-  if (lane.ended) throw new Error("AUTH_EXPIRED");
+  if (lane.ended) throw authExpired("/auth/refresh");
   const existing = temporaryRefreshes.get(lane);
   if (existing) {
     await existing;
@@ -147,18 +147,18 @@ async function refreshTemporary(session: Session, lane: TemporaryLane): Promise<
     if (!response.ok) {
       if (response.status === 400 || response.status === 401 || response.status === 403) {
         endTemporary(lane);
-        throw new Error("AUTH_EXPIRED");
+        throw authExpired("/auth/refresh");
       }
-      throw new Error(`/auth/refresh: ${response.status} ${response.statusText}`);
+      throw await responseError("/auth/refresh", response);
     }
     const tokens = await response.json() as RefreshResponse;
-    if (!tokens.access_token || !tokens.refresh_token) throw new Error(`/auth/refresh: the server sent no tokens`);
+    if (!tokens.access_token || !tokens.refresh_token) throw apiError("/auth/refresh", 0, "", { code: "no_tokens" });
     // Ended while the request was out: the old refresh token is spent, so the lane keeps the new
     // pair for the logout, which waits for this (settleTemporaryRefresh). Nothing else gets them.
     // A lane already cleared after its logout keeps nothing.
     if (lane.ended) {
       if (lane.refreshToken === spent) { lane.accessToken = tokens.access_token; lane.refreshToken = tokens.refresh_token; }
-      throw new Error("AUTH_EXPIRED");
+      throw authExpired("/auth/refresh");
     }
     lane.accessToken = tokens.access_token;
     lane.refreshToken = tokens.refresh_token;
@@ -200,18 +200,18 @@ export async function refreshSession(session: Session): Promise<void> {
       // A proxy or server failure keeps the sign-in, so an outage does not sign anyone out.
       if (response.status === 400 || response.status === 401 || response.status === 403) {
         expireSession(session);
-        throw new Error("AUTH_EXPIRED");
+        throw authExpired("/auth/refresh");
       }
-      throw new Error(`/auth/refresh: ${response.status} ${response.statusText}`);
+      throw await responseError("/auth/refresh", response);
     }
     const tokens = await response.json() as RefreshResponse;
-    if (!tokens.access_token || !tokens.refresh_token) throw new Error(`/auth/refresh: the server sent no tokens`);
+    if (!tokens.access_token || !tokens.refresh_token) throw apiError("/auth/refresh", 0, "", { code: "no_tokens" });
     // The sign-in may have changed while the request was out. Signed out: drop the new tokens,
     // or saving them would sign the TV back in. Signed in again: keep the newer sign-in.
     const saved = savedSession(session);
     if (!saved || saved.refreshToken !== spent) {
       if (adoptRenewedTokens(session)) return;
-      throw new Error("AUTH_EXPIRED");
+      throw authExpired("/auth/refresh");
     }
     session.accessToken = tokens.access_token;
     session.refreshToken = tokens.refresh_token;
@@ -269,6 +269,9 @@ type NativeItem = Record<string, unknown> & {
   episode_count?: number;
   season_count?: number;
   air_date?: string;
+  air_time?: string | null;
+  air_timezone?: string | null;
+  upcoming_event?: { air_date?: string; air_time?: string | null } | null;
   episode_labels?: string;
   runtime?: number;
   runtime_minutes?: number;
@@ -303,14 +306,21 @@ type NativeItem = Record<string, unknown> & {
   /** A title page's ratings, chosen and formatted by the server (CatalogRating). */
   ratings?: unknown;
   logo_url?: string;
+  progress_updated_at?: string;
+  is_specials?: boolean;
+  play_content_id?: string;
+  play_season_number?: number;
   still_url?: string;
   /** Episode lists (seasons/{n}/episodes) send the still's thumbhash and flag under these names. */
   still_thumbhash?: string;
   still_is_episode_still?: boolean;
   progress_percent?: number;
   position_seconds?: number;
+  /** A season's or a series' is a rollup of its episodes. */
   user_data?: {
     played?: boolean;
+    watched_count?: number;
+    in_progress_count?: number;
     position_seconds?: number;
     progress_percent?: number;
   };
@@ -576,6 +586,9 @@ function toItem(item: NativeItem): SiloItem {
     DateAdded: item.added_at ?? item.date_added,
     ReleaseDate: item.sort_metrics?.release_date ?? item.release_date,
     AirDate: item.air_date,
+    AirTime: item.air_time || undefined,
+    AirTimezone: item.air_timezone || undefined,
+    UpcomingEvent: item.upcoming_event?.air_date ? { AirDate: item.upcoming_event.air_date, AirTime: item.upcoming_event.air_time || undefined } : undefined,
     EpisodeLabels: item.episode_labels,
     SeasonCount: item.season_count,
     EpisodeCount: item.episode_count,
@@ -626,6 +639,7 @@ function toItem(item: NativeItem): SiloItem {
     PosterIsEpisodeStill: item.poster_is_episode_still ?? (item.poster_url ? undefined : item.still_is_episode_still),
     BackdropIsEpisodeStill: item.backdrop_is_episode_still,
     LogoUrl: item.logo_url,
+    ProgressUpdatedAt: item.progress_updated_at,
     UserRating: typeof item.user_rating === "number" ? item.user_rating : undefined,
     NotInterested: typeof item.user_state?.not_interested === "boolean" ? item.user_state.not_interested : undefined,
     UserData: hasUserState ? userState : undefined
@@ -640,6 +654,18 @@ export async function setUserRating(session: Session, itemId: string, rating: nu
   const path = `/ratings/${encodeURIComponent(itemId)}`;
   if (rating <= 0) await requestV2<void>(session, path, { method: "DELETE" });
   else await requestV2<void>(session, path, { method: "PUT", body: JSON.stringify({ rating: Math.min(10, Math.round(rating)) }) });
+}
+
+/**
+ * Takes a card off the profile's Continue Watching or Next Up (#440). `anchor` is the card's
+ * `progress_updated_at` for the first and its series for the second. An episode takes its whole
+ * show with it, on both lists, until the profile plays one of its episodes again.
+ */
+export async function dismissHomeItem(session: Session, surface: "continue_watching" | "next_up", itemId: string, anchor: string): Promise<void> {
+  await requestV2<void>(session, `/home/dismissals/${surface}/${encodeURIComponent(itemId)}`, {
+    method: "PUT",
+    body: JSON.stringify(surface === "continue_watching" ? { progress_updated_at: anchor } : { series_id: anchor })
+  });
 }
 
 /**
@@ -674,6 +700,7 @@ type NativeProfile = {
   avatar_url?: string;
   has_pin?: boolean;
   is_primary?: boolean;
+  is_child?: boolean;
 };
 
 /**
@@ -694,7 +721,8 @@ export async function getProfiles(session: Session): Promise<SiloProfile[]> {
     avatarEmoji: profile.avatar ?? profile.avatar_emoji,
     avatarUrl: profile.avatar_url,
     hasPin: Boolean(profile.has_pin),
-    isPrimary: Boolean(profile.is_primary)
+    isPrimary: Boolean(profile.is_primary),
+    isChild: Boolean(profile.is_child)
   }));
 }
 
@@ -706,7 +734,8 @@ export async function getHouseholdProfiles(session: Session): Promise<SiloProfil
     avatarEmoji: profile.avatar ?? profile.avatar_emoji,
     avatarUrl: profile.avatar_url,
     hasPin: Boolean(profile.has_pin),
-    isPrimary: Boolean(profile.is_primary)
+    isPrimary: Boolean(profile.is_primary),
+    isChild: Boolean(profile.is_child)
   }));
 }
 
@@ -718,13 +747,12 @@ export async function verifyProfilePin(session: Session, profileId: string, pin:
     "v2",
     false
   );
-  if (!result.valid || !result.profile_token) throw new Error("The PIN was not accepted.");
+  if (!result.valid || !result.profile_token) throw new PlainError("The PIN was not accepted.");
   return result.profile_token;
 }
 
 /** A household profile as the create/edit form reads it (v2 `ProfileV2`). */
 export type EditableProfile = SiloProfile & {
-  isChild: boolean;
   maxContentRating: string | null;
   qualityPreference: string | null;
   subtitleMode: string | null;
@@ -757,7 +785,6 @@ export async function getEditableProfiles(session: Session): Promise<EditablePro
 export async function getEditableProfileList(session: Session): Promise<{ profiles: EditableProfile[]; requestsAllowedSupported: boolean; farmAvatarsSupported: boolean }> {
   const data = await requestApi<{ requests_allowed_supported?: boolean; farm_avatars_supported?: boolean; items?: Array<NativeProfile & {
     requests_allowed?: boolean;
-    is_child?: boolean;
     max_content_rating?: string;
     quality_preference?: string;
     subtitle_mode?: string;
@@ -822,16 +849,7 @@ export async function deleteProfile(session: Session, manager: HouseholdManager,
 
 /** Server error text for a failed profile mutation, else the fallback (Android surfaces the server's message). */
 export function profileErrorMessage(cause: unknown, fallback: string): string {
-  if (!(cause instanceof Error)) return fallback;
-  const match = cause.message.match(/: \d{3} [^:]*: (.*)$/s);
-  if (!match) return cause.message === "AUTH_EXPIRED" ? "Your session expired. Sign in again." : fallback;
-  try {
-    const parsed = JSON.parse(match[1]) as { message?: string; error?: string | { message?: string } };
-    const text = parsed.message ?? (typeof parsed.error === "string" ? parsed.error : parsed.error?.message);
-    return text?.trim() || fallback;
-  } catch {
-    return match[1].trim() || fallback;
-  }
+  return refusalText(cause, fallback);
 }
 
 export async function restoreDefaultProfile(session: Session): Promise<Session> {
@@ -839,13 +857,14 @@ export async function restoreDefaultProfile(session: Session): Promise<Session> 
   const profile = profiles.find((candidate) => candidate.id === session.profileId)
     ?? profiles.find((candidate) => candidate.isPrimary)
     ?? (profiles.length === 1 ? profiles[0] : profiles.find((candidate) => !candidate.hasPin));
-  if (!profile) throw new Error("Choose a Silo profile before opening the dashboard.");
-  if (profile.hasPin) throw new Error(`The profile ${profile.name} requires a PIN.`);
+  if (!profile) throw new PlainError("Choose a Silo profile before opening the dashboard.");
+  if (profile.hasPin) throw new PlainError(`The profile ${profile.name} requires a PIN.`);
   return {
     ...session,
     profileId: profile.id,
     profileAvatar: profile.avatarUrl ?? profile.avatarEmoji,
     profileMetadataLoaded: true,
+    profileIsChild: profile.isChild,
     username: profile.name
   };
 }
@@ -856,7 +875,7 @@ export async function authenticate(serverUrl: string, username: string, password
     headers: { Accept: "application/json", "Content-Type": "application/json" },
     body: JSON.stringify({ username, password })
   });
-  if (!response.ok) throw new Error(`${response.status} ${response.statusText}`);
+  if (!response.ok) throw await responseError("/auth/login", response, { 401: "Wrong username or password.", 403: "This account isn't allowed to sign in here." }[response.status]);
   return sessionFromAuth(serverUrl, await response.json() as NativeAuth, username);
 }
 
@@ -877,7 +896,7 @@ function sessionFromAuth(serverUrl: string, data: NativeAuth, username: string):
 /** Public `GET /api/v2/system/setup`: true on a fresh server with no accounts yet. */
 export async function getSetupStatus(serverUrl: string): Promise<boolean> {
   const response = await fetch(apiUrl(serverUrl, "/system/setup", "v2"), { headers: { Accept: "application/json" } });
-  if (!response.ok) throw new Error(`Could not reach server: ${response.status} ${response.statusText}`);
+  if (!response.ok) throw await responseError("/system/setup", response);
   const data = await response.json() as { needs_setup?: boolean };
   return data.needs_setup === true;
 }
@@ -905,36 +924,24 @@ export async function isJellyfinAddress(serverUrl: string): Promise<boolean> {
   }
 }
 
-/** Message from a failed account-creation response (setup or sign-up), or "" when it carries none. */
-async function accountErrorMessage(response: Response): Promise<string> {
-  const body = await response.text().catch(() => "");
-  try {
-    // Silo's v2 errors are problem documents: the reason is in `detail` (e.g. 422 "Invalid invite code").
-    const parsed = JSON.parse(body) as { message?: string; error?: string | { message?: string }; detail?: string; errors?: Array<{ detail?: string }> };
-    return (parsed.message ?? (typeof parsed.error === "string" ? parsed.error : parsed.error?.message) ?? parsed.detail ?? parsed.errors?.[0]?.detail ?? "").trim();
-  } catch {
-    return body.trim();
-  }
-}
-
 /**
  * First-run `POST /api/v2/auth/setup` (201): creates the admin account and
  * signs in (Android TvSetupViewModel). Single attempt, never retried.
  */
 export async function setupServer(serverUrl: string, username: string, email: string, password: string): Promise<Session> {
-  const response = await fetch(apiUrl(serverUrl, "/auth/setup", "v2"), {
+  const response = await serverFetch(serverUrl, apiUrl(serverUrl, "/auth/setup", "v2"), {
     method: "POST",
     headers: { Accept: "application/json", "Content-Type": "application/json" },
     body: JSON.stringify({ username, email, password })
   });
-  if (response.status !== 201) throw new Error(await accountErrorMessage(response) || "Setup failed");
+  if (response.status !== 201) throw await responseError("/auth/setup", response);
   return sessionFromAuth(serverUrl, await response.json() as NativeAuth, username);
 }
 
 /** Public `GET /api/v2/auth/signup`: true when the server accepts invite-code sign-ups. */
 export async function getSignupStatus(serverUrl: string): Promise<boolean> {
   const response = await fetch(apiUrl(serverUrl, "/auth/signup", "v2"), { headers: { Accept: "application/json" } });
-  if (!response.ok) throw new Error(`Could not reach server: ${response.status} ${response.statusText}`);
+  if (!response.ok) throw await responseError("/auth/signup", response);
   const data = await response.json() as { enabled?: boolean };
   return data.enabled === true;
 }
@@ -944,15 +951,15 @@ export async function getSignupStatus(serverUrl: string): Promise<boolean> {
  * Single attempt, never retried. Error wording follows Android TvSignupViewModel.
  */
 export async function signUp(serverUrl: string, username: string, email: string, password: string, inviteCode: string): Promise<Session> {
-  const response = await fetch(apiUrl(serverUrl, "/auth/signup", "v2"), {
+  const response = await serverFetch(serverUrl, apiUrl(serverUrl, "/auth/signup", "v2"), {
     method: "POST",
     headers: { Accept: "application/json", "Content-Type": "application/json" },
     body: JSON.stringify({ username, email, password, invite_code: inviteCode })
   });
   if (response.status !== 201) {
-    if (response.status === 409) throw new Error("Username or email already in use");
-    if (response.status === 403) throw new Error("Invalid invite code");
-    throw new Error(await accountErrorMessage(response) || "Signup failed");
+    if (response.status === 409) throw new PlainError("Username or email already in use");
+    if (response.status === 403) throw new PlainError("Invalid invite code");
+    throw await responseError("/auth/signup", response);
   }
   return sessionFromAuth(serverUrl, await response.json() as NativeAuth, username);
 }
@@ -1003,6 +1010,12 @@ async function browseArtworkParams(session: Session): Promise<Array<[string, str
   return slots.has("poster") ? [["poster_width", "260"]] : [];
 }
 
+/** Artwork width parameters for one request, for the slots the server takes. */
+export async function artworkWidthParams(session: Session, widths: Array<[slot: string, px: number]>): Promise<Array<[string, string]>> {
+  const slots = await acceptedWidthSlots(session);
+  return widths.filter(([slot]) => slots.has(slot)).map(([slot, px]) => [`${slot}_width`, String(px)]);
+}
+
 /**
  * Random movies and series with backdrops, for the screensaver (#209): `GET /catalog`, sorted
  * `random`. A server that doesn't sort this listing at random (422 `invalid_sort_field`, seen on a
@@ -1034,6 +1047,15 @@ export function shuffled<T>(items: T[], random = Math.random): T[] {
   return copy;
 }
 
+/**
+ * With no rows to show, a page is empty only if every read said so: one that failed makes it a
+ * failed load, never "nothing here yet" (#435).
+ */
+function throwIfFailed(results: PromiseSettledResult<unknown>[]) {
+  const failed = results.find((result): result is PromiseRejectedResult => result.status === "rejected");
+  if (failed) throw failed.reason;
+}
+
 export async function getHomeRails(session: Session): Promise<HomeRail[]> {
   const [layout, artwork] = await Promise.all([
     requestV2<NativeHomeLayout>(session, "/home/layout"),
@@ -1042,7 +1064,7 @@ export async function getHomeRails(session: Session): Promise<HomeRail[]> {
   const sections = layout.sections ?? [];
   const cardArtwork = await wideCardArtworkQuery(session);
 
-  const results = await Promise.allSettled(
+  const sectionResults = Promise.allSettled(
     sections.map((section) =>
       requestV2<NativeHomeSectionResponse>(
         session,
@@ -1051,8 +1073,9 @@ export async function getHomeRails(session: Session): Promise<HomeRail[]> {
     )
   );
   // Wide rails draw 410px cards but share a URL sized for the 1230px hero: ask for a second,
-  // card-sized copy so each card decodes a fraction of the pixels. Best effort.
-  const cardResults = await Promise.allSettled(
+  // card-sized copy so each card decodes a fraction of the pixels. Best effort. Asked for with the
+  // rows, not after them, because Home waits for both (#424).
+  const cardSectionResults = Promise.allSettled(
     sections.map((section) => cardArtwork && isWideSection(section)
       ? requestV2<NativeHomeSectionResponse>(
         session,
@@ -1060,16 +1083,10 @@ export async function getHomeRails(session: Session): Promise<HomeRail[]> {
       )
       : Promise.resolve<NativeHomeSectionResponse | null>(null))
   );
+  const results = await sectionResults;
+  const cardResults = await cardSectionResults;
 
-  const failed = results.filter((result) => result.status === "rejected");
-  if (sections.length > 0 && failed.length === sections.length) {
-    const first = failed[0] as PromiseRejectedResult;
-    throw first.reason instanceof Error
-      ? first.reason
-      : new Error("Silo could not load the profile home sections.");
-  }
-
-  return sections.map((section, index) => {
+  const rails = sections.map((section, index) => {
     const result = results[index];
     const cards = result.status === "fulfilled" ? sectionCards(result.value) : [];
     const cardResult = cardResults[index];
@@ -1084,12 +1101,15 @@ export async function getHomeRails(session: Session): Promise<HomeRail[]> {
       id: String(section.id),
       title: section.title ?? section.section_type ?? "Silo",
       featured: section.featured,
+      sectionType: section.section_type,
       sectionId: String(section.id),
       libraryId: null,
       cardLibraryId: section.library_id == null ? undefined : String(section.library_id),
       items: inLibrary(cards.map((item) => small.has(item.Id) ? { ...item, CardBackdropUrl: small.get(item.Id) } : item), section.library_id)
     };
   }).filter((rail) => rail.items.length > 0);
+  if (!rails.length) throwIfFailed(results);
+  return rails;
 }
 
 /**
@@ -1255,12 +1275,8 @@ export async function removeFailedRequest(session: Session, requestId: string): 
     await requestApi<void>(session, `/requests/${encodeURIComponent(requestId)}`, { method: "DELETE" }, "v2");
     return "removed";
   } catch (cause) {
-    // requestApi's errors read "<path>: <status> <text>". Only this DELETE's own answer counts:
-    // a failed token refresh on the way reads "/auth/refresh: 404 …" and is not a removal.
-    const path = `/requests/${encodeURIComponent(requestId)}: `;
-    const status = cause instanceof Error && cause.message.startsWith(path) ? /^(\d{3}) /.exec(cause.message.slice(path.length))?.[1] : undefined;
-    if (status === "404") return "removed";
-    if (status === "409") return "conflict";
+    if (answeredWith(cause, 404)) return "removed";
+    if (answeredWith(cause, 409)) return "conflict";
     throw cause;
   }
 }
@@ -1382,26 +1398,29 @@ export async function getLibraryRails(session: Session, library: SiloLibrary): P
     )
   ));
 
-  return sections.map((section, index) => {
+  const rails = sections.map((section, index) => {
     const result = results[index];
     const items = result.status === "fulfilled" ? sectionCards(result.value) : [];
     return {
       id: `${library.id}-${section.id}`,
       title: section.title ?? section.section_type ?? library.name,
       featured: section.featured,
+      sectionType: section.section_type,
       sectionId: String(section.id),
       libraryId: library.id,
       items: inLibrary(items, library.id)
     };
   }).filter((rail) => rail.items.length > 0);
+  if (!rails.length) throwIfFailed(results);
+  return rails;
 }
 
 export async function getLibrariesRails(session: Session, libraries: SiloLibrary[]): Promise<HomeRail[]> {
   const results = await Promise.allSettled(libraries.map((library) => getLibraryRails(session, library)));
-  // One library failing leaves the others' rows. All of them failing is a failed load, not an empty one.
-  const failed = results.find((result): result is PromiseRejectedResult => result.status === "rejected");
-  if (failed && results.every(result => result.status === "rejected")) throw failed.reason;
-  return results.flatMap((result) => result.status === "fulfilled" ? result.value : []);
+  // One library failing leaves the others' rows.
+  const rails = results.flatMap((result) => result.status === "fulfilled" ? result.value : []);
+  if (!rails.length) throwIfFailed(results);
+  return rails;
 }
 
 export async function getCollections(session: Session): Promise<SiloCollection[]> {
@@ -1781,7 +1800,7 @@ async function personalItemExists(session: Session, kind: "favorites" | "watchli
     await requestV2<unknown>(session, `/${kind}/${encodeURIComponent(contentId)}`);
     return true;
   } catch (error) {
-    if (error instanceof Error && error.message.startsWith(`/${kind}/${encodeURIComponent(contentId)}: 404 `)) return false;
+    if (answeredWith(error, 404)) return false;
     throw error;
   }
 }
@@ -1893,7 +1912,7 @@ export function parseItemCollections(response: { items?: NativeSectionCollection
 export async function getBoxSet(session: Session, boxSetId: string, libraryId: string): Promise<SiloBoxSet> {
   const response = await requestV2<NativeBoxSet>(session, `/catalog/box-sets/${encodeURIComponent(boxSetId)}?library_id=${encodeURIComponent(libraryId)}`);
   const boxSet = toBoxSet(response);
-  if (!boxSet) throw new Error("This box set isn't available.");
+  if (!boxSet) throw new PlainError("This box set isn't available.");
   return boxSet;
 }
 
@@ -1907,9 +1926,16 @@ export async function searchBoxSets(session: Session, query: string): Promise<Si
   }
 }
 
+/** The episode a series' own detail would play, with its season (core/lastWatched). */
+function playTarget(data: { play_content_id?: string; play_season_number?: number }): SiloItem["PlayTarget"] {
+  return data.play_content_id ? { id: data.play_content_id, season: data.play_season_number } : undefined;
+}
+
 export async function getCatalogItem(session: Session, contentId: string, libraryId?: string): Promise<SiloItem> {
   const data = await requestV2<NativeItem>(session, `/catalog/items/${encodeURIComponent(contentId)}${libraryQuery(libraryId)}`);
-  return inLibrary([toItem(data)], libraryId)[0];
+  const item = toItem(data);
+  if (item.Type === "Series") item.PlayTarget = playTarget(data);
+  return inLibrary([item], libraryId)[0];
 }
 
 /**
@@ -1974,9 +2000,13 @@ export type DetailExtras = {
   originalLanguage?: string;
   trailers: DetailTrailer[];
   themes: ThemeSelection | null;
+  /** On a series: see playTarget. */
+  playTarget?: SiloItem["PlayTarget"];
 };
 
 type NativeDetailExtras = {
+  play_content_id?: string;
+  play_season_number?: number;
   tagline?: string;
   cast?: Array<{ name: string; character?: string; order?: number; person_id?: string | number; photo_url?: string }>;
   crew?: Array<{ name: string; job?: string; person_id?: string | number; photo_url?: string }>;
@@ -1989,6 +2019,16 @@ type NativeDetailExtras = {
   videos?: Array<{ site?: string; site_key?: string; name?: string; kind?: string }>;
   extras?: Array<{ content_id: string; kind?: string; title?: string; duration_seconds?: number; file_id?: number; still_url?: string }>;
 };
+
+function castList(session: Session, cast: NativeDetailExtras["cast"]): DetailPerson[] {
+  return [...(cast ?? [])].sort((l, r) => (l.order ?? 0) - (r.order ?? 0)).map(member => ({ name: member.name, role: member.character, personId: member.person_id == null ? undefined : String(member.person_id), photoUrl: assetUrl(session, member.photo_url) || undefined }));
+}
+
+/** A title and its cast, in one read. */
+export async function getTitleWithCast(session: Session, contentId: string, libraryId?: string): Promise<{ item: SiloItem; cast: DetailPerson[] }> {
+  const data = await requestV2<NativeItem & NativeDetailExtras>(session, `/catalog/items/${encodeURIComponent(contentId)}${libraryQuery(libraryId)}`);
+  return { item: toItem(data), cast: castList(session, data.cast) };
+}
 
 export async function getDetailExtras(session: Session, contentId: string, libraryId?: string): Promise<DetailExtras> {
   const data = await requestV2<NativeDetailExtras>(session, `/catalog/items/${encodeURIComponent(contentId)}${libraryQuery(libraryId)}`);
@@ -2008,8 +2048,9 @@ export async function getDetailExtras(session: Session, contentId: string, libra
     trailers.push({ key, title: video.name || video.kind || "Trailer", kind: "youtube", youtubeKey: video.site_key, thumbnail: `https://i.ytimg.com/vi/${video.site_key}/hqdefault.jpg` });
   }
   return {
+    playTarget: playTarget(data),
     tagline: data.tagline,
-    cast: [...(data.cast ?? [])].sort((l, r) => (l.order ?? 0) - (r.order ?? 0)).map(member => ({ name: member.name, role: member.character, personId: member.person_id == null ? undefined : String(member.person_id), photoUrl: assetUrl(session, member.photo_url) || undefined })),
+    cast: castList(session, data.cast),
     crew: (data.crew ?? []).map(member => ({ name: member.name, role: member.job, personId: member.person_id == null ? undefined : String(member.person_id), photoUrl: assetUrl(session, member.photo_url) || undefined })),
     studios: data.studios ?? [],
     networks: data.networks ?? [],
@@ -2035,14 +2076,27 @@ export async function findPersonId(session: Session, name: string): Promise<stri
   return match ? String(match.id) : undefined;
 }
 
-export async function getPersonFilmographyPage(session: Session, personId: string, cursor?: string): Promise<{ items: SiloItem[]; nextCursor?: string }> {
-  const params = new URLSearchParams({ source: "person", person_id: personId, limit: "60" });
+/** A page of a person's titles, sorted and split by the server. Catalog cards carry no role. */
+export async function getPersonFilmographyPage(session: Session, personId: string, view: FilmographyView, cursor?: string): Promise<{ items: SiloItem[]; nextCursor?: string }> {
+  const params = new URLSearchParams({ source: "person", person_id: personId, sort: FILMOGRAPHY_SORTS[view.sort], limit: "60" });
+  if (view.type) params.set("type", view.type);
   if (cursor) params.set("cursor", cursor);
   const page = await requestV2<NativeCatalogPage>(session, `/catalog?${params}`);
   return {
     items: (page.items ?? []).map(toItem).filter(item => item.Id),
     nextCursor: page.page?.has_more ? page.page.next_cursor : undefined
   };
+}
+
+/** How many titles a person has, for a filmography longer than one page: a one-title read of each kind, as Android TV's filters do. */
+export async function getPersonFilmographyCounts(session: Session, personId: string): Promise<FilmographyCounts> {
+  const count = async (type?: FilmographyType) => {
+    const params = new URLSearchParams({ source: "person", person_id: personId, limit: "1" });
+    if (type) params.set("type", type);
+    return (await requestV2<{ total?: number }>(session, `/catalog?${params}`)).total ?? 0;
+  };
+  const [all, movie, series] = await Promise.all([count(), count("movie"), count("series")]);
+  return { all, movie, series };
 }
 
 /** The server's accent colour from its public branding (#201): the admin's "#rrggbb", or null when unset. */
@@ -2058,13 +2112,14 @@ export type SiloAppearance = { textScale: string; textWeight: string; highContra
 export async function getProfileAppearance(session: Session): Promise<SiloAppearance> {
   const params = new URLSearchParams();
   ["ui.text_scale", "ui.text_weight", "ui.high_contrast", "ui.card_presentation"].forEach(key => params.append("keys", key));
-  const data = await requestV2<{ items?: Array<{ key: string; value?: unknown }> }>(session, `/settings/values/effective?${params}`, { headers: { "X-Silo-Device-Id": getDeviceId() } });
+  const data = await requestV2<{ items?: Array<{ key: string; value?: unknown; source?: string }> }>(session, `/settings/values/effective?${params}`, { headers: { "X-Silo-Device-Id": getDeviceId() } });
+  const card = data.items?.find(entry => entry.key === "ui.card_presentation");
   const values = new Map((data.items ?? []).map(entry => [entry.key, entry.value == null ? "" : typeof entry.value === "string" ? entry.value : typeof entry.value === "object" ? JSON.stringify(entry.value) : String(entry.value)]));
   return {
     textScale: values.get("ui.text_scale") || "default",
     textWeight: values.get("ui.text_weight") || "default",
     highContrast: values.get("ui.high_contrast") === "true",
-    posterSize: (() => { try { const value = JSON.parse(values.get("ui.card_presentation") || "{}"); return ["compact", "standard", "large"].includes(value.poster_size) ? value.poster_size : "standard"; } catch { return "standard"; } })()
+    posterSize: posterSizeFor(values.get("ui.card_presentation"), card?.source, childsApp(session))
   };
 }
 
@@ -2073,7 +2128,12 @@ export async function getSeasons(session: Session, seriesId: string, libraryId?:
     session,
     `/catalog/series/${encodeURIComponent(seriesId)}/seasons${libraryQuery(libraryId)}`
   );
-  return inLibrary((data.items ?? []).map((season) => toItem({ ...season, type: "season" })), libraryId);
+  return inLibrary((data.items ?? []).map((season) => ({
+    ...toItem({ ...season, type: "season" }),
+    IsSpecials: season.is_specials === true || season.season_number === 0,
+    PlayTarget: season.play_content_id ? { id: season.play_content_id, season: season.season_number } : undefined,
+    SeasonProgress: { watched: season.user_data?.watched_count ?? 0, inProgress: season.user_data?.in_progress_count ?? 0 }
+  })), libraryId);
 }
 
 export async function getEpisodes(session: Session, seriesId: string, seasonNumber: number, libraryId?: string): Promise<SiloItem[]> {
@@ -2094,7 +2154,7 @@ export async function getUnavailableEpisodesCapability(session: Session): Promis
     const capability = await requestV2<{ state?: string; allowed?: boolean }>(session, "/capabilities/unavailable-episodes");
     return capability.state === "available" && capability.allowed !== false;
   } catch (reason) {
-    if (reason instanceof Error && / 404 /.test(reason.message)) return false;
+    if (answeredWith(reason, 404)) return false;
     throw reason;
   }
 }

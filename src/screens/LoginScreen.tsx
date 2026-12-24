@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { authenticate, getSignupStatus } from "../api/silo";
+import { errorText } from "../api/errors";
 import { TvButton } from "../components/TvButton";
 import type { Session } from "../types";
 
@@ -9,8 +10,9 @@ type Props = {
   notice?: string;
   onLogin: (session: Session) => void;
   onDeviceLogin: () => void;
-  onCreateAccount: () => void;
-  onChangeServer: () => void;
+  onCreateAccount?: () => void;
+  /** Absent while signing in again to remove a forgotten PIN (#450): only this account will do. */
+  onChangeServer?: () => void;
 };
 
 export function LoginScreen({
@@ -37,6 +39,7 @@ export function LoginScreen({
   }, [serverUrl]);
 
   async function submit() {
+    if (busy) return;
     setBusy(true);
     setError("");
 
@@ -45,7 +48,7 @@ export function LoginScreen({
       localStorage.setItem("silo-username", session.username);
       onLogin(session);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Login failed");
+      setError(errorText(err, "Couldn't sign in."));
     } finally {
       setBusy(false);
     }
@@ -86,10 +89,11 @@ export function LoginScreen({
         {error ? <div className="error">{error}</div> : null}
 
         <div className="pair-actions">
-          <TvButton onClick={submit} disabled={busy || !username}>
+          {/* Never disabled while it signs in: that would drop focus. */}
+          <TvButton onClick={submit} disabled={!username} aria-disabled={busy}>
             {busy ? "Connecting…" : "Sign in"}
           </TvButton>
-          {signupEnabled ? (
+          {signupEnabled && onCreateAccount ? (
             <TvButton className="secondary" onClick={onCreateAccount}>
               Create account
             </TvButton>
@@ -97,9 +101,9 @@ export function LoginScreen({
           <TvButton className="secondary" onClick={onDeviceLogin}>
             Use another device
           </TvButton>
-          <TvButton className="secondary" onClick={onChangeServer}>
+          {onChangeServer ? <TvButton className="secondary" onClick={onChangeServer}>
             Change server
-          </TvButton>
+          </TvButton> : null}
         </div>
       </section>
     </main>

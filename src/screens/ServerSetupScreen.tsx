@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { isJellyfinAddress } from "../api/silo";
 import { serverRegistry } from "../core/serverRegistry";
 import { TvButton } from "../components/TvButton";
+import { clearPinWithoutAccounts } from "../core/childLock";
 
 export function ServerSetupScreen({
   onContinue,
@@ -28,7 +29,7 @@ export function ServerSetupScreen({
       if (confirmRemove) {
         event.preventDefault();
         event.stopImmediatePropagation();
-        setConfirmRemove(null);
+        keepServer();
         return;
       }
       if (onBack) {
@@ -48,8 +49,15 @@ export function ServerSetupScreen({
     return () => window.removeEventListener("keydown", onKey, true);
   }, [confirmRemove, onContinue, onBack]);
 
+  function keepServer() {
+    const id = confirmRemove;
+    setConfirmRemove(null);
+    if (id) requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-server-remove="${CSS.escape(id)}"]`)?.focus());
+  }
+
   function remove(id: string) {
     serverRegistry.remove(id);
+    clearPinWithoutAccounts(serverRegistry.all());
     setServers(serverRegistry.all());
     setConfirmRemove(null);
   }
@@ -92,6 +100,7 @@ export function ServerSetupScreen({
                 </button>
                 <button
                   data-tv-focusable="true"
+                  data-server-remove={server.id}
                   className="server-row server-row-remove"
                   aria-label={`Remove ${server.name}`}
                   onClick={() => setConfirmRemove(server.id)}
@@ -118,13 +127,13 @@ export function ServerSetupScreen({
         <TvButton onClick={() => void submit()} disabled={!serverUrl.trim()}>{checking ? "Checking..." : "Continue"}</TvButton>
       </section>
       {target ? (
-        <div className="details-more-scrim" data-modal="true" onClick={() => setConfirmRemove(null)}>
+        <div className="details-more-scrim" data-modal="true" onClick={keepServer}>
           <div className="details-more" role="dialog" aria-label="Remove server" onClick={event => event.stopPropagation()}>
             <h2>{target.id === activeId ? `Sign out & remove ${target.name}?` : `Remove ${target.name}?`}</h2>
-            <button type="button" data-tv-focusable="true" autoFocus className="browse-panel-row" onClick={() => remove(target.id)}>
+            <button type="button" data-tv-focusable="true" className="browse-panel-row" onClick={() => remove(target.id)}>
               <span>{target.id === activeId ? "Sign out & remove" : "Remove"}</span>
             </button>
-            <button type="button" data-tv-focusable="true" className="browse-panel-row" onClick={() => setConfirmRemove(null)}>
+            <button type="button" data-tv-focusable="true" autoFocus className="browse-panel-row" onClick={keepServer}>
               <span>Cancel</span>
             </button>
           </div>

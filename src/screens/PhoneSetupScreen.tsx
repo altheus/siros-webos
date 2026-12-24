@@ -1,25 +1,17 @@
 import { useEffect, useRef, useState } from "react";
-import { bindingForServer, newDeviceLoginBinding, pollDeviceLogin, sessionFromApprovedDeviceLogin, startDeviceLogin, type DeviceLoginBinding } from "../api/deviceLogin";
+import { errorText } from "../api/errors";
 import { TvButton } from "../components/TvButton";
+import { createPhoneSetup, phoneSetupCopy, type PhoneSetup, type PhoneSetupView } from "../core/phoneSetup";
 import { getDeviceId } from "../platform/device";
-import {
-  closePairingConnection,
-  pairingAvailable,
-  pollPairing,
-  sendPairingMessage,
-  startPairing,
-  stopPairing,
-  type PairingMessage
-} from "../platform/pairing";
+import { pairingAvailable, pollPairing, startPairing, stopPairing } from "../platform/pairing";
 import type { Session } from "../types";
-
-type Push = Extract<PairingMessage, { type: "pushServer" }>;
 
 /**
  * First screen on a TV with no server (Android TvServerSetupScreen, phone-first):
- * advertises this TV so the Silo phone app can push its server, then runs the
- * device login against that server and reports the result to the phone.
+ * advertises this TV so the Silo phone app can sign it in, to one account or several (#181).
+ * core/phoneSetup.ts runs the session with the phone; this shows where it is.
  * The button is the manual route: the server's address when none is saved, then QR sign-in.
+ * While a phone is connected it is Cancel, and Back does the same.
  * It is also the first screen after a sign-out, with the server still saved.
  */
 export function PhoneSetupScreen({
@@ -31,150 +23,91 @@ export function PhoneSetupScreen({
   /** Why the TV is signed out, when the server ended the sign-in. */
   notice?: string;
   manualLabel?: string;
-  onPaired: (session: Session) => void;
+  /** The accounts the phone signed in, already saved, in the order they first signed in. */
+  onPaired: (accounts: Session[]) => void;
   onManual: () => void;
 }) {
-  const [status, setStatus] = useState("Looking for your phone…");
-  const [code, setCode] = useState("");
+  const [view, setView] = useState<PhoneSetupView>({ kind: "waiting" });
   const [error, setError] = useState("");
-  /** True from the phone's push until that attempt ends: the user is now finishing on the phone. */
-  const [attemptActive, setAttemptActive] = useState(false);
-  const attemptRef = useRef(0);
+  const setupRef = useRef<PhoneSetup | null>(null);
+  const copyRef = useRef<HTMLDivElement | null>(null);
   // The caller passes a new function on every render. Pairing must not restart for that: a
   // restart stops and starts the TV's advertisement, and the phone loses the TV.
   const onPairedRef = useRef(onPaired);
   onPairedRef.current = onPaired;
+  const available = pairingAvailable();
 
   useEffect(() => {
-    if (!pairingAvailable()) {
-      setStatus("Phone pairing is only available on the TV.");
-      return;
-    }
+    if (!available) return;
     let alive = true;
     let since = 0;
     let timer: number | undefined;
+    const setup = createPhoneSetup({ onView: setView, onFinished: accounts => onPairedRef.current(accounts) });
+    setupRef.current = setup;
 
-    const sleep = (ms: number) => new Promise<void>(resolve => { window.setTimeout(resolve, ms); });
-    // One binding per phone connection (#173, Android TV's PairingReceiver): a new phone gets a new one.
-    let sessionBinding: Promise<DeviceLoginBinding | null> | null = null;
-
-    // One push at a time; a newer push (or a cancel) bumps attemptRef and
-    // makes the older attempt stop quietly.
-    async function runAttempt(push: Push) {
-      const attempt = ++attemptRef.current;
-      const current = () => alive && attemptRef.current === attempt;
-      setError("");
-      setCode("");
-      setAttemptActive(true);
-      setStatus("Connecting to your server…");
-      let failure = "auth_failed";
+    const tick = async () => {
+      if (!alive) return;
       try {
-        let started;
-        let binding: DeviceLoginBinding | null = null;
-        try {
-          sessionBinding ??= newDeviceLoginBinding();
-          binding = await bindingForServer(push.serverURL, await sessionBinding);
-          if (!current()) return;
-          started = await startDeviceLogin(push.serverURL, undefined, binding);
-        } catch {
-          failure = "unreachable";
-          throw new Error("Couldn't reach that server from this TV.");
-        }
-        if (!current()) return;
-        setCode(started.user_code);
-        setStatus("Confirm the code on your phone");
-        await sendPairingMessage({
-          type: "deviceStarted",
-          serverURL: push.serverURL,
-          userCode: started.user_code,
-          matchCode: started.match_code
-        });
-
-        const expiresAt = Date.parse(started.expires_at) || Date.now() + started.expires_in * 1000;
-        let interval = Math.max(1, started.interval || 5);
-        while (current()) {
-          if (Date.now() >= expiresAt) { failure = "expired"; throw new Error("The code expired."); }
-          await sleep(interval * 1000);
-          if (!current()) return;
-          const result = await pollDeviceLogin(push.serverURL, started.device_code, binding);
-          if (!current()) return;
-          if (result.status === "approved") {
-            const session = sessionFromApprovedDeviceLogin(push.serverURL, result);
-            await sendPairingMessage({ type: "serverResult", serverURL: push.serverURL, status: "signedIn" }).catch(() => undefined);
-            await closePairingConnection();
-            await stopPairing();
-            onPairedRef.current(session);
-            return;
-          }
-          if (result.status === "denied") { failure = "denied"; throw new Error("The request was declined."); }
-          if (["expired", "consumed", "canceled"].includes(result.status)) { failure = "expired"; throw new Error("The code expired."); }
-          interval = Math.max(1, result.poll_after ?? interval);
-        }
-      } catch (cause) {
-        if (!current()) return;
-        setCode("");
-        setAttemptActive(false);
-        setStatus("Looking for your phone…");
-        setError(cause instanceof Error ? cause.message : "Pairing failed.");
-        await sendPairingMessage({ type: "serverResult", serverURL: push.serverURL, status: "failed", error: failure }).catch(() => undefined);
-        await closePairingConnection();
-      }
-    }
-
-    async function loop() {
-      try {
-        await startPairing("LG webOS TV", getDeviceId());
-      } catch (cause) {
-        if (alive) setError(cause instanceof Error ? cause.message : "Couldn't start phone pairing.");
-        return;
-      }
-      const tick = async () => {
+        const reply = await pollPairing(since);
         if (!alive) return;
-        try {
-          const reply = await pollPairing(since);
-          for (const event of reply.events) {
-            since = Math.max(since, event.seq);
-            if (event.type === "message" && event.message.type === "pushServer") void runAttempt(event.message as Push);
-            else if ((event.type === "message" && (event.message.type === "cancel" || event.message.type === "done")) || event.type === "disconnected") {
-              // The phone stopped or went away: drop the attempt and go back to waiting,
-              // so a stale code and "finishing" state don't stay on screen.
-              attemptRef.current += 1;
-              if (event.type === "disconnected") sessionBinding = null;
-              setCode("");
-              setAttemptActive(false);
-              setStatus("Looking for your phone…");
-            }
-          }
-        } catch { /* keep polling; the service may be restarting */ }
-        timer = window.setTimeout(tick, 1000);
-      };
-      void tick();
-    }
-
-    void loop();
+        for (const event of reply.events) {
+          since = Math.max(since, event.seq);
+          setup.handle(event);
+        }
+      } catch { /* keep polling; the service may be restarting */ }
+      if (alive) timer = window.setTimeout(tick, 1000);
+    };
+    startPairing("LG webOS TV", getDeviceId()).then(tick, (cause) => {
+      if (alive) setError(errorText(cause, "Couldn't start phone pairing."));
+    });
     return () => {
       alive = false;
-      attemptRef.current += 1;
+      setup.dispose();
+      setupRef.current = null;
       if (timer) window.clearTimeout(timer);
       void stopPairing();
     };
-  }, []);
+  }, [available]);
+
+  const waiting = view.kind === "waiting";
+  // With a phone connected, Back ends that session. Otherwise this is an entry page and Back
+  // is the app's, which leaves Hopper.
+  useEffect(() => {
+    if (waiting) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (!["Escape", "Backspace", "Back", "GoBack", "BrowserBack"].includes(event.key) && event.keyCode !== 461 && event.keyCode !== 10009) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      if (!event.repeat) setupRef.current?.dismiss();
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [waiting]);
+
+  const copy = view.kind === "waiting" ? null : phoneSetupCopy(view);
+  const button = copy ? copy.button : manualLabel;
+  // The button goes away while a saved sign-in finishes on the phone; focus comes back with it.
+  useEffect(() => {
+    if (button && (!document.activeElement || document.activeElement === document.body)) copyRef.current?.querySelector("button")?.focus();
+  }, [button]);
 
   return (
     <main className="login-shell server-setup">
       <section className="login-card phone-setup-card">
-        <div className="phone-setup-copy">
+        <div className="phone-setup-copy" ref={copyRef}>
           <div className="eyebrow">Siros for LG webOS</div>
-          <h1>Set up with your phone</h1>
-          {notice ? <div className="signed-out-notice" role="status">{notice}</div> : null}
-          <p>It's the easiest way. There's nothing to type with the remote.</p>
-          <p className="pair-status">{status}</p>
-          {code ? <div className="pair-code">{code}</div> : null}
+          <h1>{copy ? copy.title : "Set up with your phone"}</h1>
+          {notice && !copy ? <div className="signed-out-notice" role="status">{notice}</div> : null}
+          <p>{copy ? copy.detail : "It's the easiest way. There's nothing to type with the remote."}</p>
+          {!copy ? <p className="pair-status">{available ? "Looking for your phone…" : "Phone pairing is only available on the TV."}</p> : null}
+          {copy?.chip ? <p className="pair-status">{copy.chip}</p> : null}
+          {view.kind === "approval" ? <div className="pair-code">{view.code}</div> : null}
+          {copy?.account ? <p className="pair-account">{copy.account}</p> : null}
           {error ? <div className="error">{error}</div> : null}
-          <p className="phone-setup-alt">No phone nearby?</p>
-          <TvButton onClick={onManual}>{manualLabel}</TvButton>
+          {!copy ? <p className="phone-setup-alt">No phone nearby?</p> : null}
+          {button ? <TvButton className={copy ? "phone-setup-action" : ""} onClick={() => { if (copy) setupRef.current?.dismiss(); else onManual(); }}>{button}</TvButton> : null}
         </div>
-        <SetupSteps finishing={attemptActive} />
+        <SetupSteps finishing={!waiting && view.kind !== "failed"} />
       </section>
     </main>
   );

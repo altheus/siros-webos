@@ -3,6 +3,7 @@ export type LibraryLanding = "recommended" | "browse" | "collections" | "authors
 
 import { BrandLockup } from "./BrandMark";
 import { Clock } from "./Clock";
+import { SignOutDialog } from "./ConfirmDialog";
 
 type PrimaryNavId = "home" | "movies" | "series" | "music" | "audiobooks" | "forYou" | "calendar" | "search";
 type LibraryMenuId = "movies" | "series" | "music" | "audiobooks";
@@ -23,6 +24,7 @@ export function TopNav({
   onRequests,
   onHistory,
   onWatchParty,
+  onPickForUs,
   onProfiles,
   onAddProfile,
   onSignOut,
@@ -39,12 +41,16 @@ export function TopNav({
   onHistory: () => void;
   /** Watch Party (#329), after Requests as on Android TV; absent where it isn't offered. */
   onWatchParty?: () => void;
+  /** Pick Something for Us (#448), last under For You; shown only where the server has it. */
+  onPickForUs: () => void;
   onProfiles: () => void;
   onAddProfile: () => void;
   onSignOut: () => void;
   onChangeAccount: () => void;
 }) {
   const [profileOpen, setProfileOpen] = useState(false);
+  // Sign Out asks first (#441); the menu stays open behind the question, so Back returns to its row.
+  const [signingOut, setSigningOut] = useState(false);
   const [openMenu, setOpenMenu] = useState<PrimaryNavId | null>(null);
   const [openLibrary, setOpenLibrary] = useState<number | null>(null);
   const serverName = serverRegistry.active()?.name ?? (() => {
@@ -102,7 +108,7 @@ export function TopNav({
     ...(musicLibraries.length ? [{ id: "music" as const, label: "Music" }] : []),
     ...(audiobookLibraries.length ? [{ id: "audiobooks" as const, label: "Audiobooks" }] : []),
     { id: "forYou", label: "For You" },
-    { id: "calendar", label: "Calendar" }
+    ...(childsApp(session) ? [] : [{ id: "calendar" as const, label: "Calendar" }])
   ];
   // Android TV #881: Switch Profile with several profiles, Add Profile with one and room for
   // another, neither when the account allows one. Switch Profile until the count is known.
@@ -155,6 +161,15 @@ export function TopNav({
     action();
   }
 
+  function keepSignedIn() {
+    setSigningOut(false);
+    requestAnimationFrame(() => document.querySelector<HTMLElement>("[data-profile-menu-item='sign-out']")?.focus());
+  }
+
+  const picksOffered = usePicksOffered(session);
+  // Normally known since soon after the launch (App.tsx); this asks again if that got no answer.
+  useEffect(() => { if (openMenu === "forYou") void checkPicksOffered(session); }, [openMenu, session]);
+
   function showMenu(id: PrimaryNavId) {
     setOpenMenu(["movies", "series", "music", "audiobooks", "forYou"].includes(id) ? id : null);
     setOpenLibrary(null);
@@ -170,6 +185,7 @@ export function TopNav({
     <header
       className="tv-nav"
       onBlurCapture={(event) => {
+        if (signingOut) return;
         if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) {
           setOpenMenu(null);
           setOpenLibrary(null);
@@ -268,6 +284,7 @@ export function TopNav({
                     <CalloutButton icon="sparkles" onClick={() => selectSection("forYou")}>Recommendations</CalloutButton>
                     <CalloutButton icon="heart" onClick={() => selectSection("favorites")}>Favorites</CalloutButton>
                     <CalloutButton icon="bookmark" onClick={() => selectSection("watchlist")}>Watchlist</CalloutButton>
+                    {picksOffered ? <CalloutButton icon="film" onClick={() => { setOpenMenu(null); onPickForUs(); }}>Pick Something for Us</CalloutButton> : null}
                   </div>
                 </div>
               ) : null}
@@ -281,7 +298,7 @@ export function TopNav({
           <ProfileAvatar session={session} />
         </button>
         {profileOpen ? (
-          <div className="profile-menu" data-modal="true" role="menu" aria-label={`${username} profile menu`}>
+          <div className="profile-menu" data-modal={signingOut ? undefined : "true"} role="menu" aria-label={`${username} profile menu`}>
             <div className="profile-menu-header">
               <div className="profile-menu-avatar">
                 <ProfileAvatar session={session} />
@@ -298,14 +315,15 @@ export function TopNav({
             {requestsAvailable === false ? null : <button type="button" className="profile-menu-item" data-tv-focusable="true" data-profile-menu-item="requests" onClick={() => handleProfileAction(onRequests)}><ProfileMenuIcon name="requests" /><span>Requests</span></button>}
             {onWatchParty ? <button type="button" className="profile-menu-item" data-tv-focusable="true" data-profile-menu-item="watch-party" onClick={() => handleProfileAction(onWatchParty)}><ProfileMenuIcon name="watch-party" /><span>Watch Party</span></button> : null}
             <div className="profile-menu-divider" />
-            <button type="button" className="profile-menu-item" data-tv-focusable="true" onClick={() => handleProfileAction(onProfile)}><ProfileMenuIcon name="settings" /><span>Settings</span></button>
+            <button type="button" className="profile-menu-item" data-tv-focusable="true" data-profile-menu-item="settings" onClick={() => handleProfileAction(onProfile)}><ProfileMenuIcon name="settings" /><span>Settings</span></button>
             {profileRow === "switch" ? <button type="button" className="profile-menu-item" data-tv-focusable="true" data-profile-menu-item="switch-profile" onClick={() => handleProfileAction(onProfiles)}><ProfileMenuIcon name="switch-profile" /><span>Switch Profile</span></button> : null}
             {profileRow === "add" ? <button type="button" className="profile-menu-item" data-tv-focusable="true" data-profile-menu-item="add-profile" onClick={() => handleProfileAction(onAddProfile)}><ProfileMenuIcon name="add-profile" /><span>Add Profile</span></button> : null}
-            <button type="button" className="profile-menu-item" data-tv-focusable="true" onClick={() => handleProfileAction(onChangeAccount)}><ProfileMenuIcon name="server" /><span>Change Account</span></button>
-            <button type="button" className="profile-menu-item profile-menu-item-danger" data-tv-focusable="true" onClick={() => handleProfileAction(onSignOut)}><ProfileMenuIcon name="sign-out" /><span>Sign Out</span></button>
+            <button type="button" className="profile-menu-item" data-tv-focusable="true" data-profile-menu-item="change-account" onClick={() => handleProfileAction(onChangeAccount)}><ProfileMenuIcon name="server" /><span>Change Account</span></button>
+            <button type="button" className="profile-menu-item profile-menu-item-danger" data-tv-focusable="true" data-profile-menu-item="sign-out" onClick={() => setSigningOut(true)}><ProfileMenuIcon name="sign-out" /><span>Sign Out</span></button>
           </div>
         ) : null}
       </div>
+      {signingOut ? <SignOutDialog onConfirm={() => { setSigningOut(false); handleProfileAction(onSignOut); }} onCancel={keepSignedIn} /> : null}
     </header>
   );
 }
@@ -456,5 +474,7 @@ function isSiloAsset(value: string) {
 import { useEffect, useState } from "react";
 import { ensureAccessToken, getLibraryCollectionSections, getProfileLimits } from "../api/silo";
 import { profileAvatarText, profileAvatarUrl } from "../core/profileAvatars";
+import { childsApp } from "../core/childProfile";
+import { checkPicksOffered, usePicksOffered } from "../core/picksOffered";
 import { serverRegistry } from "../core/serverRegistry";
 import type { Session, SiloLibrary } from "../types";

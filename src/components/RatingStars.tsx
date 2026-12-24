@@ -27,7 +27,8 @@ export function stepRating(rating: number, direction: -1 | 1) {
   return Math.max(0, Math.min(10, rating + direction));
 }
 
-export function RatingStars({ session, itemId, rating: initial }: { session: Session; itemId: string; rating?: number }) {
+/** `onRated`: the rating the server has taken. */
+export function RatingStars({ session, itemId, rating: initial, onRated }: { session: Session; itemId: string; rating?: number; onRated?: (rating: number) => void }) {
   const [rating, setRating] = useState(initial ?? 0);
   const [draft, setDraft] = useState<number | null>(null);
   const [notice, setNotice] = useState("");
@@ -50,6 +51,7 @@ export function RatingStars({ session, itemId, rating: initial }: { session: Ses
     setNotice("");
     try {
       await setUserRating(session, itemId, next);
+      onRated?.(next);
     } catch {
       setRating(before);
       setNotice("Couldn't save your rating. Try again.");

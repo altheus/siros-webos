@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { noteAudioProbe, noteCadence, summaryCode, summaryText, noteDisplayOutput, notePlan, notePlaybackEvent, noteTvHdr, playbackSummaryLines, resetPlaybackSummary } from "./playbackSummary";
+import { noteAudioProbe, noteCadence, summaryCode, summaryText, noteDisplayOutput, noteSoundOutput, notePlan, notePlaybackEvent, noteTvHdr, playbackSummaryLines, resetPlaybackSummary } from "./playbackSummary";
 
 describe("playbackSummary (#269)", () => {
   beforeEach(resetPlaybackSummary);
@@ -27,6 +27,16 @@ describe("playbackSummary (#269)", () => {
     const lines = playbackSummaryLines();
     expect(lines[1]).toBe("DTS: dtsc probably; claimed yes");
     expect(lines[2]).toMatch(/src mkv hevc 1606p sdr dts$/);
+  });
+
+  it("says where the sound goes and what was claimed for a soundbar (#464)", () => {
+    resetPlaybackSummary();
+    noteSoundOutput("external_arc, digital passThrough; dolby eac3/ac3");
+    noteDisplayOutput({ hdrEvidence: "exact", hdr10: true, hlg: true, dolbyVisionProfiles: [], hdrPassthrough: true, dolbyVision: false, soundbar: "dts as eac3/ac3" });
+    expect(playbackSummaryLines()).toEqual([
+      "Sent: exact, hdr10 true, hlg true, dv none; passthrough on, dv setting off; soundbar dts as eac3/ac3",
+      "Sound: external_arc, digital passThrough; dolby eac3/ac3"
+    ]);
   });
 
   it("says whether this request offered DTS, where the TV qualifies (#273)", () => {

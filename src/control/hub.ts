@@ -4,6 +4,7 @@
  * App.tsx starts and configures it; PlayerScreen registers itself as the player.
  */
 import { cancelDeviceLogin, getDeviceLoginCapability, logoutSession, pollDeviceLogin, startRemotePlaybackLogin } from "../api/deviceLogin";
+import { errorText } from "../api/errors";
 import { getServerIdentity, settleTemporaryRefresh } from "../api/silo";
 import { allowPhone, forgetAllPhones, forgetPhone, isPhoneAllowed } from "../core/allowedPhones";
 import { serverRegistry } from "../core/serverRegistry";
@@ -52,6 +53,8 @@ export type RemoteControlOptions = {
    * with the phone profile's borrowed sign-in (#156) instead of the TV's.
    */
   onLaunch(intent: LaunchIntent, borrowed?: BorrowedPlayback): Promise<void>;
+  /** Asks for the children's PIN before a handoff for another profile (#450); null when none is needed. */
+  permitHandoff?(deviceName: string): { answer: Promise<boolean>; withdraw(): void } | null;
   /** A borrowed sign-in expired while its player was open: close that player. */
   onBorrowedExpired(): void;
   /** A short notice on the TV ("<phone> connected"). */
@@ -242,7 +245,7 @@ function applyLaunch(state: Running, id: string, intent: LaunchIntent, borrowed:
     if (identity) state.handoff.launchFailed(identity);
     // Only this launch: a later one may have taken over after LAUNCH_WAIT_MS.
     if (state.launch === launch) state.launch = null;
-    send(id, errorMessage("launch_failed", reason instanceof Error ? reason.message : "The TV could not play that title."));
+    send(id, errorMessage("launch_failed", errorText(reason, "The TV could not play that title.")));
     publishState(state);
   });
 }
@@ -321,6 +324,7 @@ export function startRemoteControl(options: RemoteControlOptions): () => void {
     ready: (id, profileId) => state.receiver.markReady(id, profileId),
     unready: (id, profileId) => state.receiver.unready(id, profileId),
     closePlayer: () => { if (running === state) state.options.onBorrowedExpired(); },
+    permit: deviceName => options.permitHandoff?.(deviceName) ?? null,
     randomToken,
     now: () => Date.now(),
     sleep: ms => new Promise(resolve => window.setTimeout(resolve, ms))
@@ -355,13 +359,14 @@ export function startRemoteControl(options: RemoteControlOptions): () => void {
   return () => { if (running === state) stopRemoteControl(); };
 }
 
-/** A new profile (or the profile picker): what the receiver may launch as. */
-export function configureRemoteControl(profile: { id: string; name: string } | null) {
+/** A new profile (or the profile picker): what the receiver may launch as. `locked`: a child's, with a PIN set (#450). */
+export function configureRemoteControl(profile: { id: string; name: string } | null, locked = false) {
   const state = running;
   if (!state) return;
   if (state.config.profile?.id === profile?.id && state.config.profile?.name === profile?.name) return;
   state.options = { ...state.options, profile };
   state.config = { ...state.config, profile };
+  if (locked) state.handoff.endUnused();
   state.receiver.configure(state.config);
 }
 

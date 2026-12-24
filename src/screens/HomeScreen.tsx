@@ -5,8 +5,10 @@ import { focusFirstContentCard } from "../navigation/spatial";
 import { loadHomeLayout } from "../api/homeLayout";
 import { arrangeHomeRails, hasLocalHomeLayout, readHomeSectionLayout } from "../core/homeSections";
 import { cachedHomeRails, homeRailsKey, storeHomeRails } from "../core/homeRailsCache";
+import { loadHomeRails } from "../core/launchHome";
+import { useHomeRemovals, withoutRemovedSince } from "../core/homeDismissal";
 import { useWatchStateRefresh } from "../core/watchState";
-import type { HomeRail, Session, SiloItem } from "../types";
+import type { HomeRail, OpenItem, Session } from "../types";
 import { LoadingState } from "../components/LoadingState";
 
 export function HomeScreen({
@@ -15,12 +17,13 @@ export function HomeScreen({
   onExplore
 }: {
   session: Session;
-  onOpen: (item: SiloItem) => void;
+  onOpen: OpenItem;
   onExplore?: (rail: HomeRail) => void;
 }) {
   const key = homeRailsKey(session);
   const [rails, setRails] = useState<HomeRail[]>(() => cachedHomeRails(session) ?? []);
-  const [error, setError] = useState("");
+  const [error, setError] = useState<unknown>(null);
+  const [attempt, setAttempt] = useState(0);
   const [loading, setLoading] = useState(() => !cachedHomeRails(session));
 
   useEffect(() => {
@@ -28,21 +31,26 @@ export function HomeScreen({
     const cached = cachedHomeRails(session);
     if (cached) setRails(cached);
     setLoading(!cached);
-    getHomeRails(session)
+    const startedAt = performance.now();
+    loadHomeRails(session)
       .then((next) => {
-        const merged = storeHomeRails(session, next);
-        if (alive) { setRails(merged); setError(""); }
+        const merged = storeHomeRails(session, withoutRemovedSince(session, next, startedAt));
+        if (alive) { setRails(merged); setError(null); }
       })
       // A failed refresh keeps the rows already on screen.
-      .catch((err) => { if (alive && !cachedHomeRails(session)) setError(err instanceof Error ? err.message : "Failed to load home"); })
+      .catch((err) => { if (alive && !cachedHomeRails(session)) setError(err); })
       .finally(() => alive && setLoading(false));
     return () => { alive = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key]);
+  }, [key, attempt]);
 
-  const refreshRails = useCallback(() => getHomeRails(session)
-    .then(next => setRails(storeHomeRails(session, next)))
-    .catch(() => undefined), [session]);
+  const refreshRails = useCallback(() => {
+    const startedAt = performance.now();
+    return getHomeRails(session)
+      .then(next => { setRails(storeHomeRails(session, withoutRemovedSince(session, next, startedAt))); setError(null); })
+      .catch(() => undefined);
+  }, [session]);
+  const { visible, remove } = useHomeRemovals(session, rails, setRails);
 
   useWatchStateRefresh(refreshRails, 300, 20_000);
 
@@ -58,16 +66,18 @@ export function HomeScreen({
   }, [key, loading]);
 
   useEffect(() => {
-    if (loading) return;
+    if (loading || error) return;
     const frame = requestAnimationFrame(focusFirstContentCard);
     return () => cancelAnimationFrame(frame);
+    // Only when a load ends: rows that come in later by themselves leave focus where it is.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loading]);
 
   // The server sends the rows in the profile's order without the hidden ones. Only a layout still
   // kept on this TV has to be applied here.
-  const arranged = useMemo(() => arrangeHomeRails(rails, readHomeSectionLayout(session)), [rails, session]);
+  const arranged = useMemo(() => arrangeHomeRails(visible, readHomeSectionLayout(session)), [visible, session]);
 
-  if (loading) return <LoadingState label="Loading your Silo" />;
+  if (loading && !error) return <LoadingState label="Loading your Silo" />;
 
   return (
     <FeaturedRailsScreen
@@ -75,7 +85,11 @@ export function HomeScreen({
       session={session}
       onOpen={onOpen}
       onExplore={onExplore}
+      onRemove={remove}
       error={error}
+      errorTitle="Couldn't load Home"
+      onRetry={() => setAttempt(value => value + 1)}
+      retrying={loading}
       emptyTitle="Your library will show up here"
       emptyDescription="Connect a library on your Silo server to get started."
       restoreKey={`home|${key}`}

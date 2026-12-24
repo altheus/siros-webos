@@ -5,11 +5,17 @@
  * login, codes, results) are made by the caller.
  */
 
+import { PlainError } from "../api/errors";
+
 const SERVICE = "luna://io.github.altheus.siros.service";
 
-/** Pairing messages as sent on the wire (see Android `PairingMessage`). */
+/**
+ * Pairing messages as sent on the wire (see Android `PairingMessage`). The phone sends one
+ * `pushServer` per account. `accountName` is who it says it will approve as: for display only,
+ * since nothing checks it.
+ */
 export type PairingMessage =
-  | { type: "pushServer"; serverURL: string; serverName?: string; serverIdentity?: string; endpoints?: Array<{ url: string; kind: string }> }
+  | { type: "pushServer"; serverURL: string; serverName?: string; serverIdentity?: string; endpoints?: Array<{ url: string; kind: string }>; accountName?: string }
   | { type: "deviceStarted"; serverURL: string; userCode: string; matchCode: string }
   | { type: "serverResult"; serverURL: string; status: "signedIn" | "failed"; error?: string }
   | { type: "done" }
@@ -35,7 +41,7 @@ export function pairingAvailable(): boolean {
 function call<T>(method: string, params: Record<string, unknown> = {}): Promise<T> {
   return new Promise((resolve, reject) => {
     if (typeof PalmServiceBridge === "undefined") {
-      reject(new Error("Phone pairing needs a webOS TV."));
+      reject(new PlainError("Phone pairing needs a webOS TV."));
       return;
     }
     const bridge = new PalmServiceBridge();

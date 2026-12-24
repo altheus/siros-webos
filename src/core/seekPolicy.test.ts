@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { decideSeek } from "./seekPolicy";
+import { decideSeek, mountedStreamRange } from "./seekPolicy";
 
 const base = { timeline_offset_seconds: 0, can_seek_anywhere: false, seek_restoration: "player_position" };
 
@@ -26,5 +26,34 @@ describe("decideSeek", () => {
   });
   it("reanchors a target before the mounted stream's origin", () => {
     expect(decideSeek({ ...base, can_seek_anywhere: true, timeline_offset_seconds: 120 }, 60)).toEqual({ kind: "reanchor", reason: "invalid_mapping" });
+  });
+});
+
+describe("mountedStreamRange", () => {
+  const ranges = (...list: [number, number][]) => ({ length: list.length, start: (i: number) => list[i][0], end: (i: number) => list[i][1] });
+  // A resumed remux as Silo plans it: a window with a start and no end, and a clock from 0.
+  const remux = { timeline_offset_seconds: 1000, can_seek_anywhere: false, seek_window_start_seconds: 1000, seek_restoration: "source_position" };
+
+  it("seeks in place to what is buffered", () => {
+    const mounted = mountedStreamRange({ buffered: ranges([0, 55]), seekable: ranges() }, 1000, 1050);
+    expect(mounted).toEqual({ start: 1000, end: 1054, source: "buffered" });
+    expect(decideSeek(remux, 1050, mounted)).toEqual({ kind: "native", playerSeconds: 50 });
+  });
+  it("finds the range that holds the target, not the last one", () => {
+    expect(mountedStreamRange({ buffered: ranges([0, 20], [40, 60]), seekable: ranges() }, 0, 10)?.source).toBe("buffered");
+    expect(mountedStreamRange({ buffered: ranges([0, 20], [40, 60]), seekable: ranges() }, 0, 30)).toBeNull();
+  });
+  it("seeks in place to listed segments, but not at the playlist's growing end", () => {
+    expect(mountedStreamRange({ buffered: ranges([0, 25]), seekable: ranges([0, 300]) }, 1000, 1040)).toEqual({ start: 1000, end: 1290, source: "seekable" });
+    expect(mountedStreamRange({ buffered: ranges([0, 25]), seekable: ranges([0, 45]) }, 1000, 1040)).toBeNull();
+  });
+  it("takes an endless or empty range as no proof", () => {
+    expect(mountedStreamRange({ buffered: ranges([0, 13]), seekable: ranges([0, Number.POSITIVE_INFINITY]) }, 0, 40)).toBeNull();
+    expect(mountedStreamRange({ buffered: ranges(), seekable: ranges([0, 0]) }, 0, 5)).toBeNull();
+  });
+  it("leaves a target before the stream's start to Silo", () => {
+    const mounted = mountedStreamRange({ buffered: ranges([0, 55]), seekable: ranges([0, 300]) }, 1000, 995);
+    expect(mounted).toBeNull();
+    expect(decideSeek(remux, 995, mounted)).toEqual({ kind: "reanchor", reason: "outside_window" });
   });
 });

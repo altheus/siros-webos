@@ -10,16 +10,17 @@ import QRCode from "qrcode";
 import { serverRegistry } from "../core/serverRegistry";
 import { setCardOverlaysEnabled, useCardOverlays } from "../core/cardOverlayStore";
 import { clearDeviceSubtitleAppearance, clearDeviceSubtitleBrightness, clearScopedSetting, clearSetting, getSubtitleBrightness, putSubtitleBrightness, DEFAULT_SUBTITLE_APPEARANCE, getAccountRole, getEffectiveSettings, getMetadataAiAvailable, getSettingsContract, supportsTextOpacity, putProfileSubtitleAppearance, isClientLocal, putDeviceSubtitleAppearance, putScopedSetting, putSetting } from "../api/settings";
+import { errorText } from "../api/errors";
 import { SUBTITLE_APPEARANCE_CHOICES, settingsAppearanceChoices, subtitleChoiceLabel } from "../core/subtitleStyle";
 import type { SettingDefinition, SettingOption, SettingsContract, SubtitleAppearance } from "../api/settings";
 import { brightnessChoices, dimmedRgba, isDefaultBrightness, DEFAULT_SUBTITLE_BRIGHTNESS, SUBTITLE_BRIGHTNESS_KEY, SUBTITLE_RANGE_LABELS, SUBTITLE_RANGES, type SubtitleBrightness, type SubtitleRange } from "../core/subtitleBrightness";
-import { loadPreferredResolution, loadSavedBitrateCap } from "../api/playback";
+import { invalidateWatchDetail, loadPreferredResolution, loadSavedBitrateCap } from "../api/playback";
+import { isSubtitlePreferenceKey, loadSubtitlePreferences } from "../api/subtitlePreference";
 import { audioLanguageLeadChoices, audioLanguagePickerValue, audioLanguageSpecialLabel, isOriginalLanguage } from "../api/audioLanguage";
 import { getPlaybackConnection, resetLearnedLimit, runSpeedTest } from "../api/playbackConnection";
 import type { PlaybackConnection } from "../api/playbackConnection";
 import { getDeviceId } from "../platform/device";
 import { requestV2 } from "../api/silo";
-import { NetworkError } from "../api/connection";
 import { profileLaunchChoices, readProfileLaunchBehavior, writeProfileLaunchBehavior } from "../core/profileLaunch";
 import type { ProfileLaunchBehavior } from "../core/profileLaunch";
 import { HomeSectionsEditor } from "../components/HomeSectionsEditor";
@@ -30,11 +31,15 @@ import { versionLabel } from "../core/appVersion";
 import { SettingsGlyph } from "../components/icons";
 import { isChildProfile } from "../api/diagnostics";
 import { clearClientLogs, exportClientLogs, getClientLogCount, getClientLogEntries, isDebugLoggingEnabled, setDebugLoggingEnabled } from "../core/clientLogs";
+import { HouseholdPinEditor } from "../components/HouseholdPin";
+import { childsApp, posterSizeFor } from "../core/childProfile";
+import { householdPinSet, householdPinSupported, subscribeHouseholdPin } from "../core/childLock";
+import { ConfirmDialog, SignOutDialog } from "../components/ConfirmDialog";
 import { LicensesDialog } from "../components/LicensesDialog";
 import { LoadingState } from "../components/LoadingState";
 import { TvButton } from "../components/TvButton";
 import type { Account, ServerEntry, Session } from "../types";
-import { LOCAL_SETTINGS_STORAGE, localForceAudioPassthrough, setLocalForceAudioPassthrough, type ForceAudioPassthrough } from "../core/playerSettings";
+import { LOCAL_SETTINGS_STORAGE, localForceAudioPassthrough, localSubtitlesAfterSkipBack, setLocalForceAudioPassthrough, setLocalSubtitlesAfterSkipBack, type ForceAudioPassthrough } from "../core/playerSettings";
 import { allowedPhones, subscribeAllowedPhones } from "../core/allowedPhones";
 import { forgetRemotePhone } from "../control/hub";
 import { remoteControlAvailable } from "../platform/remoteControl";
@@ -42,6 +47,8 @@ import { audiobooksShown, SHOW_AUDIOBOOKS_KEY } from "../core/audiobooksShown";
 import { setShowMissingEpisodes, showMissingEpisodes } from "../core/missingEpisodes";
 import { SCREENSAVER_DELAYS, screensaverLabel, screensaverMinutes, setScreensaverMinutes } from "../core/screensaver";
 import { ACCENT_PRESETS, cachedAccent, profileAccentChoice, setProfileAccentChoice } from "../core/accent";
+import { reduceMotionStored, setReduceMotion } from "../core/reduceMotion";
+import { applyTextAppearance } from "../core/textAppearance";
 
 /** Hopper's own policy (docs/privacy.md, published with GitHub Pages). It links to Silo's for the server. */
 const PRIVACY_POLICY_URL = "https://github.com/altheus/siros-webos/blob/siros/docs/privacy.md";
@@ -128,6 +135,8 @@ function mirrorForPlayer(entries: Iterable<[string, unknown]>) {
 }
 
 const USE_PROFILE = "use_profile_setting";
+/** Text size, bold text and high contrast (#458): the profile's, or this TV's own once changed here. */
+const TEXT_APPEARANCE_KEYS = ["ui.text_scale", "ui.text_weight", "ui.high_contrast"];
 /**
  * Keys newer servers added. An older server refuses a read that names a key it doesn't know (422),
  * which would fail every setting in that read, so each is read on its own once the contract has it.
@@ -140,7 +149,8 @@ const RESOLUTION_OPTIONS: Array<{ label: string; value: string }> = [
 const profileLayeredKeys = [
   "playback.preferred_quality", "playback.max_bitrate_kbps", "playback.audio_language",
   "playback.buffering_quality_mode", "playback.next_up_prompt_seconds", "playback.next_up_enabled", "playback.intro_skip_mode",
-  "playback.auto_play_next", "playback.auto_skip_credits", "playback.auto_skip_recap", "ui.theme_music_enabled", "ui.theme_music_loop"
+  "playback.auto_play_next", "playback.auto_skip_credits", "playback.auto_skip_recap", "ui.theme_music_enabled", "ui.theme_music_loop",
+  ...TEXT_APPEARANCE_KEYS
 ];
 /**
  * What Reset playback for this device clears (Android's `PlaybackResetDeviceSettings`, #334): playback
@@ -431,11 +441,15 @@ export function SettingsScreen({
   const refocusAfterLoad = useRef(false);
   const [picker, setPicker] = useState<PickerRequest | null>(null);
   const [screensaver, setScreensaver] = useState(screensaverMinutes);
+  const [afterSkipBack, setAfterSkipBack] = useState(localSubtitlesAfterSkipBack);
   const [missingEpisodes, setMissingEpisodes] = useState(showMissingEpisodes);
   const [accentChoice, setAccentChoice] = useState(() => profileAccentChoice(session.serverUrl, session.profileId));
   const [confirmSignOut, setConfirmSignOut] = useState(false);
   /** Settings → Account & Server: the account whose Sign Out is being confirmed (#181). */
   const [confirmAccount, setConfirmAccount] = useState<{ server: ServerEntry; account: Account; index: number } | null>(null);
+  /** Account & Server: the children's PIN (#450) being set, changed or removed. */
+  const [pinEditor, setPinEditor] = useState<"set" | "change" | "remove" | null>(null);
+  const childPin = useSyncExternalStore(subscribeHouseholdPin, householdPinSet);
   /** Goes up when an account is signed out here, so the list is read again. */
   const [, setAccountsVersion] = useState(0);
   const [diagEligible, setDiagEligible] = useState<boolean | null>(null);
@@ -476,6 +490,7 @@ export function SettingsScreen({
   const [brightness, setBrightness] = useState<{ value: SubtitleBrightness; deviceOnly: boolean } | null>(null);
   const [brightnessRange, setBrightnessRange] = useState<SubtitleRange>("sdr");
   const [posterSize, setPosterSize] = useState("standard");
+  const [reduceMotion, setReduceMotionState] = useState(reduceMotionStored);
   const [sources, setSources] = useState<Map<string, string>>(new Map());
   const writeGeneration = useRef(new Map<string, number>());
   const [connection, setConnection] = useState<PlaybackConnection | null>(null);
@@ -498,7 +513,7 @@ export function SettingsScreen({
   const railRef = useRef<HTMLDivElement | null>(null);
   const activeServer = serverRegistry.active();
 
-  const allKeys = useMemo(() => [...Object.values(keysByCategory).flat().flatMap(group => group.keys), "ui.card_presentation", "ui.title_art", "ui.theme_music_enabled", "ui.theme_music_loop", "playback.subtitle_appearance", "playback.preferred_quality", "playback.max_bitrate_kbps", "playback.audio_language", "playback.buffering_quality_mode", "playback.next_up_prompt_seconds", "playback.intro_skip_mode", "playback.auto_play_next", "playback.auto_skip_credits", "playback.auto_skip_recap", "player.hdr_enabled", "player.dolby_vision_enabled", "player.dv_profile7_hdr10_fallback", "player.resume_rewind_seconds", "player.passout_threshold", "player.video_skip_back_seconds", "player.video_skip_forward_seconds", "player.audiobook_skip_back_seconds", "player.audiobook_skip_forward_seconds",
+  const allKeys = useMemo(() => [...Object.values(keysByCategory).flat().flatMap(group => group.keys), "ui.card_presentation", "ui.title_art", "ui.theme_music_enabled", "ui.theme_music_loop", ...TEXT_APPEARANCE_KEYS, "playback.subtitle_appearance", "playback.preferred_quality", "playback.max_bitrate_kbps", "playback.audio_language", "playback.buffering_quality_mode", "playback.next_up_prompt_seconds", "playback.intro_skip_mode", "playback.auto_play_next", "playback.auto_skip_credits", "playback.auto_skip_recap", "player.hdr_enabled", "player.dolby_vision_enabled", "player.dv_profile7_hdr10_fallback", "player.resume_rewind_seconds", "player.passout_threshold", "player.video_skip_back_seconds", "player.video_skip_forward_seconds", "player.audiobook_skip_back_seconds", "player.audiobook_skip_forward_seconds",
     // Shown under Playback by hand (not from a contract group), so they must be loaded here too,
     // or both rows start as Off and a press can only ever turn them on.
     "catalog.hide_unwatched_episode_images", "catalog.hide_unwatched_episode_overviews"], []);
@@ -568,12 +583,10 @@ export function SettingsScreen({
           const normalized = { ...DEFAULT_SUBTITLE_APPEARANCE, ...(parsedAppearance as Partial<SubtitleAppearance>) };
           setSubtitleAppearance(normalized);
         }
-        const cardValue = effective.get("ui.card_presentation")?.value;
-        if (cardValue && typeof cardValue === "object" && "poster_size" in cardValue) {
-          const size = String((cardValue as { poster_size: unknown }).poster_size);
-          if (["compact", "standard", "large"].includes(size)) setPosterSize(size);
-          document.documentElement.dataset.posterSize = size;
-        }
+        const card = effective.get("ui.card_presentation");
+        const cardSize = posterSizeFor(card?.value, card?.source, childsApp(session));
+        setPosterSize(cardSize);
+        document.documentElement.dataset.posterSize = cardSize;
         setPosterSource(effective.get("ui.card_presentation")?.source ?? "");
         try {
           const capabilities = await requestV2<{ features?: string[]; bandwidth_probe_url?: string }>(session, "/playback/capabilities", { headers: { "X-Silo-Device-Id": getDeviceId() } });
@@ -593,9 +606,9 @@ export function SettingsScreen({
       .catch(reason => {
         if (!alive) return;
         // Once the contract is in, a later step failing is an ordinary error above the pane.
-        if (loaded) { setError(reason instanceof Error ? reason.message : "Could not load settings."); return; }
+        if (loaded) { setError(errorText(reason, "Couldn't load settings.")); return; }
         console.warn("[Siros] settings load failed", reason);
-        setLoadError(reason instanceof NetworkError ? reason.message : "Silo couldn't load these settings.");
+        setLoadError(errorText(reason, "Silo couldn't load these settings."));
         setRetrying(false);
       });
     return () => { alive = false; };
@@ -627,21 +640,6 @@ export function SettingsScreen({
   }, []);
 
   useEffect(() => {
-    if (!confirmAccount) return;
-    const back = () => document.querySelector<HTMLElement>(`[data-setting-key="account-${confirmAccount.index}"]`)?.focus();
-    requestAnimationFrame(() => document.querySelector<HTMLElement>(".settings-confirm [data-tv-focusable='true']")?.focus());
-    const onKey = (event: KeyboardEvent) => {
-      if (!isBackKey(event)) return;
-      event.preventDefault();
-      event.stopImmediatePropagation();
-      setConfirmAccount(null);
-      requestAnimationFrame(back);
-    };
-    window.addEventListener("keydown", onKey, true);
-    return () => window.removeEventListener("keydown", onKey, true);
-  }, [confirmAccount]);
-
-  useEffect(() => {
     if (!playbackAdvanced) return;
     const onKey = (event: KeyboardEvent) => {
       if (!isBackKey(event) || document.querySelector('[data-modal="true"]')) return;
@@ -653,20 +651,6 @@ export function SettingsScreen({
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
   }, [playbackAdvanced]);
-
-  useEffect(() => {
-    if (!confirmSignOut) return;
-    requestAnimationFrame(() => document.querySelector<HTMLElement>(".settings-confirm [data-tv-focusable='true']")?.focus());
-    const onKey = (event: KeyboardEvent) => {
-      if (!isBackKey(event)) return;
-      event.preventDefault();
-      event.stopImmediatePropagation();
-      setConfirmSignOut(false);
-      requestAnimationFrame(() => document.querySelector<HTMLElement>("[data-settings-signout]")?.focus());
-    };
-    window.addEventListener("keydown", onKey, true);
-    return () => window.removeEventListener("keydown", onKey, true);
-  }, [confirmSignOut]);
 
   const definitions = useMemo(() => new Map((contract?.definitions ?? []).map(definition => [definition.key, definition])), [contract]);
 
@@ -685,10 +669,12 @@ export function SettingsScreen({
       if (value == null) await clearSetting(session, definition);
       else await putSetting(session, definition, value);
       mirrorForPlayer([[definition.key, value ?? DEVICE_DEFAULTS[definition.key]]]);
+      // Auto's subtitle pick reads these, some of them from /watch answers kept from before the change (#422).
+      if (isSubtitlePreferenceKey(definition.key)) { invalidateWatchDetail(); void loadSubtitlePreferences(session); }
       return true;
     } catch (reason) {
       setValues(current => new Map(current).set(definition.key, previous));
-      setError(reason instanceof Error ? reason.message : "Could not save this setting.");
+      setError(errorText(reason, "Couldn't save this setting."));
       return false;
     }
   }
@@ -773,6 +759,8 @@ export function SettingsScreen({
     if (definition.key === "playback.preferred_quality") void loadPreferredResolution(session);
     // Every video start sends Maximum Bitrate as its cap (#330).
     if (definition.key === "playback.max_bitrate_kbps") void loadSavedBitrateCap(session);
+    // /watch names the audio that will play, which Auto's subtitle pick goes by (#422).
+    if (definition.key === AUDIO_LANGUAGE_KEY) invalidateWatchDetail();
     return saved;
   }
 
@@ -790,7 +778,7 @@ export function SettingsScreen({
       } catch (reason) {
         setValues(current => new Map(current).set(key, previous));
         setSources(current => new Map(current).set(key, previousSource ?? ""));
-        setError(reason instanceof Error ? reason.message : "Could not save this setting.");
+        setError(errorText(reason, "Couldn't save this setting."));
         return false;
       }
       return true;
@@ -810,10 +798,11 @@ export function SettingsScreen({
     bumpWrite(key);
     try {
       await clearScopedSetting(session, key, "profile_device");
+      if (key === AUDIO_LANGUAGE_KEY) invalidateWatchDetail();
       await refreshPlaybackValue(key);
       return true;
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "Could not reset this setting.");
+      setError(errorText(reason, "Couldn't reset this setting."));
       return false;
     }
   }
@@ -857,6 +846,7 @@ export function SettingsScreen({
         // before deciding there is nothing to clear, or the reset would report success over it.
         const source = sources.has(definition.key) ? sources.get(definition.key) : (await getEffectiveSettings(session, [definition.key])).get(definition.key)?.source;
         if (source === "profile_device" || source === "device") await clearScopedSetting(session, definition.key, "profile_device");
+        if (definition.key === AUDIO_LANGUAGE_KEY) invalidateWatchDetail();
       }
       const effective = await getEffectiveSettings(session, allKeys);
       const resolved = new Map(Array.from(effective.entries()).map(([key, entry]) => [key, entry.value]));
@@ -1168,7 +1158,7 @@ export function SettingsScreen({
       setPosterSize(previousSize);
       setPosterSource(previousSource);
       document.documentElement.dataset.posterSize = previousSize;
-      setError(reason instanceof Error ? reason.message : "Could not save poster size.");
+      setError(errorText(reason, "Couldn't save poster size."));
     }
   }
 
@@ -1180,11 +1170,12 @@ export function SettingsScreen({
       else await clearScopedSetting(session, definition.key, "profile_device");
       const effective = await getEffectiveSettings(session, ["ui.card_presentation"]);
       const entry = effective.get("ui.card_presentation");
-      const size = entry?.value && typeof entry.value === "object" ? String((entry.value as { poster_size?: unknown }).poster_size) : posterSize;
-      if (["compact", "standard", "large"].includes(size)) { setPosterSize(size); document.documentElement.dataset.posterSize = size; }
+      const size = posterSizeFor(entry?.value, entry?.source, childsApp(session));
+      setPosterSize(size);
+      document.documentElement.dataset.posterSize = size;
       setPosterSource(entry?.source ?? "");
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "Could not change poster size scope.");
+      setError(errorText(reason, "Couldn't change poster size scope."));
     }
   }
 
@@ -1195,12 +1186,13 @@ export function SettingsScreen({
       await clearScopedSetting(session, definition.key, "profile_client");
       const effective = await getEffectiveSettings(session, ["ui.card_presentation"]);
       const entry = effective.get("ui.card_presentation");
-      const size = entry?.value && typeof entry.value === "object" ? String((entry.value as { poster_size?: unknown }).poster_size) : "standard";
-      if (["compact", "standard", "large"].includes(size)) { setPosterSize(size); document.documentElement.dataset.posterSize = size; }
+      const size = posterSizeFor(entry?.value, entry?.source, childsApp(session));
+      setPosterSize(size);
+      document.documentElement.dataset.posterSize = size;
       setPosterSource(entry?.source ?? "");
       requestAnimationFrame(() => document.querySelector<HTMLElement>("[data-setting-key='poster-size']")?.focus());
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "Could not reset poster size.");
+      setError(errorText(reason, "Couldn't reset poster size."));
     }
   }
 
@@ -1213,7 +1205,7 @@ export function SettingsScreen({
       await putSetting(session, definition, next);
     } catch (reason) {
       setCardOverlaysEnabled(session, !next);
-      setError(reason instanceof Error ? reason.message : "Could not change poster badges.");
+      setError(errorText(reason, "Couldn't change poster badges."));
     }
   }
 
@@ -1297,6 +1289,39 @@ export function SettingsScreen({
     setThemeMusicPreferences(values.get("ui.theme_music_enabled") === true, values.get("ui.theme_music_loop") === true);
   }, [contract, values]);
 
+  // Changes apply at once: the page follows the rows, and a refused write puts the old value back.
+  useEffect(() => {
+    if (!contract) return;
+    const value = (key: string) => values.has(key) && values.get(key) != null ? values.get(key) : undefined;
+    const scale = value("ui.text_scale");
+    const weight = value("ui.text_weight");
+    const contrast = value("ui.high_contrast");
+    applyTextAppearance({
+      textScale: typeof scale === "string" ? scale : undefined,
+      textWeight: typeof weight === "string" ? weight : undefined,
+      highContrast: contrast === undefined ? undefined : contrast === true || contrast === "true"
+    });
+  }, [contract, values]);
+
+  /** Text size, bold text and high contrast are the profile's settings, overridden here for this TV; Reduce Motion is this TV's alone (#458). */
+  function renderAccessibility() {
+    const scale = definitions.get("ui.text_scale");
+    const weight = definitions.get("ui.text_weight");
+    const contrast = definitions.get("ui.high_contrast");
+    const contrastOn = values.get("ui.high_contrast") === true || values.get("ui.high_contrast") === "true";
+    const bold = values.get("ui.text_weight") === "strong";
+    return (
+      <section className="settings-group">
+        <h3>Accessibility</h3>
+        {scale && contract ? segmentedRow("ui.text_scale", "Text Size", choicesFor(scale, contract, values.get(scale.key)).map(choice => ({ label: choice.label, value: String(choice.value) })), String(values.get(scale.key) ?? "default"), value => void savePlaybackSetting(scale, value)) : null}
+        {weight ? toggleRow("ui.text_weight", "Bold Text", bold, () => void savePlaybackSetting(weight, bold ? "default" : "strong")) : null}
+        {contrast ? toggleRow("ui.high_contrast", "High Contrast", contrastOn, () => void savePlaybackSetting(contrast, !contrastOn)) : null}
+        {useProfileRow("use-profile-text", scale ? "ui.text_scale" : "ui.text_weight", TEXT_APPEARANCE_KEYS)}
+        {toggleRow("reduce-motion", "Reduce Motion", reduceMotion, () => { setReduceMotion(!reduceMotion); setReduceMotionState(!reduceMotion); })}
+      </section>
+    );
+  }
+
   async function writeTitleArt(show: boolean, all: boolean, previousAll: boolean) {
     const key = "ui.title_art";
     const previous = values.get(key);
@@ -1315,7 +1340,7 @@ export function SettingsScreen({
       setValues(current => new Map(current).set(key, previous));
       setTitleArtEnabled(previous !== false);
       setSources(current => new Map(current).set(key, previousSource ?? ""));
-      setError(reason instanceof Error ? reason.message : "Could not save title art.");
+      setError(errorText(reason, "Couldn't save title art."));
     }
   }
 
@@ -1388,7 +1413,7 @@ export function SettingsScreen({
       if (subtitleDeviceOnly) await putDeviceSubtitleAppearance(session, next);
       else await putProfileSubtitleAppearance(session, next);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "Could not save subtitle appearance.");
+      setError(errorText(reason, "Couldn't save subtitle appearance."));
     }
     requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-setting-key='subtitle-appearance-${key}']`)?.focus());
   }
@@ -1398,7 +1423,7 @@ export function SettingsScreen({
     try {
       if (subtitleDeviceOnly) await putDeviceSubtitleAppearance(session, DEFAULT_SUBTITLE_APPEARANCE);
       else await putProfileSubtitleAppearance(session, DEFAULT_SUBTITLE_APPEARANCE);
-    } catch (reason) { setError(reason instanceof Error ? reason.message : "Could not reset subtitle appearance."); return; }
+    } catch (reason) { setError(errorText(reason, "Couldn't reset subtitle appearance.")); return; }
     if (brightness && !isDefaultBrightness(brightness.value)) await saveBrightness(DEFAULT_SUBTITLE_BRIGHTNESS, "subtitle-appearance-reset");
   }
 
@@ -1446,7 +1471,7 @@ export function SettingsScreen({
         }
       } catch (reason) {
         setSubtitleDeviceOnly(!next);
-        setError(reason instanceof Error ? reason.message : "Could not change subtitle scope.");
+        setError(errorText(reason, "Couldn't change subtitle scope."));
         return;
       }
     }
@@ -1602,6 +1627,18 @@ export function SettingsScreen({
     );
   }
 
+  /** The children's PIN (#450), on an adult's profile only: a child's could lock the parents out. */
+  function renderChildPin() {
+    if (session.profileIsChild !== false || !householdPinSupported()) return null;
+    return (
+      <section className="settings-group">
+        <h3>Children's Profiles</h3>
+        <button data-tv-focusable="true" data-setting-key="child-pin" className="option-row settings-row" onClick={() => setPinEditor(childPin ? "change" : "set")}><span>{childPin ? "Change PIN" : "PIN for Leaving"}</span><strong>{childPin ? "On" : "Off"}</strong></button>
+        {childPin ? <button data-tv-focusable="true" data-setting-key="child-pin-remove" className="option-row settings-row" onClick={() => setPinEditor("remove")}><span>Remove PIN</span></button> : null}
+      </section>
+    );
+  }
+
   function signOutConfirmed() {
     if (!confirmAccount) return;
     const { server, account, index } = confirmAccount;
@@ -1616,6 +1653,16 @@ export function SettingsScreen({
     });
   }
 
+  /** Subtitles for a moment after skipping back (#444). Kept on this TV. */
+  function renderSkipBackSubtitles() {
+    return (
+      <section className="settings-group">
+        <h3>While Watching</h3>
+        {toggleRow("subtitles-after-skip-back", "Show After Skipping Back", afterSkipBack, () => { setAfterSkipBack(!afterSkipBack); setLocalSubtitlesAfterSkipBack(!afterSkipBack); })}
+      </section>
+    );
+  }
+
   /**
    * The caption bar's line for a row (#334): what the focused control does, as Android TV shows it under
    * the pane. Rows without one show the category's description. Status lines (a failed reset, a speed
@@ -1625,12 +1672,14 @@ export function SettingsScreen({
     if (!key) return undefined;
     const group = [...keysByCategory.general, ...keysByCategory.subtitles].find(entry => entry.keys.includes(key));
     if (group?.footer) return group.footer;
+    if (key === "subtitles-after-skip-back") return "With subtitles off, a skip back of up to 30 seconds shows them until you're past where you were. Kept on this TV.";
     if (key === "subtitle-match-device") return "Uses this TV's own caption settings instead of the appearance below. Kept on this TV.";
     if (key === "subtitle-device-only") return subtitleDeviceOnly || brightness?.deviceOnly ? "Style and brightness stay on this device." : "Shared across your devices.";
     if (key === "subtitle-appearance-reset") return "Restores font, color, background, position, and brightness to defaults.";
     if (key.startsWith("subtitle-appearance-")) return subtitleDeviceOnly ? "Saved only on this device." : "Shared across your devices.";
     if (key.startsWith("subtitle-brightness-")) return "Dims subtitles without making them transparent; not ones drawn into the picture.";
     if (key.startsWith("phone-")) return "To add a phone, open Silo on a phone on this network and choose this TV. A phone you forget is asked about again.";
+    if (key.startsWith("child-pin")) return "Asked for before leaving a child's profile, or opening Settings on one. Kept on this TV only. The Home button still leaves Siros.";
     if (key.startsWith("account-")) return "Servers and the accounts signed in to them on this TV.";
     if (key.startsWith("player.video_skip_")) return "Used by left and right presses and the on-screen skip buttons. Applies to every device on this profile.";
     if (key.startsWith("player.audiobook_skip_")) return "Used by the audiobook player's skip buttons. Applies to every device on this profile.";
@@ -1638,6 +1687,11 @@ export function SettingsScreen({
       case "profile-launch": return (profileLaunchChoices.find(choice => choice.value === launchBehavior) ?? profileLaunchChoices[0]).detail;
       case "screensaver": return "Shows artwork from your library when nothing has been pressed for a while. Never during playback. Kept on this TV.";
       case "home-sections": return "Choose which rows Home and each library's Recommended page show, and their order.";
+      case "ui.text_scale":
+      case "ui.text_weight":
+      case "ui.high_contrast": return isDeviceOverridden(key) ? "Saved for this TV only." : "Your profile's setting. A change here applies to this TV only.";
+      case "use-profile-text": return "Goes back to your profile's text size, bold text and high contrast.";
+      case "reduce-motion": return "Rows, menus and pictures change at once instead of sliding or fading. Kept on this TV.";
       case "accent-colour": return "Colours progress bars, ticks and the glow behind the screens. Kept on this TV; Server Colour is your admin's choice.";
       case "poster-size":
       case "poster-device-only": return "Poster size syncs with other TVs on this profile unless Only This Device is on.";
@@ -1684,7 +1738,7 @@ export function SettingsScreen({
 
   let pane;
   if (category === "account") {
-    pane = <>{renderAccounts()}{renderPhoneRemote()}</>;
+    pane = <>{renderAccounts()}{renderChildPin()}{renderPhoneRemote()}</>;
   } else if (category === "support") {
     // Report a Problem and the debug logs are for adult profiles; About is for everyone, as on Android TV.
     pane = (
@@ -1710,11 +1764,11 @@ export function SettingsScreen({
       </section>
     ) : <LoadingState />;
   } else if (category === "subtitles") {
-    pane = <>{renderGroups(keysByCategory.subtitles)}{renderSubtitleAppearance()}</>;
+    pane = <>{renderGroups(keysByCategory.subtitles)}{renderSkipBackSubtitles()}{renderSubtitleAppearance()}</>;
   } else if (category === "general") {
     pane = <>{renderProfileLaunch()}{renderGroups(keysByCategory.general)}{renderScreensaver()}</>;
   } else if (category === "appearance") {
-    pane = <>{renderHomeSections()}{renderAccent()}{renderCardPresentation()}{renderTitlePages()}{renderSpoilers()}</>;
+    pane = <>{renderHomeSections()}{renderAccessibility()}{renderAccent()}{renderCardPresentation()}{renderTitlePages()}{renderSpoilers()}</>;
   } else {
     pane = renderPlaybackPane();
   }
@@ -1908,57 +1962,42 @@ export function SettingsScreen({
       ) : null}
 
       {confirmReset ? (
-        <div className="details-more-scrim" data-modal="true" onClick={() => setConfirmReset(false)}>
-          <div className="details-more settings-confirm" role="alertdialog" aria-label="Reset playback for this device" onClick={event => event.stopPropagation()}>
-            <h2>Reset playback for this device?</h2>
-            <p>Clears this device's playback overrides. Subtitles and hardware settings stay as they are.</p>
-            <div className="settings-confirm-actions">
-              <TvButton className="secondary" onClick={() => { setConfirmReset(false); refocus("reset-playback"); }}>Cancel</TvButton>
-              {/* The row goes once nothing is overridden; its notice stays in the Reset group, so focus waits there on the Advanced row. */}
-              <TvButton className="destructive" autoFocus onClick={() => { setConfirmReset(false); refocus("reset-playback"); void resetPlaybackOverrides().then(() => refocus(document.querySelector("[data-setting-key='reset-playback']") ? "reset-playback" : "playback-advanced")); }}>Reset</TvButton>
-            </div>
-          </div>
-        </div>
+        <ConfirmDialog
+          title="Reset playback for this device?"
+          body="Clears this device's playback overrides. Subtitles and hardware settings stay as they are."
+          confirm="Reset"
+          onCancel={() => { setConfirmReset(false); refocus("reset-playback"); }}
+          // The row goes once nothing is overridden; its notice stays in the Reset group, so focus waits there on the Advanced row.
+          onConfirm={() => { setConfirmReset(false); refocus("reset-playback"); void resetPlaybackOverrides().then(() => refocus(document.querySelector("[data-setting-key='reset-playback']") ? "reset-playback" : "playback-advanced")); }}
+        />
       ) : null}
-
 
       {confirmSubtitleReset ? (
-        <div className="details-more-scrim" data-modal="true" onClick={() => setConfirmSubtitleReset(false)}>
-          <div className="details-more settings-confirm" role="alertdialog" aria-label="Reset subtitle style" onClick={event => event.stopPropagation()}>
-            <h2>Reset subtitle style?</h2>
-            <p>Restores font, color, background, position, and brightness to defaults.</p>
-            <div className="settings-confirm-actions">
-              <TvButton className="secondary" onClick={() => { setConfirmSubtitleReset(false); refocus("subtitle-appearance-reset"); }}>Cancel</TvButton>
-              <TvButton className="destructive" autoFocus onClick={() => { setConfirmSubtitleReset(false); void resetSubtitleAppearance(); refocus("subtitle-appearance-reset"); }}>Reset</TvButton>
-            </div>
-          </div>
-        </div>
+        <ConfirmDialog
+          title="Reset subtitle style?"
+          body="Restores font, color, background, position, and brightness to defaults."
+          confirm="Reset"
+          onCancel={() => { setConfirmSubtitleReset(false); refocus("subtitle-appearance-reset"); }}
+          onConfirm={() => { setConfirmSubtitleReset(false); void resetSubtitleAppearance(); refocus("subtitle-appearance-reset"); }}
+        />
       ) : null}
 
+      {pinEditor ? <HouseholdPinEditor mode={pinEditor} onDone={() => { setPinEditor(null); refocus("child-pin"); }} /> : null}
+
       {confirmAccount ? (
-        <div className="details-more-scrim" data-modal="true" onClick={() => setConfirmAccount(null)}>
-          <div className="details-more settings-confirm" role="alertdialog" aria-label="Sign out" onClick={event => event.stopPropagation()}>
-            <h2>Sign out of {confirmAccount.account.username || "this account"}?</h2>
-            <p>It is removed from this TV, with what the TV kept for its profiles. Its profiles and watch history stay on {confirmAccount.server.name}.</p>
-            <div className="settings-confirm-actions">
-              <TvButton className="secondary" onClick={() => { const at = confirmAccount.index; setConfirmAccount(null); requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-setting-key="account-${at}"]`)?.focus()); }}>Cancel</TvButton>
-              <TvButton className="destructive" autoFocus onClick={signOutConfirmed}>Sign out</TvButton>
-            </div>
-          </div>
-        </div>
+        <SignOutDialog
+          username={confirmAccount.account.username}
+          serverName={confirmAccount.server.name}
+          onCancel={() => { const at = confirmAccount.index; setConfirmAccount(null); refocus(`account-${at}`); }}
+          onConfirm={signOutConfirmed}
+        />
       ) : null}
 
       {confirmSignOut ? (
-        <div className="details-more-scrim" data-modal="true" onClick={() => setConfirmSignOut(false)}>
-          <div className="details-more settings-confirm" role="alertdialog" aria-label="Sign out" onClick={event => event.stopPropagation()}>
-            <h2>Sign out?</h2>
-            <p>This TV goes back to the sign-in screen. Your profiles and watch history stay on the server.</p>
-            <div className="settings-confirm-actions">
-              <TvButton className="secondary" onClick={() => setConfirmSignOut(false)}>Cancel</TvButton>
-              <TvButton className="destructive" autoFocus onClick={onSignOut}>Sign out</TvButton>
-            </div>
-          </div>
-        </div>
+        <SignOutDialog
+          onCancel={() => { setConfirmSignOut(false); requestAnimationFrame(() => document.querySelector<HTMLElement>("[data-settings-signout]")?.focus()); }}
+          onConfirm={onSignOut}
+        />
       ) : null}
     </main>
   );

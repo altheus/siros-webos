@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { backdropUrl, getCatalogItem, getContinueWatchingCards, getEpisodes, getSeasons, imageUrl, searchItems } from "../api/silo";
+import { backdropUrl, getCatalogItem, getContinueWatchingCards, imageUrl, searchItems } from "../api/silo";
 import { errorStatus, newSuggestionDraft, type MemberStates, type RoomMember, type RoomPicker, type SuggestionDraft, type WatchPartyCapabilities } from "../api/watchParty";
-import { resolveNextUp } from "../core/episodeNavigation";
+import { nextUpEpisode } from "../api/cardPlay";
 import { episodeLabel } from "../core/episodeLabel";
 import { hidesEpisodeOverview, useEpisodeSpoilerPreferences } from "../core/episodeSpoilers";
 import { currentRoomId, readMemberStates, readPickerRows, stageTitle, suggestionDraftFor, suggestTitle } from "../core/watchParty";
@@ -139,10 +139,7 @@ export function WatchPartyPicker({ session, caps, members, suggest, onClose, onC
   async function episodeFor(series: SiloItem): Promise<SiloItem | null> {
     const shared = sharedEpisode(togetherEntries(rows), series.Id);
     if (shared) return getCatalogItem(session, shared.contentId, series.LibraryId);
-    const seasons = await getSeasons(session, series.Id, series.LibraryId);
-    const numbered = seasons.map(season => season.IndexNumber ?? season.ParentIndexNumber ?? 0);
-    const lists = await Promise.all(numbered.map(number => getEpisodes(session, series.Id, number, series.LibraryId)));
-    return resolveNextUp(lists.flat()) ?? null;
+    return nextUpEpisode(session, series);
   }
 
   const open = async (item: SiloItem) => {
@@ -201,7 +198,7 @@ export function WatchPartyPicker({ session, caps, members, suggest, onClose, onC
         ) : null}
         {shelves.map(shelf => (
           <MediaRail key={shelf.key} rail={{ id: `party-${shelf.key}`, title: shelf.title, items: shelf.items, featured: shelf.wide }}
-            session={session} onOpen={item => void open(item)} slide />
+            session={session} onOpen={item => void open(item)} offersPlay={false} slide />
         ))}
       </div>
       {choice ? <PickerConfirmation session={session} item={choice} caps={caps} members={members} suggest={suggest} onClose={closeChoice} onChosen={onChosen} /> : null}

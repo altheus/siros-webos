@@ -2,19 +2,29 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { backdropUrl } from "../api/silo";
 import { endKeyRepeat, focusFirstContentCard, focusNavigationTarget, keyRepeating } from "../navigation/spatial";
 import { focusFromPointer } from "../navigation/pointer";
+import { forgetPlace, rememberedPlace, rememberPlace } from "../core/returnPlace";
 import { subscribeWatchState } from "../core/watchState";
-import { noteLaunchStep } from "../core/bootSplash";
+import { bootSplashUp, noteLaunchStep, onBootSplashGone } from "../core/bootSplash";
+import { isProgressRow } from "../core/homeDismissal";
 import { HomeHero, warmBackdrop, type HomeHeroHandle } from "./HomeHero";
+import { LoadError } from "./LoadError";
 import { MediaRail } from "./MediaRail";
-import type { HomeRail, Session, SiloItem } from "../types";
+import type { HomeRail, OpenItem, Session, SiloItem } from "../types";
 
 type Props = {
   rails: HomeRail[];
   session: Session;
-  onOpen: (item: SiloItem) => void;
+  onOpen: OpenItem;
   /** Opens a row's full page; enables the trailing "Explore all" card. */
   onExplore?: (rail: HomeRail) => void;
-  error?: string;
+  /** Removes a card from Continue Watching or Next Up (#440); offered on those rows only. */
+  onRemove?: (item: SiloItem, row: string) => void;
+  /** Why there are no rows, when the load failed: shown with Try Again in place of the page. */
+  error?: unknown;
+  /** What couldn't be loaded, for that message. */
+  errorTitle: string;
+  onRetry: () => void;
+  retrying: boolean;
   emptyTitle: string;
   emptyDescription: string;
   emptyMark?: string;
@@ -32,12 +42,6 @@ const rememberedFocus = new Map<string, { railId: string; index: number }>();
 // focus to lives at module level (Android arms an explore-all return the same
 // way). Consumed once by the next mount that finds the row's Explore card.
 let pendingExploreReturn: string | null = null;
-/**
- * The restoreKey of the screen a card was last opened from. On the way back the card gets
- * focus even if something else took it meanwhile: screens that load before showing their rows
- * (For You, Recommended) put focus on their tab while they load.
- */
-let pendingOpenReturn: string | null = null;
 /** Whether Home's first rows have been added to the launch timeline. */
 let homeRowsNoted = false;
 
@@ -56,6 +60,13 @@ const NEEDED_BELOW = 2;
 const IDLE_ABOVE = 2;
 const IDLE_BELOW = 4;
 const LIVE_IDLE_MS = 450;
+/**
+ * While the startup splash is up, only the two rows that fit on the screen are built (#424). All
+ * the rows of the idle range are one long render and commit, which on a TV kept the main thread
+ * from ending the animation on time and gave the first draw more to do. Nobody can press a key yet;
+ * the rest follow once the splash has gone.
+ */
+const LAUNCH_BELOW = 1;
 const MAX_LIVE_ROWS = 9;
 
 /** Row indexes from `above` rows above `centre` to `below` rows below it. */
@@ -76,17 +87,28 @@ function withRows(current: ReadonlySet<number>, rows: Set<number>): ReadonlySet<
   return next ?? current;
 }
 
-export function FeaturedRailsScreen({
+/**
+ * The rows, or why there are none. The two are separate components, so the page starts fresh, with
+ * its remembered card, when a retry brings the rows in; the hero would cover the message (#435).
+ */
+export function FeaturedRailsScreen({ error, errorTitle, onRetry, retrying, ...page }: Props) {
+  if (error && !page.rails.length) {
+    return <main className="content-screen"><LoadError title={errorTitle} cause={error} busy={retrying} onRetry={onRetry} /></main>;
+  }
+  return <FeaturedRails {...page} />;
+}
+
+function FeaturedRails({
   rails,
   session,
   onOpen,
   onExplore,
-  error,
+  onRemove,
   emptyTitle,
   emptyDescription,
   emptyMark = "S",
   restoreKey
-}: Props) {
+}: Omit<Props, "error" | "errorTitle" | "onRetry" | "retrying">) {
   const heroRef = useRef<HomeHeroHandle>(null);
   const focusedCardRef = useRef<{ element: HTMLElement; railId: string; index: number } | undefined>(undefined);
   const restoredFocusRef = useRef(false);
@@ -103,8 +125,9 @@ export function FeaturedRailsScreen({
     return railIndex >= 0 ? { ...remembered, railIndex } : undefined;
   });
   const restorePending = useRef(Boolean(restore));
+  const [underSplash] = useState(bootSplashUp);
   /** Rows that render their cards, by index. */
-  const [live, setLive] = useState<ReadonlySet<number>>(() => rowRange(restore?.railIndex ?? 0, IDLE_ABOVE, IDLE_BELOW));
+  const [live, setLive] = useState<ReadonlySet<number>>(() => underSplash ? rowRange(restore?.railIndex ?? 0, 0, LAUNCH_BELOW) : rowRange(restore?.railIndex ?? 0, IDLE_ABOVE, IDLE_BELOW));
   const liveTimer = useRef<number | undefined>(undefined);
   useEffect(() => () => window.clearTimeout(liveTimer.current), []);
 
@@ -132,7 +155,25 @@ export function FeaturedRailsScreen({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // The splash has gone: build the rows a launch left out, a moment later so a first key press
+  // doesn't wait behind them. A press before that builds the rows it needs, as always.
+  useEffect(() => {
+    if (!underSplash) return;
+    const catchUp = () => {
+      window.clearTimeout(liveTimer.current);
+      liveTimer.current = window.setTimeout(() => rowFocused(lastRow.current), LIVE_IDLE_MS);
+    };
+    // It can go between the first render and this effect.
+    if (!bootSplashUp()) { catchUp(); return; }
+    return onBootSplashGone(catchUp);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   function rowFocused(index: number, moved = false) {
+    if (bootSplashUp()) {
+      setLive(current => withRows(current, rowRange(index, 0, LAUNCH_BELOW)));
+      return;
+    }
     // A held key mounts nothing: each row it passes would cost a frame or more on a TV, so focus
     // moves over the rows' stand-ins (MediaRail) and the row it stops on fills in on release.
     if (keyRepeating()) {
@@ -245,10 +286,11 @@ export function FeaturedRailsScreen({
 
   // Back from a details page: return to the card that was focused, without animating there.
   useLayoutEffect(() => {
-    // Consumed on every mount, even one with nothing to restore, so a later visit from the top
-    // bar is not taken for a return.
-    const returning = Boolean(restoreKey) && pendingOpenReturn === restoreKey;
-    pendingOpenReturn = null;
+    // Opened from here (core/returnPlace): the card gets focus even if something else took it
+    // meanwhile, as screens that load before showing their rows (For You, Recommended) put focus on
+    // their tab while they load. Used up on every mount, even one with nothing to restore.
+    const returning = Boolean(restoreKey) && rememberedPlace(session, restoreKey!) === true;
+    if (restoreKey) forgetPlace(restoreKey);
     if (!restorePending.current || !restore) return;
     restorePending.current = false;
     // Something else holds focus (the top navigation, when Home was chosen from it), or an
@@ -334,10 +376,10 @@ export function FeaturedRailsScreen({
   }
 
 
-  const openFromRow = useCallback((item: SiloItem) => {
-    pendingOpenReturn = restoreKey ?? null;
-    onOpen(item);
-  }, [onOpen, restoreKey]);
+  const openFromRow = useCallback<OpenItem>((item, options) => {
+    if (restoreKey) rememberPlace(session, restoreKey, true);
+    onOpen(item, options);
+  }, [onOpen, restoreKey, session]);
 
   const exploreRail = useCallback((target: HomeRail) => {
     pendingExploreReturn = target.id;
@@ -392,7 +434,6 @@ export function FeaturedRailsScreen({
           return true;
         }}
       />
-      {error ? <div className="error">{error}</div> : null}
       <div
         ref={railsRef}
         className="home-rails"
@@ -417,13 +458,14 @@ export function FeaturedRailsScreen({
             session={session}
             onOpen={openFromRow}
             onExplore={onExplore ? exploreRail : undefined}
+            onRemove={isProgressRow(rail) ? onRemove : undefined}
             live={live.has(index)}
             initialAnchor={restore && restore.railIndex === index ? restore.index : 0}
             slide
           />
         ))}
         </div>
-        {!displayRails.length && !error ? (
+        {!displayRails.length ? (
           <div className="empty-state">
             <span className="empty-state-mark" aria-hidden="true">{emptyMark}</span>
             <h2>{emptyTitle}</h2>

@@ -116,6 +116,9 @@ export function setLocalDolbyVisionEnabled(value: boolean) {
   writeLocal("player.dolby_vision_enabled", value);
 }
 
+/** Show After Skipping Back (#444): subtitles for a moment after a short skip back. On this TV only. */
+export const localSubtitlesAfterSkipBack = () => readLocalSetting("player.subtitles_after_skip_back") !== false;
+export const setLocalSubtitlesAfterSkipBack = (value: boolean) => writeLocal("player.subtitles_after_skip_back", value);
 
 function clampedMs(key: string, limit: number) {
   const value = Number(readLocalSetting(key));
@@ -143,6 +146,15 @@ export const DEFAULT_NEXT_UP_PROMPT_SECONDS = 30;
  */
 export function nextUpOpensItself(enabledSetting: unknown, shuffled: boolean) {
   return shuffled || enabledSetting !== false;
+}
+
+/**
+ * Back on the Up Next card (#428): while the title still plays it closes the card and playback carries on,
+ * as on Apple TV; once it has ended it leaves the player. The same with no countdown, in a shuffle and
+ * with no next title.
+ */
+export function nextUpBack(ended: boolean): "keep" | "leave" {
+  return ended ? "leave" : "keep";
 }
 
 /** The Show Next Up setting as seconds before the end; 0 is "At end". */
