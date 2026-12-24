@@ -83,8 +83,11 @@ function genres(item: Pick<SiloItem, "Genres">, count: number) {
   return (item.Genres ?? []).filter(genre => genre.trim()).slice(0, count).join(", ");
 }
 
-/** A movie's, episode's or series' own page. A series gives its season count in place of a runtime. */
-export function titleFacts(item: SiloItem, seasonCount?: number): HeroFacts {
+/**
+ * A movie's, episode's or series' own page. A series gives its season count in place of a runtime.
+ * `nameType` adds "Movie" or "TV Show", for a screen that offers a title the viewer hasn't opened.
+ */
+export function titleFacts(item: SiloItem, seasonCount?: number, nameType = false): HeroFacts {
   const facts: string[] = [];
   if (item.Type === "Episode") {
     const date = abbreviatedDate(item.AirDate ?? item.ReleaseDate);
@@ -99,10 +102,11 @@ export function titleFacts(item: SiloItem, seasonCount?: number): HeroFacts {
     const runtime = runtimeText(item.RuntimeMinutes);
     if (runtime) facts.push(runtime);
   }
-  // No "Movie" or "TV Show": the viewer opened the title's page and knows (docs/DECISIONS.md).
+  // A title's own page says no "Movie" or "TV Show": the viewer opened it and knows (docs/DECISIONS.md).
+  const type = !nameType ? "" : item.Type === "Series" ? "TV Show" : item.Type === "Movie" ? "Movie" : "";
   const sources = (item.Type === "Episode"
     ? [[seasonLabel(item.ParentIndexNumber), episodeNumber(item)].filter(Boolean).join(" · "), genres(item, 1)]
-    : [genres(item, 2)]).filter(Boolean);
+    : [type, genres(item, 2)]).filter(Boolean);
   return { facts, ratings: titleRatings(item), sources };
 }
 
