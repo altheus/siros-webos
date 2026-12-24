@@ -1060,7 +1060,20 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     else onPlayNext?.(upNext, nextCount);
   }, [upNext, closePlayback, onPlayNext, onShuffleAdvance, shuffle != null]);
 
+  const stopAutoSeek = useCallback(() => {
+    if (autoSeekLoop.current) window.clearInterval(autoSeekLoop.current);
+    autoSeekLoop.current = undefined;
+    setAutoSeekRate(0);
+  }, []);
+
+  const cancelScrub = useCallback(() => {
+    stopAutoSeek();
+    pendingTapDirection.current = 0;
+    setScrubPreview(null);
+  }, [stopAutoSeek]);
+
   const commitApproachingEnd = useCallback((videoEnded: boolean) => {
+    cancelScrub();
     upNextHandled.current = true;
     upNextPendingEnd.current = null;
     const threshold = localPassOutThreshold();
@@ -1074,7 +1087,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     setUpNextCard({ videoEnded });
     setUpNextCountdown(initial == null ? null : { seconds: initial, total: Math.max(initial, 1) });
     setHud(false);
-  }, [autoPlayNext, nextUpEnabled]);
+  }, [autoPlayNext, nextUpEnabled, cancelScrub]);
 
   const onApproachingEnd = useCallback((videoEnded: boolean) => {
     reachedEnd.current = true;
@@ -1100,6 +1113,11 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
       playBookPart.current(current.index + 1);
       return;
     }
+    // A seek along the bar still running has nowhere left to go, and the controls it held up go too.
+    if (ui.current.autoSeekRate !== 0) {
+      cancelScrub();
+      setHud(false);
+    }
     if (shuffle || (nextUpEnabled && resolveNextEpisode && item.Type === "Episode")) {
       onApproachingEnd(true);
       return;
@@ -1108,7 +1126,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     const stopped = closePlayback(false);
     const leave = () => onEnded?.({ stopped });
     if (!filmEndingRef.current.filmEnded(stopped, leave)) leave();
-  }, [resolveNextEpisode, item.Type, onApproachingEnd, closePlayback, onEnded, nextUpEnabled]);
+  }, [resolveNextEpisode, item.Type, onApproachingEnd, closePlayback, onEnded, nextUpEnabled, cancelScrub]);
 
   const keepWatching = useCallback(() => {
     upNextHandled.current = true;
@@ -1467,10 +1485,22 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     if (ui.current.panel || failedRef.current) return; // hold the chrome steady while a panel is open
     setHud(true);
     if (hideTimer.current) window.clearTimeout(hideTimer.current);
-    hideTimer.current = window.setTimeout(() => { hideTimer.current = undefined; setHud(false); }, controlsHideMs(audioGuidanceOn()));
+    hideTimer.current = window.setTimeout(() => {
+      hideTimer.current = undefined;
+      // A seek running along the bar needs the bar on screen; its end arms the timer again.
+      if (ui.current.autoSeekRate === 0) setHud(false);
+    }, controlsHideMs(audioGuidanceOn()));
     if (focus === "transport") transportRef.current?.querySelector<HTMLElement>("button.primary")?.focus();
     if (focus === "scrubber") scrubberRef.current?.focus();
   }, []);
+
+  const autoSeeking = autoSeekRate !== 0;
+  const wasAutoSeeking = useRef(false);
+  useEffect(() => {
+    // Not under Up Next or the page a film ends on, which may still be on its way.
+    if (wasAutoSeeking.current && !autoSeeking && !ui.current.upNextOpen && !filmEndingRef.current.hasEnded()) revealHud();
+    wasAutoSeeking.current = autoSeeking;
+  }, [autoSeeking, revealHud]);
 
   /** Back hides the controls (#437). Focus stays where it was, as when they hide by themselves. */
   const hideHud = useCallback(() => {
@@ -1707,18 +1737,6 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     }
     seekToPosition(target, onFailed);
   }, [seekToPosition]);
-
-  const stopAutoSeek = useCallback(() => {
-    if (autoSeekLoop.current) window.clearInterval(autoSeekLoop.current);
-    autoSeekLoop.current = undefined;
-    setAutoSeekRate(0);
-  }, []);
-
-  const cancelScrub = useCallback(() => {
-    stopAutoSeek();
-    pendingTapDirection.current = 0;
-    setScrubPreview(null);
-  }, [stopAutoSeek]);
 
   const commitScrub = useCallback(() => {
     const target = ui.current.scrubPreview;
@@ -2939,6 +2957,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
         event.preventDefault(); event.stopPropagation();
         if (!event.repeat) {
           stopCleanSeek();
+          cancelScrub();
           performRelativeSeek(-skipRef.current.back, true);
         }
         return;
@@ -2947,6 +2966,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
         event.preventDefault(); event.stopPropagation();
         if (!event.repeat) {
           stopCleanSeek();
+          cancelScrub();
           performRelativeSeek(skipRef.current.forward, true);
         }
         return;
@@ -3504,6 +3524,8 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
             onClick={event => {
               // Pointer: a click on the bar seeks there.
               const rect = event.currentTarget.getBoundingClientRect();
+              // A seek still running would take a later OK back to where it had got to.
+              cancelScrub();
               if (duration > 0 && rect.width > 0) userSeek(clampSeek(((event.clientX - rect.left) / rect.width) * duration, duration));
             }}>
             {segments.map(([start, end], index) => {
