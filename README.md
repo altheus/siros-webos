@@ -89,7 +89,7 @@ LG's player lacks DTS and TrueHD on many models, and plays Profile 7 files as HD
 - DTS and TrueHD are recognised, and can go out over eARC without being decoded. The receiver decodes them, so DTS-HD MA and Atmos arrive whole.
 - Profile 7 is turned into Profile 8.1 as it plays, so the screen gets Dolby Vision. The file on the server isn't changed.
 - Some of those discs carry a full second video layer (FEL). DTS Enabler has an experimental switch that keeps it on the C1 and G1 with firmware 03.53.45.
-- LG's player decrypts HTTPS slowly in software, which can make very large films stall when they come from an `https` address. DTS Enabler 2.115.1, a test version, has an experimental switch for that on the same two TVs.
+- LG's player decrypts HTTPS slowly in software, which can make very large films stall when they come from an `https` address. DTS Enabler 2.116.0 has an experimental switch for that, "Smoother films over HTTPS", on the C1, G1 and A1 with the same firmware.
 
 ### 5. The receiver decodes the sound
 
@@ -140,7 +140,7 @@ On one TV: a rooted LG C1 with webOS 6 (firmware 03.53.45), DTS Enabler 2.112 to
 | FLAC and AAC films | Both played with sound. The FLAC went out untouched. |
 | DTS-HD MA | Reached the receiver as DTS-HD Master Audio from LG's Media Player. Not tried with a film in Siros. |
 | Image subtitles on a 4K film | Moved to the 1080p file at the same place, with the subtitles drawn in. Two short stalls, 0.8 seconds in all. |
-| Large film (about 80 Mbit/s) over HTTPS | With DTS Enabler's HTTPS switch on, 0 of 3 plays of a 75-second scene stalled. With it off, 1 of 2 did. |
+| Large film (about 80 Mbit/s) over HTTPS | On DTS Enabler 2.115.1, the test version that added the HTTPS switch: 0 of 3 plays of a 75-second scene stalled with it on, and 1 of 2 with it off. |
 | Delivery node that can't be reached | The original file carried on from the main server. |
 
 Other TVs, including ones without root, haven't been tested.
