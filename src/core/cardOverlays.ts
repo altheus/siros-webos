@@ -159,7 +159,7 @@ export function parseOverlayPrefs(raw: unknown): CardOverlayPrefs {
     background: hex(style.background, true),
     textColor: hex(style.textColor),
     borderColor: hex(style.borderColor, true),
-    borderWidth: Number.isInteger(style.borderWidth) && (style.borderWidth as number) >= 0 && (style.borderWidth as number) <= 4 ? style.borderWidth as number : undefined,
+    borderWidth: Number.isInteger(style.borderWidth) && (style.borderWidth as number) >= 0 && (style.borderWidth as number) <= 3 ? style.borderWidth as number : undefined,
     weight: typeof style.fontWeight === "string" ? new Map([["regular", 400], ["semibold", 600], ["extrabold", 800]]).get(style.fontWeight) : undefined,
     uppercase: typeof style.uppercase === "boolean" ? style.uppercase : undefined,
     shadow: typeof style.shadow === "boolean" ? style.shadow : undefined
