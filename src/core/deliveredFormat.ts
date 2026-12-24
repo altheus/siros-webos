@@ -121,6 +121,9 @@ const UNPLAYABLE = "Silo converts the video, because the TV can't play it as it 
 const REASONS: Record<string, string> = {
   validated_original_playback: AS_IT_IS,
   client_managed_dynamic_range: AS_IT_IS,
+  // Silo sends a Profile 7 file untouched only to a client that says it converts the video itself.
+  client_dv7_to_dv81: "The TV gets the file as it is, and turns Dolby Vision Profile 7 into 8.1 itself as it plays.",
+  client_dv7_to_hdr10: "The TV gets the file as it is, and plays its HDR10 picture.",
   client_dv8_base_layer: "The TV plays the file as it is, without its Dolby Vision layer.",
   client_dv10_base_layer: "The TV plays the file as it is, without its Dolby Vision layer.",
   container_normalization: REPACKAGED,
