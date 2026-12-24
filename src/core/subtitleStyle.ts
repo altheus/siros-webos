@@ -1,6 +1,12 @@
 import { DEFAULT_SUBTITLE_APPEARANCE, type SubtitleAppearance } from "../api/settings";
 import { dimmedRgba } from "./subtitleBrightness";
 
+/**
+ * How far the box the cues are drawn in moves up from the bottom. `top` on a relative box, not the
+ * `translate` property: that needs Chrome 104, and webOS 6 and 22 ignore it (#482).
+ */
+const POSITION_TOP: Record<SubtitleAppearance["position"], string> = { bottom: "0", "lower-third": "-15vh", top: "-80vh" };
+
 const SIZE_VH: Record<SubtitleAppearance["fontSize"], number> = { small: 3.2, medium: 4, large: 5, xlarge: 6.4, xxlarge: 8 };
 
 export function parseSubtitleAppearance(value: unknown): SubtitleAppearance {
@@ -18,7 +24,7 @@ export function subtitleCueCss(appearance: SubtitleAppearance, brightness = 100)
   const shadow = appearance.backgroundStyle === "shadow" ? "0 2px 6px rgba(0,0,0,.95)" : appearance.backgroundStyle === "outline" ? "-2px 0 #000,2px 0 #000,0 -2px #000,0 2px #000" : "";
   const textShadow = [outline, shadow].filter(Boolean).join(",") || "none";
   const background = appearance.backgroundStyle === "box" ? dimmedRgba(appearance.backgroundColor, brightness, appearance.backgroundOpacity) : "transparent";
-  return `video.player::-webkit-media-text-track-container { align-items: ${appearance.position === "top" ? "flex-start" : "flex-end"}; padding-bottom: 0; padding-top: 0; top: ${appearance.position === "top" ? "0" : "auto"}; bottom: ${appearance.position === "top" ? "auto" : "auto"}; height: 92%; margin-top: ${appearance.position === "top" ? "0" : "auto"}; translate: 0 ${appearance.position === "bottom" ? "0" : appearance.position === "lower-third" ? "-15vh" : "-80vh"}; }
+  return `video.player::-webkit-media-text-track-container { position: relative; top: ${POSITION_TOP[appearance.position] ?? "0"}; height: 92%; }
   video.player::cue { background-color: transparent; }
   video.player::cue { color: ${dimmedRgba(appearance.fontColor, brightness, appearance.textOpacity)}; font-family: ${appearance.fontFamily}; font-size: ${SIZE_VH[appearance.fontSize] ?? 5}vh; background-color: ${background}; text-shadow: ${textShadow}; }`;
 }
