@@ -72,7 +72,9 @@ On **Preferred**, Siros moves to a converted stream, and says so, when:
 - the TV can't open or decode it, leaves out its sound, or hasn't started a file sent because of a Force setting within 20 seconds
 - you pick a lower quality, an image subtitle, or a sound track the TV can't switch to by itself
 
-If the TV had been playing the original for 30 seconds or more, Siros starts the original again once before it gives up on it. A slow connection never causes a conversion, and image subtitles are never turned on by themselves. The next title starts with the original again.
+If the TV had been playing the original for 30 seconds or more, Siros starts the original again once before it gives up on it. A 4K picture is never transcoded on Preferred. Siros takes a 4K stream from Silo only if the picture is copied as it is (the sound may be converted). Otherwise it plays the film's 1080p file from the same position, and says so. If there's no 1080p file, the original stays or you get an error.
+
+A slow connection never causes a conversion, and image subtitles are never turned on by themselves. The next title starts with the original again.
 
 On **Auto**, a file the TV refuses starts again over HLS, and your quality limits and connection speed can make Silo convert too.
 

@@ -8,6 +8,8 @@ let terminal: { reason: string; message: string } | null = null;
 let serverList: string[] = [];
 /** Silo can only convert the file. */
 let originalRefused = false;
+let converted = "server_remux_hls";
+let source: Record<string, unknown> = { video_codec: "hevc" };
 vi.mock("./silo", () => ({
   requestV2: vi.fn(async (_session: unknown, path: string, init?: { body?: string }) => {
     if (path === "/playback/capabilities") return { installation_id: "installation", features: serverList };
@@ -15,7 +17,7 @@ vi.mock("./silo", () => ({
     if (originalRefused) {
       const converts = calls[calls.length - 1].body?.client_playback_context?.deliveries.hls.enabled;
       if (!converts) return { outcome: "adaptation_unavailable", terminal: { reason: "container_unsupported", message: "No route." }, server_features: serverList };
-      return { outcome: "playable", server_features: serverList, playback_plan: { plan_id: "plan", session_id: "session", plan_attempt_key: "key", delivery: "server_remux_hls", source: { video_codec: "hevc" }, selected_tracks: {}, available_qualities: [] } };
+      return { outcome: "playable", server_features: serverList, playback_plan: { plan_id: "plan", session_id: "session", plan_attempt_key: "key", delivery: converted, source, selected_tracks: {}, available_qualities: [] } };
     }
     if (terminal) return { outcome: "adaptation_unavailable", terminal, server_features: serverList };
     return { outcome: "playable", server_features: serverList, playback_plan: { plan_id: "plan", session_id: "session", plan_attempt_key: "key", delivery, source: { video_codec: "hevc" }, selected_tracks: {}, available_qualities: [] } };
@@ -28,7 +30,7 @@ vi.mock("../platform/capabilities", async importOriginal => ({
   probePlaybackCapabilities: () => ({ platform: "webOS", userAgent: "", codecs: { h264: true, hevc: true, aac: true, ac3: true, eac3: true }, mediaSource: true, eme: true })
 }));
 
-const { allowDirectPlay, fromDeliveryNode, NODE_REFUSED, PlaybackRefused, replanPlaybackV3, setSavedBitrateCap, startPlaybackV3 } = await import("./playback");
+const { allowDirectPlay, fromDeliveryNode, NODE_REFUSED, PlaybackRefused, replanPlaybackV3, setSavedBitrateCap, startPlaybackV3, TRANSCODE_4K } = await import("./playback");
 const { catalogAutoSubtitleCandidates } = await import("../core/autoSubtitle");
 const session = { serverUrl: "https://silo.test", profileId: "profile", accessToken: "a" } as Session;
 const film = { file_id: 1, container: "mkv", codec_video: "hevc", audio_tracks: [{ index: 0, codec: "eac3", channels: 6, default: true }] };
@@ -37,7 +39,7 @@ const sent = () => calls[calls.length - 1].body;
 const turnOn = () => localStorage.setItem(LOCAL_SETTINGS_STORAGE, JSON.stringify({ "player.direct_play_only": true }));
 const offered = (body: any) => Object.entries(body.client_playback_context.deliveries).filter(([, value]: any) => value.enabled || value.supported_on_device).map(([name]) => name);
 
-const reset = () => { calls.length = 0; delivery = "original_http"; terminal = null; originalRefused = false; serverList = []; localStorage.clear(); allowDirectPlay(true); setSavedBitrateCap(null); };
+const reset = () => { calls.length = 0; delivery = "original_http"; terminal = null; originalRefused = false; converted = "server_remux_hls"; source = { video_codec: "hevc" }; serverList = []; localStorage.clear(); allowDirectPlay(true); setSavedBitrateCap(null); };
 beforeEach(reset);
 afterEach(reset);
 
@@ -193,6 +195,19 @@ describe("Direct Play on Preferred", () => {
     const state = { ...await start("original"), attemptedKeys: [] };
     originalRefused = true;
     await expect(replanPlaybackV3(session, state, "failure_recovery", 10, "original", {}, null, { classification: NODE_REFUSED })).rejects.toBeInstanceOf(PlaybackRefused);
+  });
+
+  it("never plays a transcoded 4K picture, but takes one that is copied", async () => {
+    prefer();
+    originalRefused = true;
+    source = { video_codec: "hevc", width: 3840, height: 1600 };
+    await expect(start("original")).resolves.toMatchObject({ plan: { delivery: "server_remux_hls", effective_media_file_id: 1 } });
+    allowDirectPlay(true);
+    converted = "server_transcode_hls";
+    await expect(start("original")).rejects.toMatchObject({ reason: TRANSCODE_4K });
+    allowDirectPlay(true);
+    source = { video_codec: "hevc", width: 1920, height: 1080 };
+    await expect(start("original")).resolves.toMatchObject({ plan: { delivery: "server_transcode_hls" } });
   });
 
   it("never picks an image subtitle by itself", () => {

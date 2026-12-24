@@ -69,12 +69,12 @@ const signatureHearingImpaired = (signature: SubtitleTrackSignature) => hearingI
 export const namesCommentary = (label: string | null | undefined) => /(^|[^a-z0-9])comment[a-z]/i.test(label ?? "");
 
 /** Hopper shows no image subtitles itself, so Silo burns every one of them into the picture. */
-const needsBurnIn = (track: Pick<AutoSubtitleCandidate, "codec">) => /pgs|vobsub|dvd_?sub|dvb_?sub/i.test(track.codec ?? "");
+export const imageSubtitle = (track: { codec?: string }) => /pgs|vobsub|dvd_?sub|dvb_?sub/i.test(track.codec ?? "");
 
 /** Smaller is better, first difference decides. A commentary subtitles the commentary, not the film. */
 const preference = (track: AutoSubtitleCandidate) => [
   Number(namesCommentary(track.title)),
-  Number(needsBurnIn(track)),
+  Number(imageSubtitle(track)),
   Number(Boolean(track.forced)),
   Number(isHearingImpaired(track)),
   Math.max(0, SOURCES.indexOf(track.source ?? ""))
@@ -193,7 +193,7 @@ export function catalogAutoSubtitleCandidates(tracks: SubtitleTrack[]): AutoSubt
     hearingImpaired: track.hearing_impaired,
     source: track.external ? "external" : "embedded",
     // Direct Play on Preferred or Only: subtitles nobody picked never cost the original picture.
-    unplayable: catalogSubtitleUnplayable(track) || localDirectPlay() !== "auto" && needsBurnIn(track)
+    unplayable: catalogSubtitleUnplayable(track) || localDirectPlay() !== "auto" && imageSubtitle(track)
   }));
 }
 

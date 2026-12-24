@@ -510,7 +510,7 @@ export function degradationCodes(plan: Pick<PlaybackPlan, "degradation_warnings"
     .filter(Boolean);
 }
 
-function resolutionHeight(resolution?: string): number {
+export function resolutionHeight(resolution?: string): number {
   const value = resolution?.trim().toLowerCase() ?? "";
   if (value === "4k" || value === "uhd" || value === "2160p") return 2160;
   if (value === "8k" || value === "4320p") return 4320;
@@ -854,6 +854,18 @@ export function fromDeliveryNode(session: Pick<Session, "serverUrl">, plan: Pick
 /** The last check: a plan that isn't the original file is never played while only that was asked for. */
 function refusesPlan(plan: PlaybackPlan) { return originalOnly() && !isDirectPlay(plan); }
 
+/** The reason code of the refusal below. */
+export const TRANSCODE_4K = "transcode_4k";
+/**
+ * Direct Play on Preferred never plays a 4K file whose picture Silo re-encodes (`server_transcode_*`).
+ * A remux copies the picture, so it may play. By width too: a widescreen 4K film is 3840 by 1600.
+ */
+function refuse4kTranscode(plan: PlaybackPlan, version?: Pick<FileVersion, "resolution">) {
+  const { width = 0, height = 0 } = plan.source ?? {};
+  const is4k = width || height ? width >= 3200 || height >= 1800 : resolutionHeight(version?.resolution) >= 1800;
+  if (localDirectPlay() === "prefer" && is4k && /transcode/i.test(plan.delivery)) throw new PlaybackRefused("This 4K file can't play here without being transcoded, and there's no 1080p version to play instead.", TRANSCODE_4K);
+}
+
 /**
  * Short-lived /watch cache: Details reads it, then the player needs the same response moments
  * later. Reusing it removes one serial round trip from Play-to-first-frame. Kept brief so resume
@@ -1082,6 +1094,14 @@ async function startOnce(session: Session, detail: WatchDetail, version: FileVer
     void stopPlayback(session, plan.session_id).catch(() => undefined);
     throw new PlaybackRefused(directPlayOnlyRefusal("Silo offered a converted stream"));
   }
+  try {
+    refuse4kTranscode(plan, version);
+  } catch (reason) {
+    void stopPlayback(session, plan.session_id).catch(() => undefined);
+    throw reason;
+  }
+  // Some servers leave the playing file out: the tracks on screen and a restart must be this file's.
+  plan.effective_media_file_id ??= version.file_id;
   return { plan, playbackAttemptId, planAttemptId: uuid("plan"), capKbps: cap, quality };
 }
 
@@ -1143,6 +1163,7 @@ async function replanOnce(session: Session, state: { plan: PlaybackPlan; playbac
   noteServerFeatures(session, decision);
   const plan = requirePlan(decision);
   if (refusesPlan(plan)) throw new PlaybackRefused(directPlayOnlyRefusal("Silo offered a converted stream"));
+  refuse4kTranscode(plan, playingVersion(startedVersions, plan, undefined));
   return { plan, playbackAttemptId: state.playbackAttemptId, planAttemptId: uuid("plan"), attemptedKeys: operation === "failure_recovery" ? attemptedKeys : [], capKbps: cap };
 }
 
