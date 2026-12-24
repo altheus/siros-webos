@@ -80,3 +80,35 @@ describe("OK on a menu row that closes the menu (#470)", () => {
     expect(play).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("OK with the controls hidden", () => {
+  const video = () => host.querySelector("video")!;
+  const shown = () => host.querySelector(".player-chrome")!.classList.contains("visible");
+  let pause: ReturnType<typeof vi.fn>;
+  beforeEach(async () => {
+    pause = vi.fn();
+    vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(pause as never);
+    Object.defineProperty(video(), "paused", { configurable: true, get: () => false });
+    await act(async () => { for (const type of ["play", "playing"]) video().dispatchEvent(new Event(type)); });
+    expect(shown()).toBe(true);
+    await act(async () => { document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })); });
+    expect(shown()).toBe(false);
+  });
+
+  it("only brings them up, on Pause; the next press pauses", async () => {
+    await ok("keydown");
+    await ok("keyup");
+    expect(shown()).toBe(true);
+    expect(pause).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(button("Pause"));
+    await ok("keydown");
+    await ok("keyup");
+    expect(pause).toHaveBeenCalledTimes(1);
+  });
+
+  it("so does a click on the picture", async () => {
+    await act(async () => { video().click(); });
+    expect(shown()).toBe(true);
+    expect(pause).not.toHaveBeenCalled();
+  });
+});
