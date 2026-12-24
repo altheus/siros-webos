@@ -34,14 +34,7 @@ export function themeMusicWrites(mode: ThemeMusicMode, loopSupported: boolean): 
   return writes;
 }
 
-/**
- * Where a press moves an inline pill row, as Android TV's `TvSettingsSegmentedRow`: Left and Right
- * step one option and stop at the ends, OK steps forward and wraps. Left on the first option is
- * `null`, so focus goes back to the category rail.
- */
-export function segmentStep(index: number, count: number, key: "left" | "right" | "ok"): number | null {
-  if (count <= 0) return null;
-  if (key === "ok") return (index + 1) % count;
-  if (key === "left") return index > 0 ? index - 1 : null;
-  return Math.min(index + 1, count - 1);
+/** The pill OK moves an inline pill row to: one forward, wrapping (Android TV's `TvSettingsSegmentedRow`). */
+export function nextSegment(index: number, count: number): number {
+  return count > 0 ? (index + 1) % count : 0;
 }
