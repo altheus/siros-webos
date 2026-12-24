@@ -99,6 +99,14 @@ describe("Back on the Up Next card (#428)", () => {
     expect(onPlayNext).not.toHaveBeenCalled();
   });
 
+  it.each([["while it plays", false], ["after the end", true]])("leaves at the Stop key %s (#497)", async (_name, ended) => {
+    await show();
+    if (ended) await end(); else await openWhilePlaying();
+    await act(async () => { (document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent("keydown", { key: "MediaStop", bubbles: true, cancelable: true })); });
+    expect(onBack).toHaveBeenCalledTimes(1);
+    expect(onPlayNext).not.toHaveBeenCalled();
+  });
+
   it("ignores the release of an OK pressed before the card came up", async () => {
     await show();
     const ok = (type: "keydown" | "keyup") => act(async () => { document.body.dispatchEvent(new KeyboardEvent(type, { key: "Enter", bubbles: true, cancelable: true })); });
@@ -110,5 +118,16 @@ describe("Back on the Up Next card (#428)", () => {
     expect(card()).not.toBeNull();
     expect(play).not.toHaveBeenCalled();
     expect(onPlayNext).not.toHaveBeenCalled();
+  });
+});
+
+describe("Rewind and Fast Forward on the Up Next card", () => {
+  it.each([["Rewind", 412], ["Fast Forward", 417]])("%s leaves focus on the card", async (_name, keyCode) => {
+    await show();
+    await openWhilePlaying();
+    const focused = document.activeElement;
+    expect(focused?.closest(".player-next-up")).not.toBeNull();
+    await act(async () => { focused!.dispatchEvent(new KeyboardEvent("keydown", { key: "Unidentified", keyCode, bubbles: true, cancelable: true })); });
+    expect(document.activeElement).toBe(focused);
   });
 });

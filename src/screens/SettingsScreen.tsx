@@ -2,7 +2,7 @@ import { deviceCaptioningAppearance, getSubtitleMatchesDevice, setSubtitleMatche
 import { setTitleArtEnabled } from "../core/titleArt";
 import { ADVISORY_AGE_KEY, setAdvisoryAgeShown } from "../core/advisoryAge";
 import { setThemeMusicPreferences } from "../core/themeMusic";
-import { nextEpisodeMode, nextEpisodeWrites, segmentStep, themeMusicMode, themeMusicWrites, type NextEpisodeMode, type ThemeMusicMode } from "../core/settingsModes";
+import { nextEpisodeMode, nextEpisodeWrites, nextSegment, themeMusicMode, themeMusicWrites, type NextEpisodeMode, type ThemeMusicMode } from "../core/settingsModes";
 import { ProfileAvatar } from "../components/TopNav";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { playbackSummaryLines } from "../core/playbackSummary";
@@ -684,6 +684,14 @@ export function SettingsScreen({
     requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-setting-key='${key}']`)?.focus());
   }
 
+  /** After a save: puts focus back on its row only if nothing holds it, never off what the viewer moved to. */
+  function refocusIfLost(key: string) {
+    requestAnimationFrame(() => {
+      if (document.activeElement && document.activeElement !== document.body) return;
+      document.querySelector<HTMLElement>(`[data-setting-key='${key}']`)?.focus();
+    });
+  }
+
   function openSettingPicker(definition: SettingDefinition) {
     const key = definition.key;
     const layered = profileLayeredKeys.includes(key) && (definition.allowed_scopes ?? []).includes("profile_device");
@@ -910,12 +918,12 @@ export function SettingsScreen({
 
   /**
    * Android TV's inline pill row (`TvSettingsSegmentedRow`, #334) for a choice of two to four.
-   * Left and Right change the choice and stop at the ends (Left on the first goes back to the
-   * rail); OK steps forward and wraps; the pointer picks a pill directly.
+   * Only OK changes it, stepping forward and wrapping, and the pointer picks a pill directly.
+   * Left and Right are spatial navigation's, as on every other row: Left goes back to the rail.
    */
   function segmentedRow<T extends string>(key: string, label: string, options: Array<{ label: string; value: T }>, selected: T, onSelect: (value: T) => void) {
     const index = Math.max(0, options.findIndex(option => option.value === selected));
-    const pick = (to: number | null) => { if (to != null && to !== index) onSelect(options[to].value); };
+    const pick = (to: number) => { if (to !== index && options[to]) onSelect(options[to].value); };
     return (
       <button
         key={key}
@@ -923,17 +931,9 @@ export function SettingsScreen({
         data-setting-key={key}
         className="option-row settings-row settings-segmented"
         aria-label={`${label}: ${options[index]?.label ?? ""}`}
-        onKeyDown={event => {
-          if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
-          const to = segmentStep(index, options.length, event.key === "ArrowLeft" ? "left" : "right");
-          if (to == null) return;
-          event.preventDefault();
-          event.stopPropagation();
-          pick(to);
-        }}
         onClick={event => {
           const pill = (event.target as HTMLElement).closest<HTMLElement>("[data-segment]");
-          pick(pill ? Number(pill.dataset.segment) : segmentStep(index, options.length, "ok"));
+          pick(pill ? Number(pill.dataset.segment) : nextSegment(index, options.length));
         }}
       >
         {rowLabel(key, label)}
@@ -1133,7 +1133,7 @@ export function SettingsScreen({
   function changeAppearance(key: keyof SubtitleAppearance) {
     if (!appearanceDefinition) return;
     const title = key === "fontSize" ? "Font size" : key === "fontFamily" ? "Font family" : key === "fontColor" ? "Font color" : key === "textOpacity" ? "Text opacity" : key === "backgroundColor" ? "Background color" : key === "backgroundStyle" ? "Background style" : key === "backgroundOpacity" ? "Background opacity" : key === "textOutline" ? "Text outline" : key === "textOutlineColor" ? "Outline color" : "Position";
-    setPicker({ title, choices: settingsAppearanceChoices(key, subtitleAppearance[key]), current: subtitleAppearance[key], returnKey: `subtitle-appearance-${key}`, onPick: value => { setPicker(null); void chooseAppearance(key, value); } });
+    setPicker({ title, choices: settingsAppearanceChoices(key, subtitleAppearance[key]), current: subtitleAppearance[key], returnKey: `subtitle-appearance-${key}`, onPick: value => { setPicker(null); void chooseAppearance(key, value); refocus(`subtitle-appearance-${key}`); } });
   }
   async function writePoster(next: string, scope: "profile_device" | "profile_client") {
     const definition = definitions.get("ui.card_presentation");
@@ -1180,7 +1180,7 @@ export function SettingsScreen({
       setPosterSize(size);
       document.documentElement.dataset.posterSize = size;
       setPosterSource(entry?.source ?? "");
-      requestAnimationFrame(() => document.querySelector<HTMLElement>("[data-setting-key='poster-size']")?.focus());
+      refocusIfLost("poster-size");
     } catch (reason) {
       setError(errorText(reason, "Couldn't reset poster size."));
     }
@@ -1393,7 +1393,7 @@ export function SettingsScreen({
   async function chooseAppearance(field: string, value: unknown) {
     if (field === "posterSize") {
       await writePoster(String(value), posterSource === "profile_device" ? "profile_device" : "profile_client");
-      requestAnimationFrame(() => document.querySelector<HTMLElement>("[data-setting-key='poster-size']")?.focus());
+      refocusIfLost("poster-size");
       return;
     }
     const key = field as keyof SubtitleAppearance;
@@ -1405,7 +1405,7 @@ export function SettingsScreen({
     } catch (reason) {
       setError(errorText(reason, "Couldn't save subtitle appearance."));
     }
-    requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-setting-key='subtitle-appearance-${key}']`)?.focus());
+    refocusIfLost(`subtitle-appearance-${key}`);
   }
   /** Reset subtitle style: the appearance and, where the server has it, the brightness (Android TV, #334). */
   async function resetSubtitleAppearance() {
@@ -1423,14 +1423,14 @@ export function SettingsScreen({
     setBrightness({ ...brightness, value });
     try { await putSubtitleBrightness(session, value, brightness.deviceOnly); }
     catch { setBrightness(previous); setError("Couldn't save subtitle brightness. Try again."); }
-    refocus(focusKey);
+    refocusIfLost(focusKey);
   }
   function pickBrightness(range: SubtitleRange) {
     if (!brightness) return;
     setBrightnessRange(range);
     const current = brightness.value[range];
     const returnKey = `subtitle-brightness-${range}`;
-    setPicker({ title: `${SUBTITLE_RANGE_LABELS[range]} Brightness`, choices: brightnessChoices(current).map(value => ({ label: `${value}%`, value })), current, returnKey, onPick: value => { setPicker(null); void saveBrightness({ ...brightness.value, [range]: Number(value) }, returnKey); } });
+    setPicker({ title: `${SUBTITLE_RANGE_LABELS[range]} Brightness`, choices: brightnessChoices(current).map(value => ({ label: `${value}%`, value })), current, returnKey, onPick: value => { setPicker(null); void saveBrightness({ ...brightness.value, [range]: Number(value) }, returnKey); refocus(returnKey); } });
   }
   async function toggleBrightnessDeviceOnly() {
     if (!brightness) return;
@@ -1955,7 +1955,7 @@ export function SettingsScreen({
           confirm="Reset"
           onCancel={() => { setConfirmReset(false); refocus("reset-playback"); }}
           // The row goes once nothing is overridden; its notice stays in the Reset group, so focus waits there on the Advanced row.
-          onConfirm={() => { setConfirmReset(false); refocus("reset-playback"); void resetPlaybackOverrides().then(() => refocus(document.querySelector("[data-setting-key='reset-playback']") ? "reset-playback" : "playback-advanced")); }}
+          onConfirm={() => { setConfirmReset(false); refocus("reset-playback"); void resetPlaybackOverrides().then(() => refocusIfLost(document.querySelector("[data-setting-key='reset-playback']") ? "reset-playback" : "playback-advanced")); }}
         />
       ) : null}
 

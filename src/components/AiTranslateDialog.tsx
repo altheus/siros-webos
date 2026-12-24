@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { AiTranslateStore } from "../core/aiTranslateJob";
-import { languageDisplayName, languageOptions, languageSearchCode } from "../core/languageNames";
+import { languageBase, languageDisplayName, languageOptions } from "../core/languageNames";
 import type { AiStatus } from "../api/subtitles";
 
 export type AiSource = { label: string; index: number; language: string };
@@ -82,7 +82,7 @@ export function AiTranslateDialog({ store, status, subtitleSources, audioSources
     }
     const source = audioSources[audioIndex];
     if (!canTranslateTranscript) { void store.submit({ kind: "transcribe", sourceIndex: source.index, sourceLanguage: source.language, targetLanguage: "" }); return; }
-    const same = languageSearchCode(source.language) === targetLanguage;
+    const same = languageBase(source.language) === targetLanguage;
     void store.submit({ kind: same ? "transcribe" : "transcribe_translate", sourceIndex: source.index, sourceLanguage: source.language, targetLanguage });
   }
 
