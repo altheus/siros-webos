@@ -6,13 +6,7 @@ import type { AudioTrack, FileVersion, PlaybackChoices, SubtitleTrack, WatchDeta
 import { catalogSubtitleUnplayable, editionAutoVersion, getWatchDetail, hasEditionChoices, playbackEditions, prewarmPlayback, selectPlaybackVersion } from "../api/playback";
 import type { Session, SiloItem } from "../types";
 import { LoadingState } from "./LoadingState";
-
-const languageNames: Record<string, string> = {
-  en: "English", eng: "English", nl: "Dutch", nld: "Dutch", dut: "Dutch",
-  de: "German", deu: "German", ger: "German", fr: "French", fra: "French", fre: "French",
-  es: "Spanish", spa: "Spanish", it: "Italian", ita: "Italian", pt: "Portuguese", por: "Portuguese",
-  ja: "Japanese", jpn: "Japanese", ko: "Korean", kor: "Korean", zh: "Chinese", zho: "Chinese", chi: "Chinese"
-};
+import { audioTitleText, subtitleTitleText, trackLanguageName } from "../core/trackNames";
 
 const VIDEO_CODECS: Record<string, string> = {
   "h.264": "H.264", h264: "H.264", avc: "AVC", hevc: "HEVC", "h.265": "H.265", h265: "H.265",
@@ -24,16 +18,6 @@ const AUDIO_CODECS: Record<string, string> = {
   "dts-hd": "DTS-HD", "dts-hd ma": "DTS-HD MA", dtshd: "DTS-HD", flac: "FLAC",
   aac: "AAC", mp3: "MP3", opus: "Opus", vorbis: "Vorbis", pcm: "PCM"
 };
-
-function cleanLanguage(code?: string) {
-  const key = code?.trim().toLowerCase();
-  return key && key !== "und" && key !== "undetermined" ? key : undefined;
-}
-
-function languageName(code?: string) {
-  const key = cleanLanguage(code);
-  return key ? languageNames[key] ?? key.toUpperCase() : undefined;
-}
 
 function videoCodecLabel(codec?: string) {
   const key = codec?.trim().toLowerCase();
@@ -81,24 +65,13 @@ function audioLayout(track: AudioTrack) {
   }
 }
 
-/** Words that mark a track title as the encoder's description, not a name (Android TV's `usefulAudioTitle`, #264). */
-const TECHNICAL_AUDIO_TERMS = ["atsc", "a/52", "ac-3", "e-ac-3", "eac3", "truehd", "dts", "aac", "flac"];
-
 /** A track title worth showing: "Commentary", not "ATSC A/52B (AC-3, E-AC-3)". */
 function usefulAudioTitle(track: AudioTrack) {
-  const title = track.title?.trim() || track.embedded_title?.trim();
-  if (!title) return undefined;
-  const lowered = title.toLowerCase();
-  return TECHNICAL_AUDIO_TERMS.some(term => lowered.includes(term)) ? undefined : title;
-}
-
-function namesLanguage(title: string, language?: string) {
-  const lowered = title.toLowerCase();
-  return lowered === languageName(language)?.toLowerCase() || lowered === cleanLanguage(language);
+  return audioTitleText(track.title?.trim() || track.embedded_title, track.language);
 }
 
 export function audioTitle(track: AudioTrack, ordinal: number) {
-  return languageName(track.language) ?? usefulAudioTitle(track) ?? `Track ${ordinal + 1}`;
+  return trackLanguageName(track.language) ?? usefulAudioTitle(track) ?? `Track ${ordinal + 1}`;
 }
 
 /**
@@ -108,7 +81,7 @@ export function audioTitle(track: AudioTrack, ordinal: number) {
 export function audioChoiceLabel(track: AudioTrack, ordinal: number) {
   const summary = audioSummary(track, ordinal);
   const title = usefulAudioTitle(track);
-  const qualifier = title && !summary.includes(title) && !namesLanguage(title, track.language) ? title : "";
+  const qualifier = title && !summary.toLowerCase().includes(title.toLowerCase()) ? title : "";
   return [summary, qualifier, track.default ? "Default" : ""].filter(Boolean).join(" · ");
 }
 
@@ -116,11 +89,11 @@ export function audioChoiceLabel(track: AudioTrack, ordinal: number) {
 export function audioTrackName(track: AudioTrack, ordinal: number) {
   const name = audioTitle(track, ordinal);
   const title = usefulAudioTitle(track);
-  return title && title !== name && !namesLanguage(title, track.language) ? `${name} · ${title}` : name;
+  return title && title !== name ? `${name} · ${title}` : name;
 }
 
 function audioSummary(track: AudioTrack, ordinal: number) {
-  const tokens = [languageName(track.language), audioCodecLabel(track.codec), audioLayout(track)];
+  const tokens = [trackLanguageName(track.language), audioCodecLabel(track.codec), audioLayout(track)];
   return tokens.filter(Boolean).join(" · ") || audioTitle(track, ordinal);
 }
 
@@ -140,16 +113,11 @@ export function audioValueLabel(version: FileVersion | undefined, ordinal?: numb
 }
 
 function meaningfulSubtitleTitle(track: SubtitleTrack) {
-  const title = track.title?.trim() ?? track.embedded_title?.trim();
-  if (!title) return undefined;
-  const lowered = title.toLowerCase();
-  if (track.language && lowered === track.language.trim().toLowerCase()) return undefined;
-  if (/^(forced|sdh|hearing impaired|default|external)$/.test(lowered)) return undefined;
-  return title;
+  return subtitleTitleText({ title: track.title?.trim() || track.embedded_title, language: track.language, codec: track.codec, forced: track.forced, hearingImpaired: track.hearing_impaired });
 }
 
 function subtitleTitle(track: SubtitleTrack, ordinal: number) {
-  return languageName(track.language) ?? meaningfulSubtitleTitle(track) ?? `Track ${ordinal + 1}`;
+  return trackLanguageName(track.language) ?? meaningfulSubtitleTitle(track) ?? `Track ${ordinal + 1}`;
 }
 
 function subtitleRowDetail(track: SubtitleTrack) {
