@@ -2075,6 +2075,13 @@ textarea:hover:not(:focus) {
 .player-hud-list .option-row { min-height: 68px; margin: 0 0 12px; padding: 14px 20px; border-radius: 20px; }
 .player-hud-list .option-row span { font-size: 25.8px; font-weight: 500; }
 .player-hud-list .option-row small { font-size: 24.08px; font-weight: 500; }
+/* A subtitle row with the track's own title under its language; a long one wraps. */
+.player-hud-list .option-row > .option-row-name { flex: 1; min-width: 0; overflow-wrap: break-word; }
+.player-hud-list .option-row-name small { display: block; }
+.player-hud-list .option-row-name + small { flex-shrink: 0; }
+/* The secondary track's name can be long: it wraps beside the row's own label. */
+.player-hud-list .option-row[data-hud-row="subtitle-secondary"] > span { flex-shrink: 0; }
+.player-hud-list .option-row[data-hud-row="subtitle-secondary"] > small { min-width: 0; overflow-wrap: break-word; text-align: right; }
 .player-hud-eyebrow { margin: 0 20px 16px; color: rgba(237,237,237,.60); font-size: 20.64px; font-weight: 600; letter-spacing: .14em; text-transform: uppercase; }
 .player-hud-columns { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); gap: 52px; }
 .player-hud-columns p { margin: 8px 20px; color: rgba(237,237,237,.60); font-size: 24.08px; font-variant-numeric: tabular-nums; }
