@@ -18,7 +18,7 @@ vi.mock("../core/secureStore", () => {
   };
 });
 
-const { getCatalogItem, refreshSession } = await import("./silo");
+const { getCatalogItem, refreshSession, restoreDefaultProfile } = await import("./silo");
 const { serverRegistry } = await import("../core/serverRegistry");
 const { subscribeSessionExpired } = await import("./connection");
 const { logoutSession } = await import("./deviceLogin");
@@ -350,5 +350,15 @@ describe("failures read by their fields (#435)", () => {
     await expect(getLibrariesRails(session, libraries)).rejects.toMatchObject({ status: 503 });
     answer({ "/library/1/layout": sections, "/library/1/sections/a/items": film, "/library/1/sections/b/items": 503, "/library/2/layout": 503 });
     expect(await getLibrariesRails(session, libraries)).toHaveLength(1);
+  });
+});
+
+describe("the profile's picture kept with the sign-in", () => {
+  const signed = "/api/v2/profile-avatars/farm-cow.5d41402abc4b2a76b9719d911017c592.png?exp=1&sig=abc";
+
+  it("replaces a saved signed link to a farm preset with its reference at launch", async () => {
+    const session = signedIn({ profileAvatar: signed });
+    fetchMock.mockResolvedValueOnce(json({ items: [{ id: "profile-1", name: "Will", avatar: "preset:farm-cow", avatar_url: signed }] }));
+    expect((await restoreDefaultProfile(session)).profileAvatar).toBe("preset:farm-cow");
   });
 });

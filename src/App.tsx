@@ -12,6 +12,7 @@ import { TopNav, type AppSection, type LibraryLanding } from "./components/TopNa
 import { advanceShuffle, createShuffle, deleteShuffle, getCatalogItem, getEpisodes, getLibraries, getProfileAppearance, getRequestsFeatureStatus, getServerAccent, getSeasons, getSetupStatus, restoreDefaultProfile } from "./api/silo";
 import { logoutSession } from "./api/deviceLogin";
 import { serverRegistry } from "./core/serverRegistry";
+import { savedProfileAvatar } from "./core/profileAvatars";
 import { ACCENT_CHANGED_EVENT, applyAccent, cachedAccent, profileAccentChoice, rememberAccent, resolveAccent } from "./core/accent";
 import { NAVIGATION_KEY, forgetAccountData } from "./core/accountData";
 import { outdateHomeRails, resumeHomeRails } from "./core/homeRailsCache";
@@ -1332,7 +1333,7 @@ export default function App() {
       ...session,
       profileId: profile.id,
       profileToken,
-      profileAvatar: profile.avatarUrl ?? profile.avatarEmoji,
+      profileAvatar: savedProfileAvatar(profile.avatarEmoji, profile.avatarUrl),
       profileMetadataLoaded: true,
       profileIsChild: profile.isChild,
       username: profile.name

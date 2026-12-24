@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { BUNDLED_CATEGORIES, farmAvatarPath, pickerCategories, profileAvatarText, profileAvatarUrl, shownCategory } from "./profileAvatars";
+import { BUNDLED_CATEGORIES, farmAvatarPath, pickerCategories, profileAvatarText, profileAvatarUrl, savedProfileAvatar, shownCategory } from "./profileAvatars";
 
 const SERVER = "https://silo.example/";
 
@@ -18,6 +18,23 @@ describe("profileAvatarUrl", () => {
     expect(profileAvatarUrl(SERVER, "preset:dicebear:fun-emoji:cosmic-otter")).toBe("");
     expect(profileAvatarUrl(SERVER, "🦊")).toBe("");
     expect(profileAvatarUrl(SERVER, null)).toBe("");
+  });
+});
+
+describe("savedProfileAvatar", () => {
+  const signed = "/api/v2/profile-avatars/farm-cow.5d41402abc4b2a76b9719d911017c592.png?exp=1767225600&sig=abc";
+
+  it("keeps a farm preset's reference, which loads from a path that doesn't expire", () => {
+    const saved = savedProfileAvatar("preset:farm-cow", signed);
+    expect(saved).toBe("preset:farm-cow");
+    expect(profileAvatarUrl(SERVER, saved)).toBe("https://silo.example/profile-avatars/farm-cow.png");
+  });
+
+  it("keeps what the server sent for anything else", () => {
+    expect(savedProfileAvatar("upload:a/b", "/api/v2/artwork/a?sig=b")).toBe("/api/v2/artwork/a?sig=b");
+    expect(savedProfileAvatar("preset:dicebear:fun-emoji:x", "/old.png")).toBe("/old.png");
+    expect(savedProfileAvatar("🦊")).toBe("🦊");
+    expect(savedProfileAvatar(undefined)).toBeUndefined();
   });
 });
 
