@@ -157,7 +157,9 @@ Other TVs, including ones without root, haven't been tested.
 
 ## Install
 
-There are no ready-made packages yet. You need Node.js and LG's webOS CLI; [CONTRIBUTING.md](CONTRIBUTING.md) covers the setup.
+Download the `.ipk` from [Releases](https://github.com/altheus/siros-webos/releases) and install it with [webOS Dev Manager](https://github.com/webosbrew/dev-manager-desktop) or LG's `ares-install`. The TV has to be in Developer Mode or rooted. These are beta versions.
+
+To build it yourself you need Node.js and LG's webOS CLI; [CONTRIBUTING.md](CONTRIBUTING.md) covers the setup.
 
 ```bash
 git clone https://github.com/altheus/siros-webos.git
