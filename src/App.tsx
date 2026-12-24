@@ -44,7 +44,7 @@ import { RowReturn } from "./navigation/rowReturn";
 import { CardPlayStarting } from "./components/CardPlayStarting";
 import { firstEpisodeOfSeason, nextEpisodeAfter } from "./core/episodeNavigation";
 import { publishRailsChanged } from "./core/watchState";
-import { leftForOnDeck, onDeckStart } from "./core/onDeckPick";
+import { leftForOnDeck, onDeckReturn, onDeckStart } from "./core/onDeckPick";
 import { loadCardOverlays } from "./core/cardOverlayStore";
 import { connectEventsSocket } from "./api/events";
 import { configureRemoteControl, startRemoteControl, type BorrowedPlayback } from "./control/hub";
@@ -1506,7 +1506,7 @@ export default function App() {
           if (route.shuffleId && session) void deleteShuffle(session, route.shuffleId).catch(() => undefined);
           publishOwn(leftForOnDeck(route.item, position, ended));
           settleAfterPlayer(route, exit.stopped);
-          setRoute({ name: "player", ...onDeckStart(pick), borrowed });
+          setRoute({ name: "player", ...onDeckStart(pick), ...onDeckReturn(route, pick), borrowed });
         }}
         onOpenTitle={(pick, position, ended, exit) => {
           // A similar title after a film (#446), as from More Like This on that film's page: Back returns there.

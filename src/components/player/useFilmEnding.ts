@@ -8,6 +8,8 @@ import type { Session, SiloItem } from "../../types";
 const READ_TIMEOUT_MS = 4000;
 /** The most the last frame stays up for a film that ended before its page was read (a skip to the end). */
 const END_WAIT_MS = 1500;
+/** How long an ended film's page waits untouched before it leaves, so the screensaver can start. */
+export const ENDED_PAGE_IDLE_MS = 5 * 60_000;
 
 function within<T>(read: Promise<T>, fallback: T, ms = READ_TIMEOUT_MS): Promise<T> {
   return Promise.race([read.catch(() => fallback), new Promise<T>(resolve => window.setTimeout(() => resolve(fallback), ms))]);
@@ -81,6 +83,25 @@ export function useFilmEnding({ session, item, enabled, playing, position, durat
     done?.();
     return done != null;
   }, []);
+
+  // The screensaver never starts over the player, so an ended film's page left alone leaves as
+  // Exit Playback does. Not while Audio Guidance is reading, as with the screensaver (#459).
+  useEffect(() => {
+    if (page !== "ended" || listening) return;
+    let timer = 0;
+    const arm = () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(leave, ENDED_PAGE_IDLE_MS);
+    };
+    // Capture: the player's own handlers stop some of these.
+    const activity = ["keydown", "pointermove", "pointerdown", "wheel"] as const;
+    for (const type of activity) window.addEventListener(type, arm, true);
+    arm();
+    return () => {
+      window.clearTimeout(timer);
+      for (const type of activity) window.removeEventListener(type, arm, true);
+    };
+  }, [page, listening, leave]);
 
   const offeredRef = useRef(offered);
   offeredRef.current = offered;

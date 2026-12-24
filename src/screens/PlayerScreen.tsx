@@ -592,8 +592,6 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
   /** The title reached its credits or end (Up Next was offered by itself, not opened by hand). */
   const reachedEnd = useRef(false);
   const [upNextCard, setUpNextCard] = useState<{ videoEnded: boolean } | null>(null);
-  // A skip pill or Up Next outranks the buffering pill, which waits behind them.
-  useEffect(() => { bufferQuality.controller.setOtherPillVisible(pill != null || upNextCard != null); }, [bufferQuality.controller, pill != null, upNextCard != null]);
   // The buffering pill takes focus once when it appears, unless a menu or a scrub has it.
   useEffect(() => {
     if (bufferingPillKind === "hidden") return;
@@ -659,6 +657,8 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
   });
   const filmEndingRef = useRef(filmEnding);
   filmEndingRef.current = filmEnding;
+  // A skip pill, Up Next or the page after a film outranks the buffering pill, which waits behind them.
+  useEffect(() => { bufferQuality.controller.setOtherPillVisible(pill != null || upNextCard != null || filmEnding.page != null); }, [bufferQuality.controller, pill != null, upNextCard != null, filmEnding.page != null]);
   const upNextHandled = useRef(false);
   const upNextPendingEnd = useRef<boolean | null>(null);
   const upNextStartedAtEnd = useRef(false);
@@ -3603,7 +3603,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
         </div>
       </div> : null}
     </div> : null}
-    {pill && !panel && !upNextCard && !partyLobby && (pill.secondsRemaining != null || hud) ? <div className="skip-pill" data-controls={hud || cleanSeek != null}>
+    {pill && !panel && !upNextCard && !filmEnding.page && !partyLobby && (pill.secondsRemaining != null || hud) ? <div className="skip-pill" data-controls={hud || cleanSeek != null}>
       {pill.undo ? <small className="skip-pill-caption">Intro skipped</small> : null}
       <div ref={pillRef} className="skip-pill-capsule" tabIndex={-1} role="button" onClick={selectPill} data-prompt={pill.kind}>
         {pillFill != null ? <b className="skip-pill-fill" style={{ width: `${Math.max(0, Math.min(1, pillFill)) * 100}%` }} /> : null}
