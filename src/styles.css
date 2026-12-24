@@ -5997,8 +5997,9 @@ html[data-poster-size="large"] .wide-rail .media-card:focus { transform: scale(1
 /* Series: every part of the hero keeps its height whichever episode has focus, so the season
    tabs and the episode row stay where they are. */
 .series-copy { width: min(1184px, 76vw); }
+.details-content:not(.audiobook-detail-content) .details-facts,
 .series-screen .details-facts {
-  /* Wider than the text below it: an episode's facts with two ratings and the time left don't fit there. */
+  /* Wider than the text below it: two ratings and two genres, or an episode and the time left, don't fit there. */
   width: min(85rem, calc(100vw - 2 * clamp(58px, 6vw, 112px)));
   min-height: 1.5em;
   overflow: hidden;

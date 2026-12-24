@@ -48,11 +48,11 @@ describe("formats", () => {
 });
 
 describe("titleFacts", () => {
-  it("orders a movie as year, runtime, ratings, then Movie and two genres", () => {
+  it("orders a movie as year, runtime, ratings, then Movie and two genres as one token", () => {
     const facts = titleFacts(item({ ProductionYear: 2012, RuntimeMinutes: 109, ImdbRating: 7.2, Genres: ["Action", "Comedy", "Crime"] }));
     expect(facts.facts).toEqual(["2012", "1h 49m"]);
     expect(facts.ratings.map(rating => rating.name)).toEqual(["IMDb"]);
-    expect(facts.sources).toEqual(["Movie", "Action", "Comedy"]);
+    expect(facts.sources).toEqual(["Movie", "Action, Comedy"]);
   });
 
   it("gives a series its season count and TV Show", () => {
