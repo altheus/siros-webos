@@ -712,6 +712,10 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
   /** The restart that is asking the main server now; a newer restart takes over from it. */
   const nodeAsking = useRef(0);
   const askingMainServer = () => nodeAsking.current !== 0 && nodeAsking.current === restartId.current;
+  /** Settles when the main server's answer has been dealt with. */
+  const mainServerAnswer = useRef<Promise<void>>(Promise.resolve());
+  /** A skip made during that wait: kept until the answer, longer than the pending seek is. */
+  const soughtWhileAsking = useRef<number | null>(null);
   /** The viewer paused during that wait: the start stops on its first frame instead of playing. */
   const pausedBeforeStart = useRef(false);
   /** A seek in a direct-played file that may need stepping forward when it lands short (#351). */
@@ -1627,6 +1631,11 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     const generation = ++seekGeneration.current;
     pendingSeekTarget.current = target;
     skipWatch.current = null;
+    if (askingMainServer()) {
+      soughtWhileAsking.current = target;
+      // A new stream now would compete with the main server's: its answer starts at the target instead.
+      if (decision.kind === "reanchor") return;
+    }
     if (decision.kind === "reanchor") {
       setBusy(true);
       reanchoring.current = generation;
@@ -2135,8 +2144,10 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     focusTransport();
   }
   async function refreshAfterSubtitleDownload() {
+    // The download is done: take it into whatever the main server's answer leaves playing.
+    while (askingMainServer()) await mainServerAnswer.current;
     const active = stateRef.current;
-    if (!active || askingMainServer()) return false;
+    if (!active) return false;
     const known = new Set(active.plan.subtitle.inventory.map(track => track.track_id));
     try {
       const refreshed = await replanPlaybackV3(session, active, "track_change", sourcePosition(), qualityRef.current, { audio: active.plan.selected_tracks.audio, subtitle: active.plan.selected_tracks.subtitle });
@@ -2635,12 +2646,21 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     void resumeAfterOutage(sourcePosition());
   }
 
+  // The skip made while the main server was asked is where playback goes on from.
+  function holdSoughtPosition() {
+    if (soughtWhileAsking.current == null) return;
+    if (pendingSeekTimer.current) window.clearTimeout(pendingSeekTimer.current);
+    pendingSeekTimer.current = window.setTimeout(clearPendingSeek, 6000);
+    pendingSeekTarget.current = soughtWhileAsking.current;
+  }
+
   // Asks for the same file from Silo's main server. If that can't be had, plays it over HLS.
   async function replanFromMainServer(active: PlaybackState, reason: string) {
     const at = sourcePosition();
     const id = ++restartIdCounter.current;
     restartId.current = id;
     nodeAsking.current = id;
+    soughtWhileAsking.current = null;
     setBusy(true);
     // Another stream has replaced the failed one. Audio chosen in the player changes the state but
     // keeps the stream, so compare the plan attempt.
@@ -2654,17 +2674,23 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
       clientDiagnostic("main server replan", { delivery: next.plan.delivery, deliveryNode: fromDeliveryNode(next.plan) });
       // The viewer may have skipped or picked another audio track while Silo was answering.
       const audio = stateRef.current?.plan.selected_tracks.audio;
-      const sought = pendingSeekTarget.current !== at ? pendingSeekTarget.current : null;
+      const sought = soughtWhileAsking.current;
+      holdSoughtPosition();
       const changed = sought != null || audio?.id !== active.plan.selected_tracks.audio?.id;
       if (!changed) installPlan(next);
-      else if (isDirectPlay(next.plan)) installPlan({ ...next, plan: withViewerChanges(next.plan, audio, sought) });
-      else restartOverHls("Silo offered a converted stream");
+      else if (isDirectPlay(next.plan)) {
+        const plan = withViewerChanges(next.plan, audio, sought);
+        // An audio pick also changed what the plan says about the sound.
+        const picked = stateRef.current?.plan.effective_recipe;
+        installPlan({ ...next, plan: audio?.id === active.plan.selected_tracks.audio?.id || !picked ? plan : withSwitchedAudio(plan, { codec: picked.audio_codec, channels: picked.audio_channels, layout: picked.audio_layout }) });
+      } else restartOverHls("Silo offered a converted stream");
     } catch (failed) {
       if (unmounted.current || restartId.current !== id) return;
       restartId.current = 0;
       setBusy(false);
       // An outage already being waited out starts the stream again by itself.
       if (serverEnded.current(failed) || replaced() || outageWait.current) return;
+      holdSoughtPosition();
       // No answer says nothing about the file: wait for the server, with direct play still on.
       if (failed instanceof NetworkError) {
         if (!beginOutage.current()) failPlayback(playerErrorText("play", failed), "main server replan: no answer", { reason: String(failed) }, at);
@@ -2698,7 +2724,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
         clientDiagnostic("direct play from a delivery node failed; asking the main server for the file", { reason });
         if (!session.temporary) notePlaybackEvent(`direct play from a delivery node failed, main server instead: ${reason}`);
         clearError();
-        void replanFromMainServer(active, reason);
+        mainServerAnswer.current = replanFromMainServer(active, reason);
         return true;
       }
       restartOverHls(reason);
