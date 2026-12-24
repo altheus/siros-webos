@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { nextEpisodeMode, nextEpisodeWrites, segmentStep, themeMusicMode, themeMusicWrites } from "./settingsModes";
+import { nextEpisodeMode, nextEpisodeWrites, nextSegment, themeMusicMode, themeMusicWrites } from "./settingsModes";
 
 describe("Next episode", () => {
   it("reads the two keys as Android does", () => {
@@ -33,17 +33,10 @@ describe("Theme music", () => {
   });
 });
 
-describe("segmentStep", () => {
-  it("steps and stops at the ends, letting Left out at the first option", () => {
-    expect(segmentStep(1, 3, "left")).toBe(0);
-    expect(segmentStep(0, 3, "left")).toBeNull();
-    expect(segmentStep(2, 3, "right")).toBe(2);
-    expect(segmentStep(0, 3, "right")).toBe(1);
-  });
-
-  it("wraps on OK", () => {
-    expect(segmentStep(2, 3, "ok")).toBe(0);
-    expect(segmentStep(0, 3, "ok")).toBe(1);
-    expect(segmentStep(0, 0, "ok")).toBeNull();
+describe("nextSegment", () => {
+  it("steps forward and wraps", () => {
+    expect(nextSegment(0, 3)).toBe(1);
+    expect(nextSegment(2, 3)).toBe(0);
+    expect(nextSegment(0, 0)).toBe(0);
   });
 });

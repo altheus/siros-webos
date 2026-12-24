@@ -2,7 +2,7 @@ import { deviceCaptioningAppearance, getSubtitleMatchesDevice, setSubtitleMatche
 import { setTitleArtEnabled } from "../core/titleArt";
 import { ADVISORY_AGE_KEY, setAdvisoryAgeShown } from "../core/advisoryAge";
 import { setThemeMusicPreferences } from "../core/themeMusic";
-import { nextEpisodeMode, nextEpisodeWrites, segmentStep, themeMusicMode, themeMusicWrites, type NextEpisodeMode, type ThemeMusicMode } from "../core/settingsModes";
+import { nextEpisodeMode, nextEpisodeWrites, nextSegment, themeMusicMode, themeMusicWrites, type NextEpisodeMode, type ThemeMusicMode } from "../core/settingsModes";
 import { ProfileAvatar } from "../components/TopNav";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { playbackSummaryLines } from "../core/playbackSummary";
@@ -910,12 +910,12 @@ export function SettingsScreen({
 
   /**
    * Android TV's inline pill row (`TvSettingsSegmentedRow`, #334) for a choice of two to four.
-   * Left and Right change the choice and stop at the ends (Left on the first goes back to the
-   * rail); OK steps forward and wraps; the pointer picks a pill directly.
+   * Only OK changes it, stepping forward and wrapping, and the pointer picks a pill directly.
+   * Left and Right are spatial navigation's, as on every other row: Left goes back to the rail.
    */
   function segmentedRow<T extends string>(key: string, label: string, options: Array<{ label: string; value: T }>, selected: T, onSelect: (value: T) => void) {
     const index = Math.max(0, options.findIndex(option => option.value === selected));
-    const pick = (to: number | null) => { if (to != null && to !== index) onSelect(options[to].value); };
+    const pick = (to: number) => { if (to !== index && options[to]) onSelect(options[to].value); };
     return (
       <button
         key={key}
@@ -923,17 +923,9 @@ export function SettingsScreen({
         data-setting-key={key}
         className="option-row settings-row settings-segmented"
         aria-label={`${label}: ${options[index]?.label ?? ""}`}
-        onKeyDown={event => {
-          if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
-          const to = segmentStep(index, options.length, event.key === "ArrowLeft" ? "left" : "right");
-          if (to == null) return;
-          event.preventDefault();
-          event.stopPropagation();
-          pick(to);
-        }}
         onClick={event => {
           const pill = (event.target as HTMLElement).closest<HTMLElement>("[data-segment]");
-          pick(pill ? Number(pill.dataset.segment) : segmentStep(index, options.length, "ok"));
+          pick(pill ? Number(pill.dataset.segment) : nextSegment(index, options.length));
         }}
       >
         {rowLabel(key, label)}
