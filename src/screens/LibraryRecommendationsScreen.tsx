@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { getLibrariesRails } from "../api/silo";
+import { answeredWith } from "../api/errors";
 import { FeaturedRailsScreen } from "../components/FeaturedRailsScreen";
 import { RecommendationsContext } from "../components/RecommendationsContext";
 import { focusFirstContentCard } from "../navigation/spatial";
@@ -13,13 +14,16 @@ export function LibraryRecommendationsScreen({
   title,
   libraries,
   onOpen,
-  onExplore
+  onExplore,
+  onNoRecommendations
 }: {
   session: Session;
   title: string;
   libraries: SiloLibrary[];
   onOpen: OpenItem;
   onExplore?: (rail: HomeRail) => void;
+  /** The server has no recommendations page for this library (404): open its titles instead. */
+  onNoRecommendations: () => void;
 }) {
   const [rails, setRails] = useState<HomeRail[]>([]);
   const [loading, setLoading] = useState(true);
@@ -33,10 +37,13 @@ export function LibraryRecommendationsScreen({
     getLibrariesRails(session, libraries)
       .then(next => { if (alive) { setRails(withoutRemovedSince(session, next, startedAt)); setError(null); } })
       .catch(cause => {
-        if (alive) setError(cause);
+        if (!alive) return;
+        if (answeredWith(cause, 404)) onNoRecommendations();
+        else setError(cause);
       })
       .finally(() => { if (alive) setLoading(false); });
     return () => { alive = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [session, libraries, title, attempt]);
 
   const refreshRails = useCallback(() => {

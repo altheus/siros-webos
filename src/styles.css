@@ -769,10 +769,17 @@ textarea:hover:not(:focus) {
 }
 
 .nav-callout-icon-chevron {
+  position: absolute;
+  top: 50%;
+  right: 9px;
   width: 12px;
   height: 12px;
-  flex-basis: 12px;
-  margin-left: auto;
+  margin-top: -6px;
+}
+
+.nav-callout .nav-library-entry > button {
+  position: relative;
+  padding-right: 30px;
 }
 
 .nav-library-entry {
@@ -3459,6 +3466,9 @@ body {
 }
 
 .nav-entry-search svg {
+  /* Older webOS browsers ignore grid and flex inside a button, so centre the icon itself. */
+  display: block;
+  margin: 0 auto;
   width: 30px;
   height: 30px;
   fill: none;

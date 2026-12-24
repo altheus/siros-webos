@@ -1735,11 +1735,14 @@ export default function App() {
     } else if (libraryLanding === "recommended") {
       body = (
         <LibraryRecommendationsScreen
+          // Its own screen for each library, or a library that fails to load keeps showing the last one's rows.
+          key={`${section}-${matchingLibraries.map(library => library.id).join(",")}`}
           session={session}
           title={matchingLibraries[0].name}
           libraries={matchingLibraries}
           onOpen={openItem}
           onExplore={openSectionBrowse}
+          onNoRecommendations={() => setLibraryLanding("browse")}
         />
       );
     } else {
