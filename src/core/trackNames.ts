@@ -52,6 +52,18 @@ function withoutLanguage(text: string, language?: string | null) {
 const tidy = (text: string) => text.replace(/\([^\p{L}\p{N}]*\)|\[[^\p{L}\p{N}]*\]/gu, " ").replace(/\s+/g, " ").replace(EDGES, "");
 
 /**
+ * A title that is only the row's language as a code ("eng"). A tag with a region or script the row's
+ * language doesn't name ("es-419" on a "spa" track) says more, so it stays.
+ */
+function repeatsLanguageCode(title: string, language?: string | null) {
+  if (!language) return false;
+  if (title.toLowerCase() === language.trim().toLowerCase()) return true;
+  if (!/^[a-z]{2,3}(?:[-_](?:[a-z]{2}|[a-z]{4}|\d{3}))?$/i.test(title)) return false;
+  const regions = languageRegionNames(language);
+  return languageBase(title) !== null && languageBase(title) === languageBase(language) && languageRegionNames(title).every(region => regions.includes(region));
+}
+
+/**
  * What an audio track's title says beyond its format and language: "Commentary (AC-3)" reads
  * "Commentary" and "TrueHD Atmos 7.1" reads "Atmos"; "ATSC A/52B (AC-3, E-AC-3)" reads nothing.
  * Only whole words go, so "Commentary by Isaac" keeps its "aac".
@@ -64,6 +76,7 @@ export function audioTitleText(title: string | null | undefined, language?: stri
   let rest = tidy(withoutLanguage(withoutFormat, language));
   // "English (Commentary)" leaves its title in brackets.
   rest = /^[([]([^()[\]]+)[)\]]$/.exec(rest)?.[1].trim() ?? rest;
+  if (repeatsLanguageCode(rest, language)) return undefined;
   // A lone letter ("X" from "DTS:X") says nothing, nor does a name the demuxer made up.
   return (rest.match(/\p{L}/gu)?.length ?? 0) > 1 && !/^(?:audio\s+)?track\s*\d+$/i.test(rest) ? rest : undefined;
 }
@@ -81,7 +94,7 @@ export function subtitleTitleText({ title, language, codec, forced, hearingImpai
   if (!original || subtitleReleaseName(original)) return undefined;
   if ((codec && plain(original) === plain(codec)) || /^(srt|subrip|ass|ssa|vtt|webvtt|ttml|pgs|vobsub|dvdsub|dvbsub|mov_text)$/i.test(original)) return undefined;
   // The server labels an untitled track with its language code.
-  if (language && (original.toLowerCase() === language.trim().toLowerCase() || (languageBase(original) && languageBase(original) === languageBase(language)))) return undefined;
+  if (repeatsLanguageCode(original, language)) return undefined;
   let rest = withoutLanguage(original, language).replace(/\b(default|external|subtitles?)\b/gi, " ");
   if (forced) rest = rest.replace(/\bforced\b/gi, " ");
   if (hearingImpaired) rest = rest.replace(/\b(?:(?:for (?:the )?)?hearing[ -]?impaired|sdh)\b/gi, " ");

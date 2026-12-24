@@ -45,6 +45,20 @@ describe("audio titles that mention a codec (silo-android#1340)", () => {
   });
 });
 
+describe("a title that is only a language code", () => {
+  it("is dropped, so no row reads \"English · eng\"", () => {
+    for (const title of ["eng", "en", "(eng)"]) expect(audioTitleText(title, "eng")).toBeUndefined();
+    expect(audioChoiceLabel({ language: "eng", title: "eng", codec: "aac", channels: 2 }, 0)).toBe("English · AAC · Stereo");
+  });
+
+  it("stays when it names a region the language doesn't", () => {
+    expect(subtitleTitleText({ title: "es-419", language: "spa" })).toBe("es-419");
+    expect(audioTitleText("es-419", "spa")).toBe("es-419");
+    expect(subtitleTitleText({ title: "es-ES", language: "es-ES" })).toBeUndefined();
+    expect(subtitleTitleText({ title: "es", language: "es-419" })).toBeUndefined();
+  });
+});
+
 describe("regional language tags", () => {
   it("matches them by language", () => {
     expect(languageSearchCode("pt-BR")).toBe("pt");
