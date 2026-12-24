@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cardBadges, customOverlays, defaultPrefs, drawnPreset, formatOutOfTen, parseOverlayPrefs, resolveOverlayPrefs } from "./cardOverlays";
+import { bottomRows, cardBadges, customOverlays, defaultPrefs, drawnPreset, formatOutOfTen, parseOverlayPrefs, resolveOverlayPrefs } from "./cardOverlays";
 
 // A card from the live server: "Guarding Stars".
 const dv = { resolution: "2160p", hdr: "DV HDR10", audio: "Atmos", audioChannels: "5.1", videoCodec: "H.265", container: "MKV", aspectRatio: "16:9", multiSub: true, year: 2024, runtime: 125, ratingImdb: 7.35 };
@@ -104,4 +104,13 @@ it("reads the size, weight and border width chosen in Silo", () => {
   const style = (value: object) => parseOverlayPrefs({ version: 2, preset: "square", items: {}, style: value }).style;
   expect(style({ size: 0.75, fontWeight: "semibold", borderWidth: 0 })).toMatchObject({ size: 0.75, weight: 600, borderWidth: 0 });
   expect(style({ fontWeight: "heavy", borderWidth: 1.5 })).toBeUndefined();
+});
+
+describe("the bottom corners' rows", () => {
+  it("line up from the bottom, the shorter corner beside the last rows", () => {
+    expect(bottomRows(["REMUX", "1h 43m"], ["PG", "Hughes Entertainment"])).toEqual([{ left: "REMUX", right: "PG" }, { left: "1h 43m", right: "Hughes Entertainment" }]);
+    expect(bottomRows(["REMUX", "2h"], ["PG"])).toEqual([{ left: "REMUX", right: undefined }, { left: "2h", right: "PG" }]);
+    expect(bottomRows([], ["PG"])).toEqual([{ left: undefined, right: "PG" }]);
+    expect(bottomRows([], [])).toEqual([]);
+  });
 });

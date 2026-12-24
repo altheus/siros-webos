@@ -6227,8 +6227,11 @@ html[data-poster-size="large"] .wide-rail .media-card:focus { transform: scale(1
 }
 
 .card-badge-top-left { top: calc(var(--u) * 8); left: calc(var(--u) * 8); max-width: calc(100% - var(--u) * 16 - 44px); }
-.card-badge-bottom-left { bottom: calc(var(--u) * 8); left: calc(var(--u) * 8); }
-.card-badge-bottom-right { bottom: calc(var(--u) * 8); right: calc(var(--u) * 8); align-items: flex-end; }
+/* A pair of labels that doesn't fit side by side takes two lines, the right one below, as on Android. */
+.card-badge-bottom { position: absolute; right: calc(var(--u) * 8); bottom: calc(var(--u) * 8); left: calc(var(--u) * 8); display: grid; grid-template-columns: minmax(0, 1fr); row-gap: calc(var(--u) * 4); }
+.card-badge-row { display: flex; flex-wrap: wrap; align-items: flex-end; }
+.card-badge-row .card-badge { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.card-badge-end { min-width: 0; max-width: 100%; margin-left: auto; }
 .card-badge-left-edge { top: 50%; left: calc(var(--u) * 8); transform: translateY(-50%); }
 .card-badge-right-edge { top: 50%; right: calc(var(--u) * 8); transform: translateY(-50%); align-items: flex-end; }
 

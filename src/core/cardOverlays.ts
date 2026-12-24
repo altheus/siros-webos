@@ -17,6 +17,19 @@
 export type OverlayPosition = "top-left" | "bottom-left" | "bottom-right" | "left-edge" | "right-edge";
 export const OVERLAY_POSITIONS: OverlayPosition[] = ["top-left", "bottom-left", "bottom-right", "left-edge", "right-edge"];
 export type PresetId = "minimal" | "classic" | "vibrant" | "pill" | "square" | "plate" | "band";
+/**
+ * The two bottom corners' badges in rows, top to bottom (Android OverlayLayoutMath.bottomRows): counted
+ * from the bottom, so the shorter corner lines up with it and a badge shares its row only with the one
+ * at the same height across from it.
+ */
+export function bottomRows<T>(left: T[], right: T[]): { left?: T; right?: T }[] {
+  const levels = Math.max(left.length, right.length);
+  return Array.from({ length: levels }, (_, level) => ({
+    left: left[left.length - levels + level],
+    right: right[right.length - levels + level]
+  }));
+}
+
 const PRESETS: PresetId[] = ["minimal", "classic", "vibrant", "pill", "square", "plate", "band"];
 
 /** What a card knows for its badges (Android OverlayData). */

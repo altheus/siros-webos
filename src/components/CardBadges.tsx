@@ -1,8 +1,11 @@
 import { memo, useState } from "react";
-import { cardBadges, drawnPreset, OVERLAY_POSITIONS, type Badge, type CardOverlayPrefs, type CustomOverlay, type OverlayData, type OverlayStyle } from "../core/cardOverlays";
+import { bottomRows, cardBadges, drawnPreset, OVERLAY_POSITIONS, type Badge, type CardOverlayPrefs, type CustomOverlay, type OverlayData, type OverlayStyle } from "../core/cardOverlays";
 import { useCardOverlays } from "../core/cardOverlayStore";
 import { withoutScores } from "../core/childProfile";
 import type { SiloItem } from "../types";
+
+/** The corners and edges that stack on their own; the two bottom corners share rows. */
+const STACKS = OVERLAY_POSITIONS.filter(position => position !== "bottom-left" && position !== "bottom-right");
 
 /** A `#RRGGBB` accent mixed over an rgba fill (Android OverlayColor.mix): `weight` of the accent. */
 function mix(accent: string, weight: number, base: [number, number, number, number]) {
@@ -79,11 +82,12 @@ function BadgeLayer({ item, child, prefs, custom }: { item: SiloItem; child: boo
   if (!OVERLAY_POSITIONS.some(position => byPosition[position]?.length)) return null;
   const preset = drawnPreset(prefs.preset);
   const style = prefs.style;
+  const rows = bottomRows(byPosition["bottom-left"] ?? [], byPosition["bottom-right"] ?? []);
   const layerStyle: Record<string, string> = {};
   if (style?.size) layerStyle["--badge-size"] = String(style.size);
   return (
     <div className={`card-badges card-badges-${preset}${style?.shadow ? " card-badges-shadow" : ""}${style?.uppercase === false ? " card-badges-plain" : ""}${style?.shape ? ` card-badges-shape-${style.shape}` : ""}`} style={layerStyle} aria-hidden="true">
-      {OVERLAY_POSITIONS.map(position => {
+      {STACKS.map(position => {
         const badges = byPosition[position];
         if (!badges?.length) return null;
         return (
@@ -92,6 +96,16 @@ function BadgeLayer({ item, child, prefs, custom }: { item: SiloItem; child: boo
           </div>
         );
       })}
+      {rows.length ? (
+        <div className="card-badge-bottom">
+          {rows.map(({ left, right }) => (
+            <div key={`${left?.id}|${right?.id}`} className="card-badge-row">
+              {left ? <BadgeView badge={left} preset={preset} style={style} /> : null}
+              {right ? <span className="card-badge-end"><BadgeView badge={right} preset={preset} style={style} /></span> : null}
+            </div>
+          ))}
+        </div>
+      ) : null}
     </div>
   );
 }
