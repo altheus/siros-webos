@@ -39,6 +39,17 @@ export function profileAvatarUrl(serverUrl: string, avatar?: string | null, avat
   return onServer(serverUrl, ref);
 }
 
+/**
+ * What the sign-in keeps to draw its profile's picture. A farm preset keeps its reference, so it
+ * loads from its own path for as long as it is kept: newer servers send `avatar_url` as a signed
+ * link that expires. Anything else keeps the address the server sent, else the avatar itself.
+ */
+export function savedProfileAvatar(avatar?: string | null, avatarUrl?: string | null): string | undefined {
+  const ref = avatar?.trim() ?? "";
+  if (/^preset:/i.test(ref) && farmAvatarPath(ref.slice("preset:".length))) return ref;
+  return avatarUrl ?? avatar ?? undefined;
+}
+
 /** An address the server sent, which is usually a path on it. */
 export function onServer(serverUrl: string, value: string) {
   if (/^(https?:|data:image\/)/i.test(value)) return value;
