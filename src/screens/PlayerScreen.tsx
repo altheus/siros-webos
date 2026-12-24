@@ -65,7 +65,7 @@ import { languageSearchCode } from "../core/languageNames";
 import { AiTranslateDialog, type AiSource } from "../components/AiTranslateDialog";
 import { createAiTranslateStore, type AiTranslateStore } from "../core/aiTranslateJob";
 import { getAiStatus, getSubtitleProviderStatus, SUBTITLE_PROVIDER_STATUS_TIMEOUT_MS, subtitleSearchAvailableAfter, type AiStatus } from "../api/subtitles";
-import { registerRemotePlayer, type RemotePlayer } from "../control/hub";
+import { registerRemotePlayer, remoteStateChanged, type RemotePlayer } from "../control/hub";
 import { nextUpBack } from "../core/playerSettings";
 import { markerRanges, rangeKey, upNextStart } from "../core/markerTimeline";
 import { forgetLeftRanges, SKIP_PROMPT_SECONDS, skipOfferAt } from "../core/skipPill";
@@ -305,7 +305,8 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
   const replanning = useRef(false);
   useEffect(() => registerRemotePlayer(item.Id, {
     snapshot: () => remoteRef.current!.snapshot(),
-    command: command => remoteRef.current!.command(command)
+    command: command => remoteRef.current!.command(command),
+    finished: () => filmEndingRef.current.hasEnded()
   }, session), [item.Id]);
   /** The source position a plan was asked to start at, until its stream first plays. */
   const startingAt = useRef<number | null>(null);
@@ -1135,7 +1136,8 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     // Closed here, not when the page is left: the position is saved, and the server's session doesn't wait on it.
     const stopped = closePlayback(false);
     const leave = () => onEnded?.({ stopped });
-    if (!filmEndingRef.current.filmEnded(stopped, leave)) leave();
+    if (filmEndingRef.current.filmEnded(stopped, leave)) remoteStateChanged();
+    else leave();
   }, [resolveNextEpisode, item.Type, onApproachingEnd, closePlayback, onEnded, nextUpEnabled, cancelScrub, stopCleanSeek]);
 
   const keepWatching = useCallback(() => {
@@ -3379,7 +3381,6 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     command: (command) => {
       const video = videoRef.current;
       const refused = (message: string) => ({ ok: false as const, code: "command_failed", message });
-      if (filmEnding.hasEnded() && command.name !== "stop") return refused("The film has ended.");
       const switching = command.name === "select_audio_track" || command.name === "select_subtitle_track" || command.name === "set_quality";
       if (switching && replanning.current) return refused("The TV is still switching. Try again in a moment.");
       if (failure != null && command.name !== "stop" && command.name !== "play_next") {

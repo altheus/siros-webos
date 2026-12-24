@@ -42,6 +42,11 @@ export type CommandResult = { ok: true } | { ok: false; code: string; message: s
 export type RemotePlayer = {
   snapshot(): RemoteSnapshot;
   command(command: ControlCommand): CommandResult;
+  /**
+   * The title is over and its session closed, though the player is still open on the page a film
+   * ends on (#497). The phones are told nothing is playing; Stop still reaches the player.
+   */
+  finished?(): boolean;
 };
 
 export type RemoteControlOptions = {
@@ -80,6 +85,11 @@ let player: { contentId: string; adapter: RemotePlayer; at: number; profileId?: 
 let requests: PhoneRequest[] = [];
 const requestTimers = new Map<string, number>();
 const requestListeners = new Set<() => void>();
+
+/** The open player, unless its title is over (#497). */
+function nowPlaying() {
+  return player && !player.adapter.finished?.() ? player : null;
+}
 
 function setRequests(next: PhoneRequest[]) {
   requests = next;
@@ -168,7 +178,7 @@ function txt(state: Running) {
   const { identity } = state;
   return [
     "v=2", `name=${identity.deviceName}`, `id=${identity.deviceId}`, `server=${identity.serverId}`,
-    `serverName=${identity.serverName}`, `playing=${player ? "1" : "0"}`,
+    `serverName=${identity.serverName}`, `playing=${nowPlaying() ? "1" : "0"}`,
     ...(identity.serverIdentity ? [`serverIdentity=${identity.serverIdentity}`] : []),
     "sec=plain"
   ];
@@ -186,6 +196,7 @@ function launchPending(state: Running) {
 /** Sends the state to the phones: every tick while a title plays, once on a change otherwise. */
 function publishState(state: Running) {
   if (!state.receiver.authorizedCount()) return;
+  const player = nowPlaying();
   if (player) {
     // A launch is done when a player opened for it, not when the same title was already playing.
     if (state.launch && player.contentId === state.launch.contentId && player.at >= state.launch.at) state.launch = null;
@@ -211,6 +222,10 @@ function onEvent(state: Running, event: ControlServiceEvent) {
 function applyCommand(state: Running, id: string, command: ControlCommand) {
   if (!player) {
     if (command.name !== "stop") send(id, errorMessage("player_not_ready", "Nothing is playing on the TV."));
+    return;
+  }
+  if (command.name !== "stop" && player.adapter.finished?.()) {
+    send(id, errorMessage("player_not_ready", "Nothing is playing on the TV."));
     return;
   }
   const result = player.adapter.command(command);
@@ -252,6 +267,7 @@ function applyLaunch(state: Running, id: string, intent: LaunchIntent, borrowed:
 
 /** The title on screen if it plays as another profile than `profileId` (the replace confirmation). */
 function nowPlayingOther(state: Running, profileId: string): NowPlayingSummary | null {
+  const player = nowPlaying();
   if (!player || player.profileId === profileId) return null;
   const snapshot = player.adapter.snapshot();
   const identity = player.lane ? state.handoff.identityFor(player.lane) : null;
@@ -404,7 +420,9 @@ export function registerRemotePlayer(contentId: string, adapter: RemotePlayer, s
   };
 }
 
-/** Sends the state now, after something the phone should see at once (a pause on the TV). */
+/** Sends the state now, after something the phone should see at once (a film that ended, #497). */
 export function remoteStateChanged() {
-  if (running && player) publishState(running);
+  if (!running || !player) return;
+  if (running.started) void updateControlService({ txt: txt(running) });
+  publishState(running);
 }

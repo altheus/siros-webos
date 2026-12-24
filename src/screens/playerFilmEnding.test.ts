@@ -1,9 +1,12 @@
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { registerRemotePlayer, remoteStateChanged } from "../control/hub";
 import { ENDED_PAGE_IDLE_MS } from "../components/player/useFilmEnding";
 import type { Session, SiloItem } from "../types";
 import { PlayerScreen } from "./PlayerScreen";
+
+vi.mock("../control/hub", async original => ({ ...await original<object>(), registerRemotePlayer: vi.fn(() => () => undefined), remoteStateChanged: vi.fn() }));
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -68,6 +71,16 @@ describe("the page after a film", () => {
     expect(focused?.closest(".player-ending")).not.toBeNull();
     await press("Unidentified", keyCode);
     expect(document.activeElement).toBe(focused);
+  });
+});
+
+describe("the phone remote and the page after a film (#497)", () => {
+  it("is told the film is over, and can still close the page", async () => {
+    const remote = vi.mocked(registerRemotePlayer).mock.calls.slice(-1)[0][1];
+    expect(remote.finished?.()).toBe(true);
+    expect(remoteStateChanged).toHaveBeenCalled();
+    await act(async () => { remote.command({ name: "stop" }); });
+    expect(onEnded).toHaveBeenCalledTimes(1);
   });
 });
 
