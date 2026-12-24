@@ -63,7 +63,12 @@ function BadgeView({ badge, preset, style }: { badge: Badge; preset: ReturnType<
       background: style?.background ? rgba(style.background) : colors.background,
       color: style?.textColor ?? colors.color,
       borderColor: style?.borderColor ? rgba(style.borderColor) : undefined,
-      borderLeftColor: colors.borderLeftColor
+      borderLeftColor: colors.borderLeftColor,
+      borderWidth: style?.borderWidth != null ? `${style.borderWidth}px` : undefined,
+      borderStyle: style?.borderWidth ? "solid" : undefined,
+      fontWeight: style?.weight ? `calc(${style.weight} + var(--font-weight-boost))` : undefined,
+      // With no fill of its own the text sits on the artwork, and needs a shadow to read on it.
+      textShadow: style?.background?.slice(7) === "00" ? "0 1px 2px rgba(0, 0, 0, .85)" : undefined
     }}>{badge.image && !failed ? <img src={badge.image} alt="" decoding="async" onError={() => setFailed(true)} /> : null}{badge.text}</span>
   );
 }

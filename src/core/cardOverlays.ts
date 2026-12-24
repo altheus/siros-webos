@@ -109,7 +109,7 @@ export const MAX_PER_RAIL = 4;
 export type OverlayItem = { enabled: boolean; position: OverlayPosition; accentColor?: string };
 export type OverlayStyle = {
   size?: number; shape?: "pill" | "rounded" | "square"; background?: string; textColor?: string;
-  borderColor?: string; uppercase?: boolean; shadow?: boolean;
+  borderColor?: string; borderWidth?: number; weight?: number; uppercase?: boolean; shadow?: boolean;
 };
 export type CardOverlayPrefs = { preset: PresetId; order: string[]; items: Record<string, OverlayItem>; style?: OverlayStyle };
 
@@ -159,6 +159,8 @@ export function parseOverlayPrefs(raw: unknown): CardOverlayPrefs {
     background: hex(style.background, true),
     textColor: hex(style.textColor),
     borderColor: hex(style.borderColor, true),
+    borderWidth: Number.isInteger(style.borderWidth) && (style.borderWidth as number) >= 0 && (style.borderWidth as number) <= 4 ? style.borderWidth as number : undefined,
+    weight: typeof style.fontWeight === "string" ? new Map([["regular", 400], ["semibold", 600], ["extrabold", 800]]).get(style.fontWeight) : undefined,
     uppercase: typeof style.uppercase === "boolean" ? style.uppercase : undefined,
     shadow: typeof style.shadow === "boolean" ? style.shadow : undefined
   } : undefined;

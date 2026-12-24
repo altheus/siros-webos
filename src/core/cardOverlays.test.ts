@@ -99,3 +99,9 @@ describe("the administrator's own badges (#327)", () => {
     expect(ordered.map(overlay => overlay.label)).toEqual(["A", "B"]);
   });
 });
+
+it("reads the size, weight and border width chosen in Silo", () => {
+  const style = (value: object) => parseOverlayPrefs({ version: 2, preset: "square", items: {}, style: value }).style;
+  expect(style({ size: 0.75, fontWeight: "semibold", borderWidth: 0 })).toMatchObject({ size: 0.75, weight: 600, borderWidth: 0 });
+  expect(style({ fontWeight: "heavy", borderWidth: 1.5 })).toBeUndefined();
+});
