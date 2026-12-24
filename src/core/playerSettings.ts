@@ -104,13 +104,26 @@ export function localForceDvProfile7() {
 }
 
 /**
- * Direct Play Only: play the original file or nothing. Hopper offers Silo no other delivery, sends no
- * quality, speed or bitrate limit that would make it convert, and shows an error where it would
- * have fallen back to HLS. Device-local and off by default.
+ * Direct Play, on this TV only:
+ * - "auto" (the default): Silo picks the delivery, within the profile's Resolution and Maximum Bitrate.
+ * - "prefer": the original file, with no limit that would make Silo convert it. Only a file Silo can't
+ *   send as it is, or the TV can't play, is asked for again as a converted stream.
+ * - "only": the original file or an error. No other delivery is ever offered.
  */
-export function localDirectPlayOnly() {
-  return readLocalSetting("player.direct_play_only") === true;
+export type DirectPlayMode = "auto" | "prefer" | "only";
+
+export function localDirectPlay(): DirectPlayMode {
+  const value = readLocalSetting("player.direct_play");
+  if (value === "auto" || value === "prefer" || value === "only") return value;
+  // The on/off setting this replaced.
+  return readLocalSetting("player.direct_play_only") === true ? "only" : "auto";
 }
+
+export function setLocalDirectPlay(value: DirectPlayMode) {
+  writeLocal("player.direct_play", value);
+}
+
+export const localDirectPlayOnly = () => localDirectPlay() === "only";
 
 export function setLocalDolbyVisionEnabled(value: boolean) {
   writeLocal("player.dolby_vision_enabled", value);

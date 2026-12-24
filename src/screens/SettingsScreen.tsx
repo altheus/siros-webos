@@ -39,7 +39,7 @@ import { LicensesDialog } from "../components/LicensesDialog";
 import { LoadingState } from "../components/LoadingState";
 import { TvButton } from "../components/TvButton";
 import type { Account, ServerEntry, Session } from "../types";
-import { LOCAL_SETTINGS_STORAGE, localForceAudioPassthrough, localSubtitlesAfterSkipBack, setLocalForceAudioPassthrough, setLocalSubtitlesAfterSkipBack, type ForceAudioPassthrough } from "../core/playerSettings";
+import { LOCAL_SETTINGS_STORAGE, localDirectPlay, localForceAudioPassthrough, localSubtitlesAfterSkipBack, setLocalDirectPlay, setLocalForceAudioPassthrough, setLocalSubtitlesAfterSkipBack, type DirectPlayMode, type ForceAudioPassthrough } from "../core/playerSettings";
 import { allowedPhones, subscribeAllowedPhones } from "../core/allowedPhones";
 import { forgetRemotePhone } from "../control/hub";
 import { remoteControlAvailable } from "../platform/remoteControl";
@@ -121,7 +121,7 @@ function writeLocalSettings(values: Record<string, unknown>) {
  * defines one, Settings saves it there, so the value it ends up with is copied to the TV too;
  * otherwise a server-side switch never reached playback.
  */
-const PLAYER_READS_LOCALLY = ["player.hdr_enabled", "player.dolby_vision_enabled", "player.force_hdr_passthrough", "player.force_dv_profile7", "player.direct_play_only"];
+const PLAYER_READS_LOCALLY = ["player.hdr_enabled", "player.dolby_vision_enabled", "player.force_hdr_passthrough", "player.force_dv_profile7"];
 
 function mirrorForPlayer(entries: Iterable<[string, unknown]>) {
   const local = readLocalSettings();
@@ -173,13 +173,15 @@ const PASS_OUT_OPTIONS = [0, 2, 3, 4, 5];
 const FORCE_AUDIO_OPTIONS: Array<{ label: string; value: ForceAudioPassthrough }> = [
   { label: "Off", value: "off" }, { label: "DTS", value: "dts" }, { label: "DTS + TrueHD", value: "dts_truehd" }
 ];
+const DIRECT_PLAY_OPTIONS: Array<{ label: string; value: DirectPlayMode }> = [
+  { label: "Auto", value: "auto" }, { label: "Preferred", value: "prefer" }, { label: "Only", value: "only" }
+];
 const DEVICE_DEFAULTS: Record<string, unknown> = {
   "player.hdr_enabled": true,
   "player.dolby_vision_enabled": true,
   "player.dv_profile7_hdr10_fallback": false,
   "player.force_hdr_passthrough": false,
   "player.force_dv_profile7": false,
-  "player.direct_play_only": false,
   "player.true_black_bars": false
 };
 
@@ -504,6 +506,7 @@ export function SettingsScreen({
   /** Playback → Advanced is open in the pane (#334). */
   const [playbackAdvanced, setPlaybackAdvanced] = useState(false);
   const [forceAudio, setForceAudio] = useState(localForceAudioPassthrough);
+  const [directPlay, setDirectPlay] = useState(localDirectPlay);
   const [confirmSubtitleReset, setConfirmSubtitleReset] = useState(false);
   const [resetNotice, setResetNotice] = useState("");
   const [posterSource, setPosterSource] = useState("");
@@ -1048,7 +1051,7 @@ export function SettingsScreen({
           {dolbyOn ? deviceToggle("player.dv_profile7_hdr10_fallback", "Profile 7 HDR10 Fallback") : null}
           {deviceToggle("player.force_hdr_passthrough", "Force HDR Passthrough")}
           {dolbyOn ? deviceToggle("player.force_dv_profile7", "Force Profile 7 Passthrough") : null}
-          {deviceToggle("player.direct_play_only", "Direct Play Only")}
+          {segmentedRow("direct-play", "Direct Play", DIRECT_PLAY_OPTIONS, directPlay, value => { setLocalDirectPlay(value); setDirectPlay(value); })}
           {segmentedRow("force-audio-passthrough", "Force Audio Passthrough", FORCE_AUDIO_OPTIONS, forceAudio, value => { setLocalForceAudioPassthrough(value); setForceAudio(value); })}
           {deviceToggle("player.true_black_bars", "True Black Bars")}
         </section>
@@ -1720,7 +1723,9 @@ export function SettingsScreen({
       case "player.dv_profile7_hdr10_fallback": return "Applies from the next title you start. With HDR off, Silo converts HDR titles to SDR.";
       case "player.force_hdr_passthrough": return "Sends HDR even when the TV doesn't report it. Turn on only if your TV shows HDR.";
       case "player.force_dv_profile7": return "Sends Dolby Vision Profile 7 files as they are, which keeps the original sound. Turn on only if your TV plays them.";
-      case "player.direct_play_only": return "Plays the original file or shows an error. Silo never converts picture, sound or quality for this TV.";
+      case "direct-play": return directPlay === "only" ? "Plays the original file or shows an error. Silo never converts picture, sound or quality for this TV."
+        : directPlay === "prefer" ? "Plays the original file at full quality. Silo converts it only when the original can't play."
+          : "Silo chooses, and may convert to fit your quality settings and connection.";
       case "force-audio-passthrough": return "Sends the original sound even when the TV doesn't report it. If your TV can't play it, there may be no sound.";
       case "player.true_black_bars": return "Silo stops drawing the bars around the picture. Try it if they look grey in HDR.";
       case "reset-playback": return "Use your profile's playback defaults here. Subtitles and the settings under Advanced stay as they are.";

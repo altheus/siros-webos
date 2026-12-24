@@ -77,7 +77,7 @@ import { chapterAt, chaptersHavePictures, chapterTitle, menuBelow } from "../cor
 import { endsWithPage } from "../core/filmEnding";
 import { movePictureRows } from "../navigation/pictureRows";
 import { savedStart } from "../core/onDeckPick";
-import { crossesNextUpPoint, DEFAULT_NEXT_UP_PROMPT_SECONDS, delayLabel, localAudioSyncMs, localDirectPlayOnly, nextUpOpensItself, nextUpPromptSeconds, localPassOutThreshold, localResumeRewindSeconds, localSubtitleSyncMs, markerAction, resumePositionWithRewind, setLocalAudioSyncMs, setLocalSubtitleSyncMs } from "../core/playerSettings";
+import { crossesNextUpPoint, DEFAULT_NEXT_UP_PROMPT_SECONDS, delayLabel, localAudioSyncMs, localDirectPlay, localDirectPlayOnly, nextUpOpensItself, nextUpPromptSeconds, localPassOutThreshold, localResumeRewindSeconds, localSubtitleSyncMs, markerAction, resumePositionWithRewind, setLocalAudioSyncMs, setLocalSubtitleSyncMs } from "../core/playerSettings";
 
 type PlaybackState = { plan: PlaybackPlan; playbackAttemptId: string; planAttemptId: string; attemptedKeys: string[]; capKbps?: number | null };
 const ACTIVE_PLAYBACK_KEY = "silo-webos-active-playback-v1";
@@ -122,6 +122,8 @@ const validSkip = (value: unknown, fallback: number) => typeof value === "number
 const POINTER_QUIET_MS = 1500;
 /** How long the message stays for something that failed without stopping playback. */
 const PASSING_ERROR_MS = 6000;
+/** An original that has played this long is one the TV can play. */
+const ORIGINAL_PROVEN_MS = 30_000;
 const SKIP_FEEDBACK_HIDE_MS = 1200;
 /** A pause this soon after the viewer asked the Watch Party for one is theirs. */
 const PARTY_PAUSE_ANSWER_MS = 5000;
@@ -441,6 +443,10 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
   const beginOutage = useRef<() => boolean>(() => false);
   /** A direct-played file failed in this player, so Silo was told not to send the file as it is again. */
   const directGivenUp = useRef(false);
+  /** Direct Play on Preferred: when this original file began to play, and whether it was started again after a fault. */
+  const originalSince = useRef<number | null>(null);
+  const originalRetried = useRef(false);
+  const conversionTold = useRef(false);
   // A stream that fails for any other reason (hls.js gives up, or the TV reports a decode
   // error) used to stay stopped on an error. It is started again at the same position: once
   // as it was, then once with Dolby audio converted to AAC by the server.
@@ -825,7 +831,17 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     // TV's own HLS player sets CORS mode itself below.
     if (isDirectPlay(next.plan)) video.crossOrigin = "anonymous";
     else video.removeAttribute("crossorigin");
-    video.addEventListener("playing", () => { if (stateRef.current === next) startingAt.current = null; }, { once: true });
+    originalSince.current = null;
+    video.addEventListener("playing", () => {
+      if (stateRef.current !== next) return;
+      startingAt.current = null;
+      if (isDirectPlay(next.plan)) originalSince.current = performance.now();
+    }, { once: true });
+    // Direct Play on Preferred: say once that this isn't the original, unless the viewer picked a quality.
+    if (localDirectPlay() === "prefer" && !isDirectPlay(next.plan) && !conversionTold.current) {
+      conversionTold.current = true;
+      if (qualityFromSettings.current) setPassingError("This isn't the original file: Silo had to convert it.");
+    }
     const streamUrl = playbackUrl(session, next.plan.stream.url);
     const sidecarHeaders = {
       Authorization: `Bearer ${session.accessToken}`,
@@ -1364,8 +1380,8 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
       const bufferingMode = bufferingQualityModeFrom(settings.get("playback.buffering_quality_mode")?.value) ?? DEFAULT_BUFFERING_QUALITY_MODE;
       // In a party the buffering controller doesn't act on stalls, as on Android TV: the room's
       // lower-quality offer does (`lowerQualityOffered`). Its plan summaries still go out.
-      // Nor with Direct Play Only: there is no lower quality to change to.
-      bufferQuality.setMode(partyRef.current || localDirectPlayOnly() ? "never" : bufferingMode);
+      // Nor with Direct Play on Preferred or Only: a slow connection never costs the original.
+      bufferQuality.setMode(partyRef.current || localDirectPlay() !== "auto" ? "never" : bufferingMode);
       setBufferingQualityMode(bufferingMode);
       setAutoPlayNext(settings.get("playback.auto_play_next")?.value !== false);
       setNextUpSeconds(nextUpPromptSeconds(settings.get("playback.next_up_prompt_seconds")?.value));
@@ -1385,6 +1401,8 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     allowDolbyAudio(true);
     allowDirectPlay(true);
     directGivenUp.current = false;
+    originalRetried.current = false;
+    conversionTold.current = false;
     allowNativeHls(true);
     // A party plays the room's file and nothing else: every start and recovery keeps it. A player
     // opened during a next-episode transition prepares it, until its first frame after release.
@@ -2622,6 +2640,11 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     } catch (failed) {
       if (unmounted.current || restartId.current !== id) return;
       if (serverEnded.current(failed)) return;
+      // Preferred still has a converted stream to try.
+      if (localDirectPlay() === "prefer") {
+        restartId.current = 0;
+        if (recoverStream.current({ classification: "decoder_failure", message: `the main server had no original (${reason})` })) return;
+      }
       failPlayback(failed instanceof PlaybackRefused ? failed.message : directPlayOnlyRefusal("the delivery node can't be reached"), `main server: ${playerErrorCode(failed)}`, { reason: String(failed) });
     } finally {
       if (restartId.current === id) {
@@ -2647,12 +2670,14 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
       void resumeAfterOutage(sourcePosition());
       return true;
     }
-    // Direct Play Only: say so instead. The caller shows the TV's own error; a file that opened
+    // Direct Play Only: say so instead, and Preferred: the original again where that may help. The caller shows the TV's own error; a file that opened
     // without the right track, or never started, has none.
-    if (isDirectPlay(active.plan) && localDirectPlayOnly()) {
+    const mode = localDirectPlay();
+    if (isDirectPlay(active.plan) && (mode === "only" || mode === "prefer" && !directGivenUp.current)) {
       // The TV reports a delivery node it can't reach just like a file it can't play. So ask once
-      // for the same file from Silo's main server before giving up.
-      if (fromDeliveryNode(session, active.plan) && nodeRetried.current !== active.playbackAttemptId) {
+      // for the same file from Silo's main server before giving up. On Preferred only for the TV's own
+      // error: a file that opened without its sound, or never started, does the same from there.
+      if (fromDeliveryNode(session, active.plan) && nodeRetried.current !== active.playbackAttemptId && (mode === "only" || /^media error/.test(String(reason)))) {
         nodeRetried.current = active.playbackAttemptId;
         clientDiagnostic("direct play from a delivery node failed; asking the main server for the file", { reason });
         if (!session.temporary) notePlaybackEvent(`direct play from a delivery node failed, main server instead: ${String(reason)}`);
@@ -2660,11 +2685,22 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
         void replanFromMainServer(active, String(reason));
         return true;
       }
-      clientDiagnostic("direct play failed; Direct Play Only is on", { reason });
-      if (!session.temporary) notePlaybackEvent(`direct play failed, Direct Play Only is on: ${String(reason)}`);
-      setBusy(false);
-      failPlayback(directPlayOnlyRefusal(String(reason)), "direct play only", { reason });
-      return true;
+      if (mode === "only") {
+        clientDiagnostic("direct play failed; Direct Play Only is on", { reason });
+        if (!session.temporary) notePlaybackEvent(`direct play failed, Direct Play Only is on: ${String(reason)}`);
+        setBusy(false);
+        failPlayback(directPlayOnlyRefusal(String(reason)), "direct play only", { reason });
+        return true;
+      }
+      // Preferred: the TV was playing this file, so one fault doesn't mean it can't. The original once more.
+      if (!originalRetried.current && originalSince.current != null && performance.now() - originalSince.current > ORIGINAL_PROVEN_MS) {
+        originalRetried.current = true;
+        clientDiagnostic("direct play stopped; starting the original again", { reason });
+        if (!session.temporary) notePlaybackEvent(`direct play stopped, the original again: ${String(reason)}`);
+        clearError();
+        void resumeAfterOutage(sourcePosition());
+        return true;
+      }
     }
     // A file the TV would not play as it is: play it again over HLS, before any other recovery. Once:
     // if Silo sends the file again all the same, that failure counts like any other below.

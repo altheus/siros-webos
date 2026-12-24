@@ -1,4 +1,4 @@
-import { localDolbyVisionEnabled, localDirectPlayOnly, localForceDvProfile7, localForceHdrPassthrough, localHdrEnabled } from "../core/playerSettings";
+import { localDolbyVisionEnabled, localDirectPlay, localDirectPlayOnly, localForceDvProfile7, localForceHdrPassthrough, localHdrEnabled } from "../core/playerSettings";
 import { displayHdrDetail, displayHdrEvidence, displayHdrReady, displaySupportsHdr } from "../platform/displayHdr";
 import { advertisableDolbyVisionProfiles } from "../platform/dolbyVision";
 import { mediaAudioTracksSupported, probeAudioFileCodecs, probePlaybackCapabilities } from "../platform/capabilities";
@@ -280,7 +280,23 @@ const PROFILE7_TRANSFORMATIONS = [
 ];
 const CLIENT_VIDEO_TRANSFORMS_FEATURE = "client_video_transformations_v1";
 let directPlayAllowed = true;
-export function allowDirectPlay(allowed: boolean) { directPlayAllowed = allowed; }
+/** Direct Play on Preferred: the original couldn't play, so this title may be converted. */
+let conversionAllowed = false;
+/** Set for each title (true), and when the TV couldn't play the file (false). */
+export function allowDirectPlay(allowed: boolean) { directPlayAllowed = allowed; conversionAllowed = !allowed; }
+/** Whether a request may name the original file and nothing else. */
+const originalOnly = () => { const mode = localDirectPlay(); return mode === "only" || mode === "prefer" && !conversionAllowed; };
+/** Whether the profile's Resolution, Maximum Bitrate and the measured speed apply: each can make Silo convert. */
+const limitsApply = () => localDirectPlay() === "auto";
+/**
+ * Preferred, and Silo has no way to send the original: ask again for a stream it converts. Not after a
+ * delivery node failed, where the player still has the main server and a restart to try.
+ */
+function mayConvertAfter(reason: unknown, failure?: PlaybackFailure) {
+  if (!(reason instanceof PlaybackRefused) || failure?.classification === NODE_REFUSED || localDirectPlay() !== "prefer" || conversionAllowed) return false;
+  conversionAllowed = true;
+  return true;
+}
 /** Direct Play Only never gives direct play up: there is nothing to fall back to. */
 const directPlayOffered = () => directPlayAllowed || localDirectPlayOnly();
 /** `quality_preference` for the file as it is. Silo reads it as Auto, which only a limit lowers. */
@@ -398,7 +414,7 @@ function snapshot(audioOnly = false, track?: SourceAudio) {
   // DTS is claimed for direct play only, where the TV says it can play it (#273), and with TrueHD
   // where Force Audio Passthrough does. HLS keeps its own list without them, and Silo reads each
   // delivery's list on its own, so HLS still converts them.
-  const directOnly = localDirectPlayOnly();
+  const directOnly = originalOnly();
   const added = directPlayOffered() ? addedDirectAudio() : [];
   const deviceAudio = [...audio, ...added];
   const subtitles = { embedded_text: false, sidecar_text: true, ass_styling: false, embedded_bitmap: false, sidecar_bitmap: false, font_attachments: false };
@@ -409,7 +425,7 @@ function snapshot(audioOnly = false, track?: SourceAudio) {
   const direct = !directPlayOffered() ? unavailable
     : audioFile ? { ...delivery(audioFile.containers), video_codecs: [], audio_decode_codecs: audioFile.codecs }
     : { ...delivery(DIRECT_PLAY_CONTAINERS), video_codecs: video.filter(codec => DIRECT_PLAY_VIDEO.includes(codec)), audio_decode_codecs: deviceAudio.filter(codec => DIRECT_PLAY_AUDIO.includes(codec) || added.includes(codec)), validated_claims: mediaAudioTracksSupported() ? [CLIENT_SELECTED_AUDIO_CLAIM] : [], transformations: localForceDvProfile7() ? PROFILE7_TRANSFORMATIONS : [] };
-  // Direct Play Only never asks for a converted stream, so it makes no claim for one.
+  // A request for the original file alone makes no claim for a converted stream.
   const soundbar = directOnly || audioOnly || soundbarDolbyFailed || !serverFeatures.includes(SURROUND_CONVERSION_FEATURE) ? null
     : soundbarClaim(track, soundOutput().dolby, audio, direct.enabled ? direct.audio_decode_codecs : []);
   const display = hdrDisplayClaim(localHdrEnabled(), localForceHdrPassthrough(), displaySupportsHdr(), displayHdrEvidence());
@@ -550,7 +566,7 @@ export function setPreferredResolution(value: unknown) {
  * so Silo converts a 4K file to 1080p for a 1080p profile. A file with no video starts at "auto".
  */
 export function startQuality(version: Pick<FileVersion, "codec_video" | "audio_tracks">): string {
-  return isAudioOnlyFile(version) ? "auto" : preferredQuality;
+  return isAudioOnlyFile(version) ? "auto" : limitsApply() ? preferredQuality : ORIGINAL_QUALITY;
 }
 
 /** Read the profile's Resolution setting again, e.g. after Settings changes it. */
@@ -577,6 +593,8 @@ export function setSavedBitrateCap(value: unknown) { savedCapKbps = savedBitrate
 
 /** The cap a start sends when nothing else applies: the profile's Maximum Bitrate. */
 export function savedBitrateCap() { return savedCapKbps; }
+/** Maximum Bitrate where it applies: Direct Play on Preferred or Only leaves it out. */
+const profileCapKbps = () => limitsApply() ? savedCapKbps : null;
 
 /**
  * Read the profile's Maximum Bitrate again, e.g. after Settings changes it. Its own read: a server
@@ -609,7 +627,7 @@ const sameQuality = (a: string | undefined, b: string | undefined) => a != null 
  * the menu marks that row. A rung that keeps the source, or lists no bitrate, sends no cap.
  * Undefined for a pick the menu doesn't list, which keeps the session's cap.
  */
-export function pickedQualityCap(label: string, available: readonly Quality[], saved: number | null = savedCapKbps): number | null | undefined {
+export function pickedQualityCap(label: string, available: readonly Quality[], saved: number | null = profileCapKbps()): number | null | undefined {
   if (sameQuality(label, "auto")) return saved;
   const rung = available.find(quality => sameQuality(quality.label, label));
   if (!rung) return undefined;
@@ -634,7 +652,7 @@ export function pickedQualityOf(quality: string, fileId: number | string | undef
  * lost connection or a failed stream) plays at the same rate; else `saved`, the profile's Maximum
  * Bitrate. The next episode, another quality or Auto take the saved cap.
  */
-export function startCapKbps(quality: string, fileId: number | string, picked: PickedQuality | null | undefined, saved: number | null = savedCapKbps): number | null {
+export function startCapKbps(quality: string, fileId: number | string, picked: PickedQuality | null | undefined, saved: number | null = profileCapKbps()): number | null {
   const carried = picked != null && String(picked.fileId) === String(fileId) && !sameQuality(quality, "auto") && sameQuality(picked.quality, quality);
   return carried ? picked.capKbps : saved;
 }
@@ -833,8 +851,8 @@ export function fromDeliveryNode(session: Pick<Session, "serverUrl">, plan: Pick
   try { return new URL(plan.stream.url).host !== new URL(session.serverUrl).host; } catch { return false; }
 }
 
-/** Direct Play Only's last check: a plan that isn't the original file is never played. */
-function refusesPlan(plan: PlaybackPlan) { return localDirectPlayOnly() && !isDirectPlay(plan); }
+/** The last check: a plan that isn't the original file is never played while only that was asked for. */
+function refusesPlan(plan: PlaybackPlan) { return originalOnly() && !isDirectPlay(plan); }
 
 /**
  * Short-lived /watch cache: Details reads it, then the player needs the same response moments
@@ -1011,10 +1029,19 @@ export function pickedAudioIndex(picked: boolean, version: Pick<FileVersion, "au
  * video, and none for a file with no video. The result carries it, and every replan of the session
  * sends it again, because Silo replaces the session's cap with each replan's own.
  */
-export async function startPlaybackV3(session: Session, detail: WatchDetail, version: FileVersion, quality: string = startQuality(version), audioIndex?: number, subtitleIndex?: number, startPosition?: number, bandwidthEstimateKbps?: number | null, progress: "server" | "client" = "server", capKbps?: number | null) {
-  const directOnly = localDirectPlayOnly();
+export async function startPlaybackV3(...request: Parameters<typeof startOnce>) {
+  try {
+    return await startOnce(...request);
+  } catch (reason) {
+    if (!mayConvertAfter(reason)) throw reason;
+    return await startOnce(...request);
+  }
+}
+
+async function startOnce(session: Session, detail: WatchDetail, version: FileVersion, quality: string = startQuality(version), audioIndex?: number, subtitleIndex?: number, startPosition?: number, bandwidthEstimateKbps?: number | null, progress: "server" | "client" = "server", capKbps?: number | null) {
+  const directOnly = originalOnly();
   if (directOnly) quality = ORIGINAL_QUALITY;
-  const cap = directOnly ? null : capKbps !== undefined ? capKbps : isAudioOnlyFile(version) ? null : savedCapKbps;
+  const cap = directOnly ? null : capKbps !== undefined ? capKbps : isAudioOnlyFile(version) ? null : profileCapKbps();
   if (!session.profileId) throw new Error("A Silo profile is required for playback.");
   const playbackAttemptId = uuid("webos");
   const subtitle = subtitleIndex != null && subtitleIndex >= 0
@@ -1030,7 +1057,7 @@ export async function startPlaybackV3(session: Session, detail: WatchDetail, ver
     bandwidthEstimateKbps = freshProbeKbps(session);
   }
   // A slow reading would make Silo convert the file to fit it.
-  if (directOnly) bandwidthEstimateKbps = null;
+  if (!limitsApply()) bandwidthEstimateKbps = null;
   notePlaybackStarted();
   // First: it also tells this function what the server supports, which the fields below depend on.
   const installationId = await playbackInstallationId(session);
@@ -1044,7 +1071,7 @@ export async function startPlaybackV3(session: Session, detail: WatchDetail, ver
   const buffering = {
     // A current speed-test reading (core/bandwidthProbe), as Android sends it with source "probe".
     ...(bandwidthEstimateKbps != null && bandwidthEstimateKbps > 0 ? { bandwidth_estimate_kbps: Math.round(bandwidthEstimateKbps), ...(bufferingFeatureOn() ? { bandwidth_estimate_source: "probe" } : {}) } : {}),
-    ...(bufferingFeatureOn() && (directOnly || bufferingMode === "never") ? { learned_limit: LEARNED_LIMIT_IGNORE } : {})
+    ...(bufferingFeatureOn() && (!limitsApply() || bufferingMode === "never") ? { learned_limit: LEARNED_LIMIT_IGNORE } : {})
   };
   const body = { installation_id: installationId, protocol_version: 3, client_features: clientFeatures(capabilities.soundbar), ...buffering, file_id: version.file_id, profile_id: session.profileId, playback_attempt_id: playbackAttemptId, quality_preference: quality, subtitle_fidelity_preference: "compatible", progress_persistence: progress, start_position: startPosition ?? detail.user_data?.position_seconds ?? 0, ...(audioIndex == null ? {} : { audio_track_id: `file:${version.file_id}:audio:${audioIndex}`, audio_track_index: audioIndex }), ...subtitle, metered: false, ...bandwidthCapField(cap), ...(pinnedFile ? { allow_alternate_versions: false } : {}), ...(partyPreparation ? { watch_party_preparation: partyPreparation } : {}), ...capabilities.request };
   await Promise.all([stopsSettled(), summariesSettled()]);
@@ -1068,9 +1095,21 @@ export async function startPlaybackV3(session: Session, detail: WatchDetail, ver
  * a quality the viewer picked in the player (`pickedQualityCap`, #330); the result carries the cap
  * now in force.
  */
-export async function replanPlaybackV3(session: Session, state: { plan: PlaybackPlan; playbackAttemptId: string; planAttemptId: string; attemptedKeys: string[]; capKbps?: number | null }, operation: "track_change" | "quality_change" | "seek_reanchor" | "failure_recovery", position: number, quality: string, selected: { audio?: TrackIdentity; subtitle?: TrackIdentity }, bufferingQuality: BufferingQualityReplan | null = null, failure?: PlaybackFailure, capKbps?: number | null) {
-  const directOnly = localDirectPlayOnly();
-  if (directOnly) { quality = ORIGINAL_QUALITY; bufferingQuality = null; keptEstimate = null; }
+export async function replanPlaybackV3(...request: Parameters<typeof replanOnce>) {
+  // A lower quality the viewer picked is one Silo has to make.
+  if (request[2] === "quality_change" && request[4] !== ORIGINAL_QUALITY && localDirectPlay() === "prefer") conversionAllowed = true;
+  try {
+    return await replanOnce(...request);
+  } catch (reason) {
+    if (!mayConvertAfter(reason, request[7])) throw reason;
+    return await replanOnce(...request);
+  }
+}
+
+async function replanOnce(session: Session, state: { plan: PlaybackPlan; playbackAttemptId: string; planAttemptId: string; attemptedKeys: string[]; capKbps?: number | null }, operation: "track_change" | "quality_change" | "seek_reanchor" | "failure_recovery", position: number, quality: string, selected: { audio?: TrackIdentity; subtitle?: TrackIdentity }, bufferingQuality: BufferingQualityReplan | null = null, failure?: PlaybackFailure, capKbps?: number | null) {
+  const directOnly = originalOnly();
+  if (directOnly) quality = ORIGINAL_QUALITY;
+  if (!limitsApply()) { bufferingQuality = null; keptEstimate = null; }
   const cap = directOnly ? null : capKbps !== undefined ? capKbps : state.capKbps ?? null;
   // A failure recovery names every plan this attempt already tried, so Silo routes around all of them.
   // Not when the delivery node failed: the same plan is wanted again, from Silo's main server, and
@@ -1083,7 +1122,7 @@ export async function replanPlaybackV3(session: Session, state: { plan: Playback
     qualityPreference: quality,
     bandwidthEstimateKbps: bufferingQuality?.bandwidthEstimateKbps,
     bandwidthEstimateSource: bufferingQuality?.bandwidthEstimateSource,
-    learnedLimit: bufferingQuality?.learnedLimit ?? (directOnly || bufferingMode === "never" ? LEARNED_LIMIT_IGNORE : undefined)
+    learnedLimit: bufferingQuality?.learnedLimit ?? (!limitsApply() || bufferingMode === "never" ? LEARNED_LIMIT_IGNORE : undefined)
   }, keptEstimate, bufferingQuality);
   keptEstimate = fields.kept;
   const gated = bufferingFeatureOn();

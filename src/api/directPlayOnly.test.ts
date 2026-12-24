@@ -1,15 +1,22 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { LOCAL_SETTINGS_STORAGE, localDirectPlayOnly } from "../core/playerSettings";
+import { LOCAL_SETTINGS_STORAGE, localDirectPlay, localDirectPlayOnly } from "../core/playerSettings";
 import type { Session } from "../types";
 
 const calls: Array<{ path: string; body: any }> = [];
 let delivery = "original_http";
 let terminal: { reason: string; message: string } | null = null;
 let serverList: string[] = [];
+/** Silo can only convert the file. */
+let originalRefused = false;
 vi.mock("./silo", () => ({
   requestV2: vi.fn(async (_session: unknown, path: string, init?: { body?: string }) => {
     if (path === "/playback/capabilities") return { installation_id: "installation", features: serverList };
     calls.push({ path, body: init?.body ? JSON.parse(init.body) : undefined });
+    if (originalRefused) {
+      const converts = calls[calls.length - 1].body?.client_playback_context?.deliveries.hls.enabled;
+      if (!converts) return { outcome: "adaptation_unavailable", terminal: { reason: "container_unsupported", message: "No route." }, server_features: serverList };
+      return { outcome: "playable", server_features: serverList, playback_plan: { plan_id: "plan", session_id: "session", plan_attempt_key: "key", delivery: "server_remux_hls", source: { video_codec: "hevc" }, selected_tracks: {}, available_qualities: [] } };
+    }
     if (terminal) return { outcome: "adaptation_unavailable", terminal, server_features: serverList };
     return { outcome: "playable", server_features: serverList, playback_plan: { plan_id: "plan", session_id: "session", plan_attempt_key: "key", delivery, source: { video_codec: "hevc" }, selected_tracks: {}, available_qualities: [] } };
   })
@@ -22,6 +29,7 @@ vi.mock("../platform/capabilities", async importOriginal => ({
 }));
 
 const { allowDirectPlay, fromDeliveryNode, NODE_REFUSED, PlaybackRefused, replanPlaybackV3, setSavedBitrateCap, startPlaybackV3 } = await import("./playback");
+const { catalogAutoSubtitleCandidates } = await import("../core/autoSubtitle");
 const session = { serverUrl: "https://silo.test", profileId: "profile", accessToken: "a" } as Session;
 const film = { file_id: 1, container: "mkv", codec_video: "hevc", audio_tracks: [{ index: 0, codec: "eac3", channels: 6, default: true }] };
 const start = (quality = "1080p", estimate: number | null = 20_000, cap?: number) => startPlaybackV3(session, { content_id: "c", title: "t", versions: [film] }, film, quality, undefined, undefined, 0, estimate, "server", cap);
@@ -29,7 +37,7 @@ const sent = () => calls[calls.length - 1].body;
 const turnOn = () => localStorage.setItem(LOCAL_SETTINGS_STORAGE, JSON.stringify({ "player.direct_play_only": true }));
 const offered = (body: any) => Object.entries(body.client_playback_context.deliveries).filter(([, value]: any) => value.enabled || value.supported_on_device).map(([name]) => name);
 
-const reset = () => { calls.length = 0; delivery = "original_http"; terminal = null; serverList = []; localStorage.clear(); allowDirectPlay(true); setSavedBitrateCap(null); };
+const reset = () => { calls.length = 0; delivery = "original_http"; terminal = null; originalRefused = false; serverList = []; localStorage.clear(); allowDirectPlay(true); setSavedBitrateCap(null); };
 beforeEach(reset);
 afterEach(reset);
 
@@ -111,5 +119,87 @@ describe("Direct Play Only", () => {
     expect(from("https://node.test/stream/direct/x")).toBe(true);
     expect(from("https://silo.test/stream/direct/x")).toBe(false);
     expect(from("/stream/direct/x")).toBe(false);
+  });
+});
+
+describe("Direct Play on Preferred", () => {
+  const prefer = () => localStorage.setItem(LOCAL_SETTINGS_STORAGE, JSON.stringify({ "player.direct_play": "prefer", "player.direct_play_only": true }));
+  const starts = () => calls.filter(call => call.path === "/playback/start");
+
+  it("replaces the old switch, which still means Only", () => {
+    turnOn();
+    expect(localDirectPlay()).toBe("only");
+    prefer();
+    expect(localDirectPlay()).toBe("prefer");
+  });
+
+  it("asks for the original alone first, with no limit that would convert it", async () => {
+    prefer();
+    serverList = ["buffering_quality_v1"];
+    setSavedBitrateCap(8000);
+    await start("original");
+    await start("original");
+    expect(starts()).toHaveLength(2);
+    expect(offered(sent())).toEqual(["original_http"]);
+    expect(sent()).toMatchObject({ quality_preference: "original", learned_limit: "ignore" });
+    expect(sent()).not.toHaveProperty("bandwidth_estimate_kbps");
+    expect(sent()).not.toHaveProperty("bandwidth_cap_kbps");
+  });
+
+  it("asks again for a converted stream when Silo can't send the original, still without a limit", async () => {
+    prefer();
+    setSavedBitrateCap(8000);
+    originalRefused = true;
+    const state = await start("original");
+    expect(starts().map(call => offered(call.body))).toEqual([["original_http"], ["original_http", "hls"]]);
+    expect(state.plan.delivery).toBe("server_remux_hls");
+    expect(sent().quality_preference).toBe("original");
+    expect(sent()).not.toHaveProperty("bandwidth_cap_kbps");
+    expect(sent()).not.toHaveProperty("bandwidth_estimate_kbps");
+  });
+
+  it("goes to HLS once the TV couldn't play the file, and back to the original for the next title", async () => {
+    prefer();
+    allowDirectPlay(false);
+    await start("original");
+    expect(offered(sent())).toEqual(["hls"]);
+    allowDirectPlay(true);
+    await start("original");
+    expect(offered(sent())).toEqual(["original_http"]);
+  });
+
+  it("gives Silo's own reason when a converted stream isn't possible either", async () => {
+    prefer();
+    terminal = { reason: "transcode_disabled", message: "Converting is off." };
+    await expect(start("original")).rejects.toThrow("Converting is off.");
+    expect(starts()).toHaveLength(2);
+  });
+
+  it("lets a change the viewer asks for convert the stream", async () => {
+    prefer();
+    const state = { ...await start("original"), attemptedKeys: [] };
+    originalRefused = true;
+    const next = await replanPlaybackV3(session, state, "track_change", 10, "original", {});
+    expect(next.plan.delivery).toBe("server_remux_hls");
+    allowDirectPlay(true);
+    originalRefused = false;
+    await replanPlaybackV3(session, state, "quality_change", 10, "720p", {}, null, undefined, 3000);
+    expect(offered(sent())).toEqual(["original_http", "hls"]);
+    expect(sent()).toMatchObject({ quality_preference: "720p", bandwidth_cap_kbps: 3000 });
+  });
+
+  it("leaves a failed delivery node to the player", async () => {
+    prefer();
+    const state = { ...await start("original"), attemptedKeys: [] };
+    originalRefused = true;
+    await expect(replanPlaybackV3(session, state, "failure_recovery", 10, "original", {}, null, { classification: NODE_REFUSED })).rejects.toBeInstanceOf(PlaybackRefused);
+  });
+
+  it("never picks an image subtitle by itself", () => {
+    const tracks = [{ index: 0, language: "eng", codec: "hdmv_pgs_subtitle", forced: true }, { index: 1, language: "eng", codec: "subrip" }] as any;
+    const unplayable = () => catalogAutoSubtitleCandidates(tracks).map(track => Boolean(track.unplayable));
+    expect(unplayable()).toEqual([false, false]);
+    prefer();
+    expect(unplayable()).toEqual([true, false]);
   });
 });

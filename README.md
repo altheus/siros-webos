@@ -33,7 +33,7 @@ A webOS app is a web page, and it normally asks the browser which formats play. 
 | --- | --- |
 | **Force Audio Passthrough** (Off, DTS, DTS + TrueHD) | Adds `dts` and `truehd` to the formats this TV plays directly. The HLS list stays as it was. |
 | **Force Profile 7 Passthrough** (needs Dolby Vision on) | Silo sends a Profile 7 file as it is only to a client that says it converts the video itself. Siros claims `client_dv7_to_dv81` and `client_dv7_to_hdr10`, because the TV does that step (see 4). |
-| **Direct Play Only** | Offers Silo no HLS or other converted delivery. It asks for original quality, and leaves out the speed estimate, the learned limit and Maximum Bitrate, because each can make Silo convert. If Silo still answers with a converted stream, Siros refuses it and shows an error. |
+| **Direct Play** (Auto, Preferred, Only) | **Only** offers Silo no HLS or other converted delivery. It asks for original quality, and leaves out the speed estimate, the learned limit and Maximum Bitrate, because each can make Silo convert. If Silo still answers with a converted stream, Siros refuses it and shows an error. **Preferred** asks in the same way, and lets Silo convert only when the original can't play. **Auto** leaves the choice to Silo. |
 
 ### 3. LG's own player opens the file
 
@@ -56,17 +56,25 @@ The TV's Digital Sound Out has to be on Pass Through with eARC on. ARC and optic
 - For DTS, TrueHD and Dolby Vision from Profile 7: a rooted TV with DTS Enabler, with its passthrough options turned on.
 - For DTS-HD MA and TrueHD: a receiver or soundbar that decodes them, connected over eARC.
 
-On a TV without root, Direct Play Only still works for files the TV already plays (H.264 or HEVC in MP4 or MKV, with AAC, Dolby Digital or Dolby Digital Plus). Leave the two Force settings off there: the TV may play the picture with no sound.
+On a TV without root, Direct Play still works for files the TV already plays (H.264 or HEVC in MP4 or MKV, with AAC, Dolby Digital or Dolby Digital Plus). Leave the two Force settings off there: the TV may play the picture with no sound.
 
 ## When a file can't play as it is
 
-With **Direct Play Only** on, you get an error instead of a converted stream. Expect one for:
+With **Direct Play** on **Only**, you get an error instead of a converted stream. Expect one for:
 
 - image subtitles (PGS), which Silo burns into the picture
 - video or sound this TV can't play directly
 - a server that limits the bitrate for your account
 
-With it off, a file the TV refuses starts again over HLS. So does one sent because of a Force setting that hasn't started within 20 seconds.
+On **Preferred**, Siros moves to a converted stream, and says so, when:
+
+- Silo can't send the file as it is
+- the TV can't open or decode it, leaves out its sound, or hasn't started a file sent because of a Force setting within 20 seconds
+- you pick a lower quality, an image subtitle, or a sound track the TV can't switch to by itself
+
+If the TV had been playing the original for 30 seconds or more, Siros starts the original again once before it gives up on it. A slow connection never causes a conversion, and image subtitles are never turned on by themselves. The next title starts with the original again.
+
+On **Auto**, a file the TV refuses starts again over HLS, and your quality limits and connection speed can make Silo convert too.
 
 You may see "proxy" in Silo's stream details. That is one of Silo's own delivery nodes passing the file on, not a conversion. Which node sends it is a server setting (`playback.routing.direct_play_egress`), and a client can't choose it. If the node can't be reached, Siros asks Silo once for the same file from the main server. That retry has unit tests but hasn't been seen working on a TV yet.
 
@@ -79,7 +87,7 @@ On a rooted LG C1 with webOS 6 and DTS Enabler 2.112.2, December 2026.
 | TrueHD Atmos in a Profile 7 film | The receiver showed Dolby Atmos over Dolby TrueHD, and the TV reported 4K Dolby Vision. |
 | DTS film | Played well by ear. The receiver's display wasn't checked. |
 | DTS-HD MA | Reached the receiver as DTS-HD Master Audio from a test web page and LG's Media Player. Not tried in this app. |
-| Direct Play Only | Unit tests only. Not tried on a TV yet. |
+| Direct Play on Preferred: the move to a converted stream | Unit tests only. Not tried on a TV yet. |
 | The Siros name, icon and app ID | Builds and passes the tests. Not installed on a TV yet. |
 
 The film tests used Hopper 1.4.0 with the two Force settings added, before the rename.
