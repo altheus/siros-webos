@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { FileVersion } from "../api/playback";
-import { is4kFile, lowerVersion } from "./lowerVersion";
+import { is4kFile, isImageSubtitleAt, lowerVersion } from "./lowerVersion";
 
 const uhd: FileVersion = { file_id: 1, resolution: "2160p",
   audio_tracks: [{ index: 1, codec: "truehd", language: "eng" }, { index: 2, codec: "dts", language: "fre" }],
@@ -20,6 +20,19 @@ describe("lowerVersion", () => {
     expect(lowerVersion({ versions: [uhd, hd] }, uhd, 1, 0)).toMatchObject({ audioIndex: 2, subtitleIndex: 1 });
     expect(lowerVersion({ versions: [uhd, hd] }, uhd, 2, 1)).toMatchObject({ audioIndex: 1, subtitleIndex: -1 });
     expect(lowerVersion({ versions: [uhd, hd] }, uhd, undefined, -1)).toMatchObject({ audioIndex: undefined, subtitleIndex: -1 });
+  });
+
+  it("says when no 1080p file has the subtitles, and prefers one that does", () => {
+    const bare: FileVersion = { file_id: 5, resolution: "1080p" };
+    expect(lowerVersion({ versions: [uhd, bare] }, uhd, 1, 0)).toMatchObject({ version: { file_id: 5 }, subtitleIndex: -1, subtitleLost: true });
+    expect(lowerVersion({ versions: [uhd, bare] }, uhd, 1, -1)?.subtitleLost).toBe(false);
+    expect(lowerVersion({ versions: [uhd, bare, hd] }, uhd, 1, 0)).toMatchObject({ version: { file_id: 2 }, subtitleLost: false });
+  });
+
+  it("knows image subtitles by their index", () => {
+    expect(isImageSubtitleAt(uhd, 0)).toBe(true);
+    expect(isImageSubtitleAt(hd, 1)).toBe(false);
+    expect(isImageSubtitleAt(uhd, -1)).toBe(false);
   });
 
   it("keeps to the same edition, and to 4K files", () => {

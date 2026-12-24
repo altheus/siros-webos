@@ -1,8 +1,8 @@
 import { playbackEditions, resolutionHeight, type AudioTrack, type FileVersion, type WatchDetail } from "../api/playback";
 import { catalogAutoSubtitleCandidates, imageSubtitle, subtitleLanguageKey } from "./autoSubtitle";
 
-/** The 1080p file that plays instead of a 4K one, with the viewer's tracks found again in it. */
-export type LowerVersion = { version: FileVersion; audioIndex?: number; subtitleIndex: number };
+/** The 1080p file that plays instead of a 4K one, with the viewer's tracks found again in it. `subtitleLost`: it doesn't have the subtitles asked for. */
+export type LowerVersion = { version: FileVersion; audioIndex?: number; subtitleIndex: number; subtitleLost: boolean };
 
 export const is4kFile = (version: Pick<FileVersion, "resolution"> | undefined) => resolutionHeight(version?.resolution) >= 1800;
 
@@ -28,6 +28,10 @@ function sameSubtitle(from: FileVersion, to: FileVersion, index: number | undefi
   return found[0]?.selectionIndex ?? -1;
 }
 
+/** Whether the subtitles at this index of a file are pictures, which Silo has to burn in. */
+export const isImageSubtitleAt = (version: Pick<FileVersion, "subtitle_tracks">, index: number | undefined) =>
+  index != null && index >= 0 && catalogAutoSubtitleCandidates(version.subtitle_tracks ?? []).some(track => track.selectionIndex === index && imageSubtitle(track));
+
 /**
  * Direct Play on Preferred never has a 4K picture transcoded: where the 4K file can't play as it is,
  * the best file up to 1080p of the same edition plays instead. Null when `version` isn't 4K, is a
@@ -36,10 +40,10 @@ function sameSubtitle(from: FileVersion, to: FileVersion, index: number | undefi
 export function lowerVersion(detail: Pick<WatchDetail, "versions" | "playback_variants"> | null | undefined, version: FileVersion | undefined, audioIndex?: number, subtitleIndex?: number): LowerVersion | null {
   if (!detail || !version || !is4kFile(version)) return null;
   const edition = playbackEditions(detail.versions, detail.playback_variants).find(entry => entry.versions.some(file => String(file.file_id) === String(version.file_id)));
-  let lower: FileVersion | undefined;
-  for (const file of edition?.versions ?? []) {
-    const height = resolutionHeight(file.resolution);
-    if (height > 0 && height <= 1080 && height > resolutionHeight(lower?.resolution)) lower = file;
-  }
-  return lower ? { version: lower, audioIndex: sameAudio(version, lower, audioIndex), subtitleIndex: sameSubtitle(version, lower, subtitleIndex) } : null;
+  const files = (edition?.versions ?? []).filter(file => { const height = resolutionHeight(file.resolution); return height > 0 && height <= 1080; });
+  const height = Math.max(0, ...files.map(file => resolutionHeight(file.resolution)));
+  const best = files.filter(file => resolutionHeight(file.resolution) === height).map(file => ({ file, subtitle: sameSubtitle(version, file, subtitleIndex) }));
+  // Of two files just as good, the one with the subtitles.
+  const lower = best.find(entry => entry.subtitle >= 0) ?? best[0];
+  return lower ? { version: lower.file, audioIndex: sameAudio(version, lower.file, audioIndex), subtitleIndex: lower.subtitle, subtitleLost: subtitleIndex != null && subtitleIndex >= 0 && lower.subtitle < 0 } : null;
 }

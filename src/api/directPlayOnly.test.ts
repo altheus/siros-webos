@@ -210,6 +210,18 @@ describe("Direct Play on Preferred", () => {
     await expect(start("original")).resolves.toMatchObject({ plan: { delivery: "server_transcode_hls" } });
   });
 
+  it("burns image subtitles into a 1080p file, asking for the original first", async () => {
+    prefer();
+    originalRefused = true;
+    converted = "server_transcode_hls";
+    source = { video_codec: "h264", width: 1920, height: 1080 };
+    const hd = { ...film, resolution: "1080p" };
+    await expect(startPlaybackV3(session, { content_id: "c", title: "t", versions: [hd] }, hd, "original", undefined, 3, 0, null, "server")).resolves.toMatchObject({ plan: { delivery: "server_transcode_hls" } });
+    const asked = starts().slice(-2).map(call => call.body);
+    expect(asked.map(offered)).toEqual([["original_http"], ["original_http", "hls"]]);
+    expect(asked.map(body => body.subtitle_track_index)).toEqual([3, 3]);
+  });
+
   it("never picks an image subtitle by itself", () => {
     const tracks = [{ index: 0, language: "eng", codec: "hdmv_pgs_subtitle", forced: true }, { index: 1, language: "eng", codec: "subrip" }] as any;
     const unplayable = () => catalogAutoSubtitleCandidates(tracks).map(track => Boolean(track.unplayable));

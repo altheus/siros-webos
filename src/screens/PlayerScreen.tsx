@@ -14,7 +14,7 @@ import { bufferedEndAt, IN_PLACE_RULES, NEW_STREAM_RULE, skipLanded, SkipWatch }
 import { type Chapter, allowDirectPlay, claimedAudioLeftOut, directPlayOnlyRefusal, fromDeliveryNode, invalidateWatchDetail, NODE_REFUSED, pinMediaFile, PlaybackRefused, TRANSCODE_4K, serverPlaybackFeatures, isAudioOnlyFile, pickedQualityCap, pickedQualityOf, startCapKbps, type PickedQuality, recoveryFeatureOn, planSummaryDiagnostics, reportPlanSummary, type ReportedPlan, degradationCodes, elementAudioTrack, playingFileId, playingVersion, playsProfile7, syncProgress, isDirectPlay, allowDolbyAudio, playbackServerEnd, playbackServerEndNotice, setBufferingQualityMode, selectPlaybackVersion, getMarkers, isDolbyAudio, getTrickplay, getWatchDetail, prefetchWatchDetail, playbackUrl, replanPlaybackV3, reportProgress, saveAudioPreference, startPlaybackV3, startQuality, stopPlayback, stopPlaybackKeepalive, type AudioTrack, type FileMarkers, subtitleUnplayable, type PlaybackChoices, type PlaybackFailure, type PlaybackPlan, type Quality, type SubtitleInventory, type Trickplay, type WatchDetail } from "../api/playback";
 import { autoSubtitleIndex, profileSubtitleLanguage, saveSubtitlePreference, subtitlePreferencesReady } from "../api/subtitlePreference";
 import { imageSubtitle, refusedForSubtitle } from "../core/autoSubtitle";
-import { is4kFile, lowerVersion, type LowerVersion } from "../core/lowerVersion";
+import { is4kFile, isImageSubtitleAt, lowerVersion, type LowerVersion } from "../core/lowerVersion";
 import { lowerQualityOfferText, lowerQualityOption, ProgressWatch, RebufferWatch, usePartyBinding, type PartyExit, type PartyPlayback } from "./playerWatchParty";
 import { WatchPartyOverPlayer } from "./WatchPartyScreen";
 import { IDLE_OBSERVATION, roomTransportAuthorized, type RoomPlayerObservation } from "../core/roomPlaybackBinding";
@@ -124,6 +124,7 @@ const POINTER_QUIET_MS = 1500;
 /** How long the message stays for something that failed without stopping playback. */
 const PASSING_ERROR_MS = 6000;
 const PLAYING_1080P = "The 4K version can't play this way, so this is the 1080p version.";
+const NO_1080P_SUBTITLES = "These subtitles would transcode the 4K picture, and no 1080p version has them, so the 4K original plays without them.";
 /** An original that has played this long is one the TV can play. */
 const ORIGINAL_PROVEN_MS = 30_000;
 const SKIP_FEEDBACK_HIDE_MS = 1200;
@@ -1444,16 +1445,25 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
       // The profile's Resolution for a video, "auto" for music and audiobooks (#344).
       const start = (subtitle: number | undefined) => startPlaybackV3(session, watch, startVersion, undefined, choices?.audioIndex, subtitle, at ? at.local : playbackStart, undefined, book.current ? "client" : "server");
       let lowered = false;
+      let subtitlesLeftOut = false;
       const started = await start(subtitleIndex).catch(reason => {
         // Silo refuses the whole start for a subtitle it can't show. Nobody asked for this one: play
         // without it. Any other refusal is the answer, at once: a party acts on it.
         if (!alive || !automaticSubtitle || subtitleIndex == null || subtitleIndex < 0 || !(reason instanceof PlaybackRefused) || !refusedForSubtitle(reason.reason)) throw reason;
         clientDiagnostic("start refused with Auto's subtitle; starting without it", { reason: reason.reason });
         return start(-1);
-      }).catch(reason => {
+      }).catch(async reason => {
         // Direct Play on Preferred: a 4K file that can't play as it is gives way to the 1080p one.
         const lower = alive && !party && !book.current ? lowerInstead(reason, watch, startVersion, choices?.audioIndex, subtitleIndex) : null;
-        if (!lower) throw reason;
+        // Image subtitles were what ruled the 4K file out, and no 1080p file has them: 4K without them.
+        if (alive && !party && !book.current && (!lower || lower.subtitleLost) && reason instanceof PlaybackRefused && localDirectPlay() === "prefer" && is4kFile(startVersion) && isImageSubtitleAt(startVersion, subtitleIndex)) {
+          allowDirectPlay(true);
+          const original = await start(-1).catch(() => null);
+          if (original) { subtitlesLeftOut = true; return original; }
+        }
+        if (!lower || !alive) throw reason;
+        // The 1080p file is asked for as an original first, too.
+        allowDirectPlay(true);
         lowered = true;
         setVersion(lower.version);
         return startPlaybackV3(session, watch, lower.version, undefined, lower.audioIndex, lower.subtitleIndex, playbackStart);
@@ -1463,7 +1473,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
       qualityFromSettings.current = true;
       if (lowered) conversionTold.current = true;
       installPlan({ ...started, attemptedKeys: [] }, PLAY_THROUGH_RESUME_SECONDS);
-      if (lowered) setPassingError(PLAYING_1080P);
+      if (lowered || subtitlesLeftOut) setPassingError(lowered ? PLAYING_1080P : NO_1080P_SUBTITLES);
     }).catch((reason) => {
       if (!alive) return;
       if (reason instanceof NetworkError && beginOutage.current()) return;
@@ -2060,8 +2070,8 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     const lowers = operation === "quality_change" ? !["original", "auto"].includes(quality.toLowerCase()) && !active.plan.available_qualities.find(option => option.label === quality)?.preserves_source
       : subtitle != null && imageSubtitle(active.plan.subtitle.inventory.find(track => track.track_id === subtitle.id) ?? {});
     if (lowers && localDirectPlay() === "prefer" && is4kFile(detail ? playingVersion(detail.versions, active.plan, version) : version)) {
-      if (playLower(active, null, sourcePosition(), { audio: audioPicked.current ? audio?.index : undefined, subtitle: subtitle?.index ?? -1 })) return true;
-      setPassingError("That would transcode the 4K picture, so the original stays.");
+      if (playLower(active, null, sourcePosition(), { audio: audioPicked.current ? audio?.index : undefined, subtitle: subtitle?.index ?? -1 }, operation === "track_change")) return true;
+      setPassingError(operation === "track_change" ? NO_1080P_SUBTITLES : "That would transcode the 4K picture, so the original stays.");
       return false;
     }
     replanning.current = true;
@@ -2096,7 +2106,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
       // Silo had already moved the session to the transcode: the 1080p version, else the original again.
       if (reason instanceof PlaybackRefused && reason.reason === TRANSCODE_4K) {
         const at = sourcePosition();
-        if (playLower(active, reason, at, { audio: audio?.index, subtitle: subtitle?.index ?? -1 })) return true;
+        if (playLower(active, reason, at, { audio: audio?.index, subtitle: subtitle?.index ?? -1 }, operation === "track_change")) return true;
         allowDirectPlay(true);
         directGivenUp.current = false;
         qualityFromSettings.current = true;
@@ -2610,13 +2620,14 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
 
   /**
    * Starts the 1080p file at `at` instead of the 4K one playing, as an original again. `subtitle` is
-   * one just picked, else the plan's. False when there is none, and nothing has changed.
+   * one just picked, else the plan's. False when there is none, or it lacks the subtitles where
+   * `needsSubtitle` says they are the point, and nothing has changed.
    */
-  function playLower(active: PlaybackState, reason: unknown, at: number, picked?: { audio?: number; subtitle?: number }) {
+  function playLower(active: PlaybackState, reason: unknown, at: number, picked?: { audio?: number; subtitle?: number }, needsSubtitle = false) {
     if (!detail || book.current) return false;
     const tracks = active.plan.selected_tracks;
     const lower = lowerInstead(reason, detail, playingVersion(detail.versions, active.plan, version), picked?.audio ?? (audioPicked.current ? tracks.audio?.index : undefined), picked?.subtitle ?? tracks.subtitle?.index);
-    if (!lower) return false;
+    if (!lower || needsSubtitle && lower.subtitleLost) return false;
     clientDiagnostic("the 4K file can't play as it is; playing the 1080p version", { reason: String(reason ?? "picked") });
     if (!session.temporary) notePlaybackEvent(`4K file not transcoded, 1080p version instead: ${String(reason ?? "picked")}`);
     allowDirectPlay(true);
