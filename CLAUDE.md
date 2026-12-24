@@ -31,6 +31,7 @@ GitHub issues are the only list of work. Do not keep to-do lists in docs.
 | v1.3 | Released as 1.3.0: picture and sound (closed 21 December 2026) |
 | v1.4 | Released as 1.4.0: Watch Party and the Theatre Glass settings redesign (closed 22 December 2026) |
 | v1.5 | Subtitle settings applied at the start, faster launch, starts and skips, and several accounts from one phone, plus the next LG store update (#259), which waits for LG's answer on 1.0.518 |
+| v1.6 | The release after 1.5.0: what the Silo review of 2026-12-24 found that can wait, and the tidy-up of text sizes and spacing (#451) |
 | After store release | Features and improvements not yet planned for a release |
 | Waiting | Work that can't go ahead yet: it waits on Silo, on LG or on a TV nobody has |
 
