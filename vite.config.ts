@@ -6,6 +6,7 @@ import react from "@vitejs/plugin-react";
 import { resolveBuildVersion } from "./src/platform/buildVersion";
 import { classicScriptsHtml } from "./src/platform/classicScripts";
 import { licensesText, readLicenses, unlistedPackages } from "./scripts/licenses.mjs";
+import { crispText } from "./src/platform/crispText";
 import { flexGapFallback } from "./src/platform/flexGapFallback";
 
 /**
@@ -34,6 +35,7 @@ export default defineConfig({
     __APP_BETA__: JSON.stringify(build.beta),
     __APP_COMMIT__: JSON.stringify(build.commit)
   },
+  css: { postcss: { plugins: [crispText()] } },
   plugins: [
     react(),
     {

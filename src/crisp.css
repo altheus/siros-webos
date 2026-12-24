@@ -1,0 +1,202 @@
+/* Whole pixels (after styles.css, so that file still merges). The TV draws the page at 1920x1080 and enlarges it:
+   text that is scaled, or starts part of the way into a pixel, turns soft.
+   - What holds the focus grows its picture, by whole pixels, and never its text.
+   - Cards have sizes that divide exactly: --w is a card's width in px, without the unit.
+   - A centred line is an even number of pixels wide, so it starts on a pixel.
+   platform/interfacePrinciples.test.ts and the pixel check hold every build to this. */
+
+/* ---- Focused cards ---- */
+.media-card,
+.episode-tile,
+.collection-card,
+.request-card,
+.player-on-deck-card { --dx: 12; --grow: calc((var(--w, 176) + var(--dx)) / var(--w, 176)); }
+.media-card.landscape,
+.library-grid .media-card,
+.episode-tile,
+.collection-card,
+.request-card,
+.player-on-deck-card { --dx: 16; }
+
+html .media-card:focus,
+.webos .media-card:focus,
+html .episode-tile:focus,
+html .episode-tile.selected,
+html .collection-card:focus,
+html .request-card:focus,
+html .player-on-deck-card:focus,
+html .player-picture-card:focus,
+html[data-poster-size] .wide-rail .media-card:focus { transform: none; }
+
+.media-card-art,
+.episode-tile-art,
+.collection-card-art,
+.request-card-art,
+.player-on-deck-art { transition: transform .18s ease-out; }
+.media-card:focus .media-card-art,
+.collection-card:focus .collection-card-art,
+.request-card:focus .request-card-art,
+.episode-tile:focus .episode-tile-art,
+.player-on-deck-card:focus .player-on-deck-art { transform: scale(var(--grow)); }
+/* 16:9 grows by 16 x 9: 5 px up and 4 down. */
+.media-card.landscape:focus .media-card-art,
+.episode-tile:focus .episode-tile-art,
+.player-on-deck-card:focus .player-on-deck-art { transform-origin: 50% 55.5556%; }
+html .media-card:focus .media-card-art,
+html .episode-tile:focus .episode-tile-art,
+html .collection-card:focus .collection-card-art,
+html .request-card:focus .request-card-art { box-shadow: 0 0 0 calc(3px / var(--grow)) rgba(255,255,255,.92); }
+/* Clear of the grown picture. */
+.collection-section-grid .media-card-title,
+.request-card strong { margin-top: 22px; }
+/* The words on a picture stay as they are while it grows round them. */
+.media-card:focus .card-badges,
+.media-card:focus .explore-all-content { transform: scale(calc(1 / var(--grow))); }
+.media-card.landscape:focus .card-badges,
+.media-card.landscape:focus .explore-all-content { transform-origin: 50% 55.5556%; }
+/* The tick is 28 px, 8 px from the picture's top right: it shrinks back about the point the picture grows from. */
+.media-card:focus .media-card-watched-check,
+.episode-tile:focus .media-card-watched-check { transform: scale(calc(1 / var(--grow))); transform-origin: calc(36px - var(--w, 176) * .5px) calc(var(--w, 176) * .75px - 8px); }
+.media-card.landscape:focus .media-card-watched-check,
+.episode-tile:focus .media-card-watched-check { transform-origin: calc(36px - var(--w, 176) * .5px) calc(var(--w, 176) * .3125px - 8px); }
+
+/* ---- Focused buttons: a wider ring in place of growing ---- */
+.tv-button:focus,
+.browse-dropdown-trigger:focus,
+.browse-shuffle:focus,
+.home-sections-button:focus,
+input:focus { transform: none; }
+.tv-button:focus,
+.browse-dropdown-trigger:focus,
+.browse-shuffle:focus,
+.home-sections-button:focus { box-shadow: 0 0 0 4px rgba(255,255,255,.94), 0 0 24px rgba(255,255,255,.28) !important; }
+.profile-selection-card:focus .profile-avatar-large { transform: none; box-shadow: 0 0 0 10px rgba(255,255,255,.96), 0 0 40px rgba(255,255,255,.24); }
+
+/* ---- Card sizes that divide exactly ---- */
+@media (min-width: 1700px) {
+  .rail-track { --w: 210; }
+  .rail-track.wide-rail { --w: 416; }
+  html[data-poster-size="compact"] .rail-track { --w: 180; }
+  html[data-poster-size="compact"] .rail-track.wide-rail { --w: 352; }
+  html[data-poster-size="large"] .rail-track { --w: 248; }
+  html[data-poster-size="large"] .rail-track.wide-rail { --w: 480; }
+  .home-rails .rail-track,
+  .details-related .rail-track,
+  .series-related .rail-track { --w: 176; }
+  .home-rails .rail-track.wide-rail,
+  .details-related .rail-track.wide-rail,
+  .series-related .rail-track.wide-rail { --w: 352; }
+  html[data-poster-size="compact"] .home-rails .rail-track,
+  html[data-poster-size="compact"] .details-related .rail-track,
+  html[data-poster-size="compact"] .series-related .rail-track { --w: 150; }
+  html[data-poster-size="compact"] .home-rails .rail-track.wide-rail,
+  html[data-poster-size="compact"] .details-related .rail-track.wide-rail,
+  html[data-poster-size="compact"] .series-related .rail-track.wide-rail { --w: 304; }
+  html[data-poster-size="large"] .home-rails .rail-track,
+  html[data-poster-size="large"] .details-related .rail-track,
+  html[data-poster-size="large"] .series-related .rail-track { --w: 210; }
+  html[data-poster-size="large"] .home-rails .rail-track.wide-rail,
+  html[data-poster-size="large"] .details-related .rail-track.wide-rail,
+  html[data-poster-size="large"] .series-related .rail-track.wide-rail { --w: 432; }
+  html .rail-track:not(.party-ballot):not(#_) { grid-auto-columns: calc(var(--w) * 1px); }
+  html .home-screen { --home-art: 264px; }
+  html[data-poster-size="compact"] .home-screen { --home-art: 225px; }
+  html[data-poster-size="large"] .home-screen { --home-art: 315px; }
+
+  .library-grid, .collection-grid, .collection-section-grid { --w: 256; --across: 6; }
+  html[data-poster-size="compact"] .library-grid,
+  html[data-poster-size="compact"] .collection-grid,
+  html[data-poster-size="compact"] .collection-section-grid { --w: 214; --across: 7; }
+  html[data-poster-size="large"] .library-grid,
+  html[data-poster-size="large"] .collection-grid,
+  html[data-poster-size="large"] .collection-section-grid { --w: 316; --across: 5; }
+  /* 16:10 */
+  html[data-poster-size="compact"] .collection-grid,
+  html[data-poster-size="compact"] .collection-section-grid { --w: 208; }
+  html[data-poster-size="large"] .collection-grid,
+  html[data-poster-size="large"] .collection-section-grid { --w: 304; }
+  /* Beside the letters. */
+  .library-screen.has-alpha-rail .library-grid { --w: 240; }
+  html[data-poster-size="compact"] .library-screen.has-alpha-rail .library-grid { --w: 200; }
+  html[data-poster-size="large"] .library-screen.has-alpha-rail .library-grid { --w: 296; }
+  .search-screen .library-grid { --w: 266; }
+  html[data-poster-size="compact"] .search-screen .library-grid { --w: 224; }
+  html[data-poster-size="large"] .search-screen .library-grid { --w: 326; }
+  html .library-grid:not(#_),
+  html .collection-grid:not(#_),
+  html .collection-section-grid:not(#_) { grid-template-columns: repeat(var(--across), calc(var(--w) * 1px)); }
+  .request-grid { --w: 274; grid-template-columns: repeat(6, 274px); }
+
+  .episode-tile-wrap { --w: 352; flex-basis: 352px; }
+  .detail-trailer-card { width: 464px; }
+  .player-on-deck-row { --w: 288; }
+  .tv-backdrop-image { width: 1228px; height: 626px; }
+  .calendar-week { flex: none; grid-template-columns: repeat(7, 168px); }
+  .calendar-month { margin-left: auto; }
+}
+
+/* ---- Centred lines: a tab that stops every 2 px rounds the line up to an even width ---- */
+.nav-entry:not(.nav-entry-search) .nav-item::after,
+.profile-avatar-text::after,
+.profile-avatar-large::after,
+.detail-cast-card strong::after,
+.detail-cast-card small::after,
+.explore-all-label::after,
+.rating-stars-label::after,
+.calendar-day > *::after,
+.calendar-chevron::after,
+.media-card-watched-check::after,
+.browse-panel-check::after,
+.request-card-art span::after,
+.profile-selection-heading h1::after,
+.profile-selection-heading p::after,
+.profile-selection-card strong::after,
+.profile-selection-actions .tv-button::after,
+.series-play .tv-button-label::after,
+.change-account-name i::after {
+  content: "\9";
+  position: static;
+  display: inline;
+  width: auto;
+  height: auto;
+  margin: 0 -2px 0 0;
+  background: none;
+  transform: none;
+  font-size: 0;
+  line-height: 0;
+  letter-spacing: 0;
+  white-space: pre;
+  tab-size: 2px;
+}
+/* One line of text in the middle of a round or square: a line as tall as the box, so the mark above can follow it. */
+.calendar-chevron { display: block; line-height: 56px; text-align: center; }
+.media-card-watched-check { display: block; font-size: 1.375rem; line-height: 28px; text-align: center; }
+.browse-panel-check { display: block; flex: 0 0 28px; width: 28px; height: 28px; font-size: 1.25rem; line-height: 28px; text-align: center; }
+.profile-avatar-large { display: block; line-height: 96px; text-align: center; }
+.profile-selection-card .profile-avatar-large { line-height: 220px; }
+.profile-add-card .profile-avatar-large { line-height: 212px; }
+.profile-form-preview .profile-avatar-large { line-height: 160px; }
+.profile-avatar-large img { display: block; }
+.change-account-name i { display: block; line-height: 48px; text-align: center; }
+.request-card-art span { position: absolute; top: 0; right: 0; bottom: 0; left: 0; display: block; line-height: 411px; text-align: center; transform: none; }
+.request-card-art { position: relative; }
+
+/* ---- Moved by half their own size, which can be part of a pixel ---- */
+.tv-nav-clock { top: 0; bottom: 0; display: flex; align-items: center; transform: none; }
+.nav-callout { min-width: 320px; }
+.pick-question,
+.pick-message { top: 0; bottom: 8%; display: flex; flex-direction: column; justify-content: center; transform: none; }
+
+small { font-size: 1.25rem; }
+
+/* ---- Icons and logos in whole pixels at each text size ---- */
+.hero-rating-logo { width: 8.1875rem; height: 1.0625rem; }
+.hero-rating-mark,
+.hero-rating-logo { margin-right: .5rem; }
+.details-remaining svg { width: 1.75rem; height: 1.75rem; }
+/* No larger than the server's picture of it. */
+.details-logo { height: auto; max-height: 160px; }
+.series-copy .details-logo { height: auto; max-height: 128px; }
+/* The fitted font in place of a monospaced one. */
+.browse-panel-eyebrow,
+.browse-panel-section-heading { font: 600 1.25rem/1.625rem Inter, Arial, sans-serif; letter-spacing: 3px; }
