@@ -1072,8 +1072,18 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     setScrubPreview(null);
   }, [stopAutoSeek]);
 
+  const stopCleanSeek = useCallback(() => {
+    if (cleanSeekLoop.current) window.clearInterval(cleanSeekLoop.current);
+    if (cleanSeekRamp.current) window.clearTimeout(cleanSeekRamp.current);
+    if (cleanSeekHold.current) window.clearTimeout(cleanSeekHold.current);
+    cleanSeekLoop.current = cleanSeekRamp.current = cleanSeekHold.current = undefined;
+    pendingCleanPress.current = null;
+    setCleanSeek(null);
+  }, []);
+
   const commitApproachingEnd = useCallback((videoEnded: boolean) => {
     cancelScrub();
+    stopCleanSeek();
     upNextHandled.current = true;
     upNextPendingEnd.current = null;
     const threshold = localPassOutThreshold();
@@ -1087,7 +1097,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     setUpNextCard({ videoEnded });
     setUpNextCountdown(initial == null ? null : { seconds: initial, total: Math.max(initial, 1) });
     setHud(false);
-  }, [autoPlayNext, nextUpEnabled, cancelScrub]);
+  }, [autoPlayNext, nextUpEnabled, cancelScrub, stopCleanSeek]);
 
   const onApproachingEnd = useCallback((videoEnded: boolean) => {
     reachedEnd.current = true;
@@ -1113,11 +1123,11 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
       playBookPart.current(current.index + 1);
       return;
     }
-    // A seek along the bar still running has nowhere left to go, and the controls it held up go too.
-    if (ui.current.autoSeekRate !== 0) {
-      cancelScrub();
-      setHud(false);
-    }
+    // A seek still running has nowhere left to go, and the controls it held up go too. A held
+    // arrow that has not started one yet is dropped with it.
+    if (ui.current.autoSeekRate !== 0 || ui.current.cleanSeek) setHud(false);
+    cancelScrub();
+    stopCleanSeek();
     if (shuffle || (nextUpEnabled && resolveNextEpisode && item.Type === "Episode")) {
       onApproachingEnd(true);
       return;
@@ -1126,7 +1136,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     const stopped = closePlayback(false);
     const leave = () => onEnded?.({ stopped });
     if (!filmEndingRef.current.filmEnded(stopped, leave)) leave();
-  }, [resolveNextEpisode, item.Type, onApproachingEnd, closePlayback, onEnded, nextUpEnabled, cancelScrub]);
+  }, [resolveNextEpisode, item.Type, onApproachingEnd, closePlayback, onEnded, nextUpEnabled, cancelScrub, stopCleanSeek]);
 
   const keepWatching = useCallback(() => {
     upNextHandled.current = true;
@@ -1728,15 +1738,21 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     void replan("quality_change", offer.label, tracks?.audio, tracks?.subtitle).then(changed => { if (!changed) setQualityOfferDismissed(false); });
   }
 
-  /** A seek the viewer asked for: in a party, a request to the room; otherwise done here. */
+  /**
+   * A seek the viewer asked for: in a party, a request to the room; otherwise done here. It ends any
+   * scan still running, which would take a later OK or release back to where it had got to. The
+   * automatic skips call seekToPosition, so they leave a viewer's scan alone.
+   */
   const userSeek = useCallback((target: number, onFailed?: () => void, intent: "seek" | "skip-intro" | "skip-recap" = "seek") => {
+    cancelScrub();
+    stopCleanSeek();
     const binding = partyPlayback.binding.current;
     if (partyRef.current) {
       binding?.requestSeek(target, intent);
       return;
     }
     seekToPosition(target, onFailed);
-  }, [seekToPosition]);
+  }, [seekToPosition, cancelScrub, stopCleanSeek]);
 
   const commitScrub = useCallback(() => {
     const target = ui.current.scrubPreview;
@@ -1764,15 +1780,6 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
       setScrubPreview(preview);
     }, TICK_MS);
   }
-
-  const stopCleanSeek = useCallback(() => {
-    if (cleanSeekLoop.current) window.clearInterval(cleanSeekLoop.current);
-    if (cleanSeekRamp.current) window.clearTimeout(cleanSeekRamp.current);
-    if (cleanSeekHold.current) window.clearTimeout(cleanSeekHold.current);
-    cleanSeekLoop.current = cleanSeekRamp.current = cleanSeekHold.current = undefined;
-    pendingCleanPress.current = null;
-    setCleanSeek(null);
-  }, []);
 
   /** Begin the hidden-controls hold session at 1x, ramping 1 -> 2 -> 4 -> 8 on a 1.2s beat. */
   function beginCleanSeek(direction: number) {
@@ -1815,6 +1822,8 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
   /** A quick skip: seek by the interval and surface the delta chip for 1.2s. */
   const performRelativeSeek = useCallback((deltaSeconds: number, reveal: boolean) => {
     noteViewerActivity();
+    cancelScrub();
+    stopCleanSeek();
     // In a party a skip builds on the last skip the room hasn't answered yet, not on the old position.
     const binding = partyRef.current ? partyPlayback.binding.current : null;
     const origin = binding ? binding.relativeSeekOrigin(sourcePosition()) : sourcePosition();
@@ -1830,7 +1839,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     // skips again (Android TV: TvIdleOverlayFocusTarget.Scrubber). Without it the next press
     // moved along the buttons instead.
     if (reveal) revealHud(ui.current.hud ? undefined : "scrubber");
-  }, [revealHud, seekToPosition]);
+  }, [revealHud, seekToPosition, cancelScrub, stopCleanSeek]);
 
   // A pill's countdown creeps only while playback runs; a pause holds the fill where it is
   // (Android freezes the timer while paused), and so does Up Next covering the pill. A rebuffer
@@ -2956,8 +2965,6 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
       if (mediaKey === "rewind") {
         event.preventDefault(); event.stopPropagation();
         if (!event.repeat) {
-          stopCleanSeek();
-          cancelScrub();
           performRelativeSeek(-skipRef.current.back, true);
         }
         return;
@@ -2965,8 +2972,6 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
       if (mediaKey === "forward") {
         event.preventDefault(); event.stopPropagation();
         if (!event.repeat) {
-          stopCleanSeek();
-          cancelScrub();
           performRelativeSeek(skipRef.current.forward, true);
         }
         return;
@@ -3040,7 +3045,9 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
 
       if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
         const direction = event.key === "ArrowLeft" ? -1 : 1;
-        if (!snapshot.hud) {
+        // An arrow still held from hidden controls stays a hidden-controls press, even if the pointer
+        // has brought them up since: its repeats must not start a second scan on the timeline.
+        if (!snapshot.hud || pendingCleanPress.current) {
           // Clean playback: tap = quick skip, hold = preview session.
           event.preventDefault(); event.stopPropagation();
           if (event.repeat) return;
@@ -3185,15 +3192,23 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
 
       if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
         const direction = event.key === "ArrowLeft" ? -1 : 1;
-        if (!snapshot.hud && !snapshot.panel) {
+        // Decided by the press, not by whether the controls are hidden now: a pointer move during
+        // it brings them up, and the release still has to land it.
+        const press = pendingCleanPress.current;
+        if (press && !snapshot.panel) {
           event.preventDefault(); event.stopPropagation();
-          const press = pendingCleanPress.current;
-          if (!press || press.direction !== direction) return;
+          if (press.direction !== direction) return;
           const held = press.becameHold || snapshot.cleanSeek != null;
           pendingCleanPress.current = null;
           if (cleanSeekHold.current) window.clearTimeout(cleanSeekHold.current);
           if (held) commitCleanSeek();
           else performRelativeSeek(direction < 0 ? -skipRef.current.back : skipRef.current.forward, true);
+          return;
+        }
+        // A menu opened during the press takes over from it.
+        if (press) stopCleanSeek();
+        if (!snapshot.hud && !snapshot.panel) {
+          event.preventDefault(); event.stopPropagation();
           return;
         }
         if (document.activeElement === scrubberRef.current) {
@@ -3529,8 +3544,9 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
             onClick={event => {
               // Pointer: a click on the bar seeks there.
               const rect = event.currentTarget.getBoundingClientRect();
-              // A seek still running would take a later OK back to where it had got to.
+              // A scan ends on this click even while the length is unknown and there is nowhere to seek.
               cancelScrub();
+              stopCleanSeek();
               if (duration > 0 && rect.width > 0) userSeek(clampSeek(((event.clientX - rect.left) / rect.width) * duration, duration));
             }}>
             {segments.map(([start, end], index) => {
