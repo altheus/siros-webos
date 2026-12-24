@@ -5,6 +5,7 @@ import { AppNoticeHost } from "./components/AppNotice";
 import { HouseholdPinHost } from "./components/HouseholdPin";
 import { loadHouseholdPin } from "./core/childLock";
 import "./styles.css";
+import "./crisp.css";
 import { afterBootSplashStarts, releaseBootSplashWhenDone } from "./core/bootSplash";
 import { applyReduceMotion } from "./core/reduceMotion";
 import { migrateSignIns, serverRegistry } from "./core/serverRegistry";
