@@ -1,6 +1,6 @@
 import { deviceCaptioningAppearance, getSubtitleMatchesDevice } from "../platform/captions";
 import { interruptThemeMusic } from "../core/themeMusic";
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useRef, useContext, useState, useSyncExternalStore } from "react";
 import { connectionStatus, holdConnectionDialog, NetworkError, onceReachable, reportNetworkFailure, subscribeConnection } from "../api/connection";
 import type Hls from "hls.js";
 import { answeredWith, PlainError } from "../api/errors";
@@ -67,6 +67,7 @@ import { createAiTranslateStore, type AiTranslateStore } from "../core/aiTransla
 import { getAiStatus, getSubtitleProviderStatus, SUBTITLE_PROVIDER_STATUS_TIMEOUT_MS, subtitleSearchAvailableAfter, type AiStatus } from "../api/subtitles";
 import { registerRemotePlayer, type RemotePlayer } from "../control/hub";
 import { nextUpBack } from "../core/playerSettings";
+import { SleepCarryContext, type SleepCarry } from "../core/sleepCarry";
 import { markerRanges, rangeKey, upNextStart } from "../core/markerTimeline";
 import { forgetLeftRanges, SKIP_PROMPT_SECONDS, skipOfferAt } from "../core/skipPill";
 import { controlsHideMs, pillSeconds } from "../core/listeningTime";
@@ -384,7 +385,12 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
   hudPickerRef.current = hudPicker;
   const [aspectMode, setAspectMode] = useState<"Fit" | "Zoom" | "Stretch">("Fit");
   const aspectLabel = (mode: "Fit" | "Zoom" | "Stretch") => mode === "Fit" ? "Letterbox" : mode === "Zoom" ? "Zoom (crop)" : "Stretch";
-  const [sleepDeadline, setSleepDeadline] = useState<number | null>(null);
+  // Held above this player where App draws it (#534): the next title mounts a new one.
+  const sharedSleep = useContext(SleepCarryContext);
+  const ownSleep = useRef<SleepCarry>({ deadline: null });
+  const sleepCarry = sharedSleep ?? ownSleep.current;
+  const [sleepDeadline, setSleepDeadline] = useState<number | null>(sleepCarry.deadline);
+  const changeSleepTimer = (deadline: number | null) => { sleepCarry.deadline = deadline; setSleepDeadline(deadline); };
   const [sleepRemaining, setSleepRemaining] = useState<number | null>(null);
   const [playerStats, setPlayerStats] = useState<{ totalFrames?: number; droppedFrames?: number; resolution?: string; decodedFps?: number }>({});
   // The view inside the open menu: the menu's own list, or (from Playback) Chapters, Info or Stats.
@@ -667,6 +673,11 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
   const upNextStartedAtEnd = useRef(false);
   /** The sleep timer ran out and nothing has played since: Up Next counts nothing down (#525). */
   const slept = useRef(false);
+  /** Something was played on purpose: the timer that ran out is done with, here and for what follows. */
+  const wakeFromSleep = () => {
+    slept.current = false;
+    if (sleepCarry.deadline != null && sleepCarry.deadline <= Date.now()) sleepCarry.deadline = null;
+  };
   const upNextWall = useRef(NEXT_UP_COUNTDOWN_SECONDS);
   const previousPosition = useRef(0);
   const [playerSettingsLoaded, setPlayerSettingsLoaded] = useState(false);
@@ -798,6 +809,10 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     if (partyRef.current) {
       const room = currentParty()?.room;
       pausedBeforeStart.current = !(room?.playbackState === "playing" && !room.isPaused);
+    } else if (slept.current) {
+      // The sleep timer ran out before this stream was ready: it doesn't play by itself (#534).
+      pausedBeforeStart.current = true;
+      setPlaying(false);
     }
     tvHlsPlayer.current = false;
     seekStep.current = null;
@@ -1061,6 +1076,8 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
 
   const advanceToNext = useCallback((nextCount: number) => {
     if (!upNext) return;
+    // A countdown never gets here once the timer has run out, so this is a press.
+    if (slept.current) wakeFromSleep();
     setUpNextCountdown(null);
     closePlayback(false);
     if (shuffle) onShuffleAdvance?.(nextCount);
@@ -2263,6 +2280,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     const video = videoRef.current;
     if (!video || filmEndingRef.current.hasEnded()) return;
     // The latest request wins, including over a pause carried into an hls.js restart.
+    if (slept.current) wakeFromSleep();
     pausedBeforeStart.current = false;
     if (awaitingStart.current) {
       if (tvHlsPlayer.current) bufferQuality.noteStarting(true);
@@ -2461,6 +2479,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
 
   /** On Deck (#431), the next film in a box set (#446), another episode (#454): leaves this title as Back does, its position saved, and starts the pick on its own. */
   function playOnDeck(pick: SiloItem) {
+    if (slept.current) wakeFromSleep();
     const ended = upNextCard?.videoEnded === true || filmEnding.page === "ended";
     setUpNextCard(null);
     const position = savedPosition();
@@ -3475,7 +3494,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
       // Focus stays where it was: a press on the picture would drop it.
       onMouseDown={event => event.preventDefault()}
       onClick={clickPicture}
-      onPlay={() => { slept.current = false; setPlaying(true); revealHudForMedia(); }}
+      onPlay={() => { wakeFromSleep(); setPlaying(true); revealHudForMedia(); }}
       onPause={() => { setPlaying(false); setPausedHere(!partyRef.current || performance.now() - partyPauseAsked.current < PARTY_PAUSE_ANSWER_MS); revealHudForMedia(); }}
       onLoadStart={() => setBuffering(true)}
       onWaiting={() => setBuffering(true)}
@@ -3738,8 +3757,8 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
           <div><div className="player-hud-eyebrow">Playback</div>
             {item.Type === "Episode" && nextUpEnabled ? <button data-tv-focusable="true" data-hud-row="auto-play" className="option-row" onClick={toggleAutoPlayNext}><span>Auto-play next episode</span><small>{autoPlayNext ? "On" : "Off"}</small></button> : null}
             <button data-tv-focusable="true" data-hud-row="sleep-timer" className="option-row" onClick={() => presentHudPicker("Sleep timer", [...(sleepDeadline != null ? [{ label: "Cancel timer", value: "cancel" }] : []), { label: "Off", value: "off" }, ...[15, 30, 45, 60, 90].map(minutes => ({ label: minutes >= 60 ? `${Math.floor(minutes / 60)}h${minutes % 60 ? ` ${minutes % 60}m` : ""}` : `${minutes}m`, value: String(minutes) }))], sleepDeadline != null ? "cancel" : "off", "sleep-timer", value => {
-              if (value === "cancel" || value === "off") setSleepDeadline(null);
-              else { const minutes = Number(value); if ([15, 30, 45, 60, 90].includes(minutes)) setSleepDeadline(Date.now() + minutes * 60_000); }
+              if (value === "cancel" || value === "off") changeSleepTimer(null);
+              else { const minutes = Number(value); if ([15, 30, 45, 60, 90].includes(minutes)) changeSleepTimer(Date.now() + minutes * 60_000); }
             })}><span>Sleep timer</span><small>{sleepRemaining == null ? "Off" : `Sleeping in ${Math.floor(sleepRemaining / 60)}m ${sleepRemaining % 60}s`}</small></button>
             {plan ? <button data-tv-focusable="true" data-hud-row="stats" className="option-row" onClick={() => openPlaybackView("Stats")}><span>Stats</span></button> : null}
           </div>
