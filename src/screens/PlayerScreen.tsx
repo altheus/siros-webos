@@ -45,6 +45,7 @@ import { allowNativeHls, tvPlaysHls } from "../platform/nativeHls";
 import { refreshSoundOutput, soundOutput } from "../platform/soundOutput";
 import { BUFFERING_COPY, usePlayerBufferingQuality } from "./playerBufferingQuality";
 import { bufferingQualityModeFrom, DEFAULT_BUFFERING_QUALITY_MODE, PROMPT_SECONDS, type BufferingQualityReplan } from "../core/bufferingQuality";
+import { NerdStats } from "../components/player/NerdStats";
 import { AudioHandlingRow, DeliveredLine, DeliveredRows, DeliveryReasons } from "../components/player/DeliveredLine";
 import { PauseScreen, usePauseScreen } from "../components/player/PauseScreen";
 import { CastRow, moveInCast } from "../components/player/CastRow";
@@ -238,7 +239,7 @@ function SkipArc({ forward, strokeWidth }: { forward: boolean; strokeWidth: numb
 }
 
 /** The player's transport glyphs: dark-disc buttons inverting to Paper on focus. */
-function TransportGlyph({ name, seconds = 0 }: { name: "play" | "pause" | "back10" | "forward30" | "subtitles" | "audio" | "tune" | "close" | "upNext"; seconds?: number }) {
+function TransportGlyph({ name, seconds = 0 }: { name: "play" | "pause" | "back10" | "forward30" | "subtitles" | "audio" | "tune" | "close" | "upNext" | "stats"; seconds?: number }) {
   const arc = (forward: boolean, seconds: number) => <g>
     <SkipArc forward={forward} strokeWidth={2.1} />
     <text x="12" y="15.6" textAnchor="middle" fontSize="7.6" fontWeight="700" fill="currentColor" stroke="none" fontFamily="inherit">{seconds}</text>
@@ -252,6 +253,7 @@ function TransportGlyph({ name, seconds = 0 }: { name: "play" | "pause" | "back1
     case "subtitles": return <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.4" y="4.8" width="17.2" height="14.4" rx="2.6" fill="none" stroke="currentColor" strokeWidth="1.9" /><path d="M6.6 14.6h6.2M15.2 14.6h2.4M6.6 10.4h2.2M11 10.4h6.6" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" /></svg>;
     case "tune": return <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h9m4 0h3M4 16h3m4 0h9" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" /><circle cx="15" cy="8" r="2.1" fill="none" stroke="currentColor" strokeWidth="1.9" /><circle cx="9" cy="16" r="2.1" fill="none" stroke="currentColor" strokeWidth="1.9" /></svg>;
     case "close": return <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.6 6.6l10.8 10.8M17.4 6.6 6.6 17.4" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" /></svg>;
+    case "stats": return <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5.5 19v-6.5M12 19V5M18.5 19v-9.5" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" /></svg>;
     case "upNext": return <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5v14l11-7L4 5zm13 0v14h3V5h-3z" fill="currentColor" /></svg>;
   }
 }
@@ -394,6 +396,8 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
   const [hudPicker, setHudPicker] = useState<{ title: string; choices: Array<{ label: string; value: string }>; selected: string; returnKey: string; onSelect: (value: string) => void } | null>(null);
   const hudPickerRef = useRef(hudPicker);
   hudPickerRef.current = hudPicker;
+  /** The live stats over the film, from the Stats button. On until it is pressed again or the player closes. */
+  const [nerdStats, setNerdStats] = useState(false);
   const [aspectMode, setAspectMode] = useState<"Fit" | "Zoom" | "Stretch">("Fit");
   const aspectLabel = (mode: "Fit" | "Zoom" | "Stretch") => mode === "Fit" ? "Letterbox" : mode === "Zoom" ? "Zoom (crop)" : "Stretch";
   const [sleepDeadline, setSleepDeadline] = useState<number | null>(null);
@@ -3561,6 +3565,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
       name={seriesLine || (detail?.title ?? item.Name)} episodeLine={titleLine}
       overview={overviewHidden ? undefined : detail?.overview || item.Overview} position={position} duration={duration} />
 
+    {audioOnly ? null : <NerdStats shown={nerdStats && !pauseShown && !upNextCard && menuPlace !== "info"} session={session} plan={plan} file={playingFile} videoRef={videoRef} />}
     <div className={`player-chrome ${hud && (started || startTouched || audioOnly) ? "visible" : ""}`} data-raised={panel === "chapters"} data-menu={menuPlace ?? undefined}>
       <div className="player-scrim" />
       {sleepRemaining != null ? <div className="player-sleep-chip" aria-label={`Sleep timer ${formatClock(sleepRemaining)}`}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.2A8 8 0 1 1 9.8 4a6.3 6.3 0 0 0 10.2 10.2z" fill="currentColor" /></svg><span>{formatClock(sleepRemaining)}</span></div> : null}
@@ -3625,6 +3630,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
             {/* Subtitles when there is a track to choose, or search or translation may be offered for the file. */}
             {subtitles.length || aiFileId != null ? <button className="transport-button named" data-open={panel === "subtitles" || undefined} onClick={() => openPanel("subtitles")} aria-label={`Subtitles · ${subtitleValue}`}><TransportGlyph name="subtitles" /><span>Subtitles</span></button> : null}
             <button className="transport-button named" data-open={panel === "quality" || undefined} onClick={() => openPanel("quality")} aria-label="Playback"><TransportGlyph name="tune" /><span>Playback</span></button>
+            {audioOnly ? null : <button className="transport-button" data-open={nerdStats || undefined} onClick={() => setNerdStats(value => !value)} aria-label={`Stats for nerds · ${nerdStats ? "On" : "Off"}`}><TransportGlyph name="stats" /></button>}
             <button className="transport-button" onClick={() => exitPlayer()} aria-label="Close player"><TransportGlyph name="close" /></button>
           </div>
         </div>
