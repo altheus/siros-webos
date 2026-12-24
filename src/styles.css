@@ -530,8 +530,13 @@ textarea:hover:not(:focus) {
 
 .profile-menu-anchor {
   position: relative;
-  width: 44px;
-  height: 44px;
+  width: 56px;
+  height: 56px;
+}
+
+.profile-menu-anchor .profile-pill {
+  width: 56px;
+  height: 56px;
 }
 
 /* The time of day (#298), just left of the profile button, as Plex and other TV apps show it.
@@ -539,19 +544,19 @@ textarea:hover:not(:focus) {
 .tv-nav-clock {
   position: absolute;
   top: 50%;
-  right: calc(100% + 1.25rem);
+  right: calc(100% + 22px);
   transform: translateY(-50%);
   white-space: nowrap;
-  font-size: 1.5rem;
-  font-weight: calc(600 + var(--font-weight-boost));
-  color: rgba(255,255,255,.86);
+  font-size: 1.6125rem;
+  font-weight: calc(500 + var(--font-weight-boost));
+  color: rgba(255,255,255,.62);
   font-variant-numeric: tabular-nums;
   pointer-events: none;
 }
 
 .profile-menu {
   position: absolute;
-  top: 58px;
+  top: 68px;
   right: 0;
   width: 380px;
   padding: 12px 10px 10px;
@@ -2078,7 +2083,7 @@ textarea:hover:not(:focus) {
 .player-options[data-place="pictures"] .player-hud-card { left: 96px; width: auto; padding: 40px 44px 36px; }
 .player-options[data-place="stats"] .player-hud-readonly strong { white-space: normal; text-align: right; word-break: break-word; }
 /* Info is read, so it gets the top of the screen and the controls give way. */
-.player-options[data-place="info"] .player-hud-card { top: 60px; right: 0; bottom: auto; left: 0; width: 1120px; max-height: 960px; margin: 0 auto; padding: 40px 44px 36px; }
+.player-options[data-place="info"] .player-hud-card { top: 60px; right: 0; bottom: auto; left: 0; width: 860px; max-height: 960px; margin: 0 auto; padding: 28px 28px 24px; border-radius: 24px; }
 .player-chrome[data-menu="info"] .player-scrim, .player-chrome[data-menu="info"] .player-overlay-block { opacity: 0; }
 /* A picker takes its menu's place. The menu stays, unseen, because focus goes back to its row. */
 .player-options[data-picking] .player-hud-card { opacity: 0; }
@@ -2122,8 +2127,24 @@ textarea:hover:not(:focus) {
 .player-cast .detail-cast-card:focus .detail-cast-photo { box-shadow: 0 0 0 4px #EDEDED; }
 .player-cast .detail-cast-card:focus small { color: rgba(237,237,237,.86); }
 
+/* Info's text is as small as still reads from a sofa, smaller than the menus': it covers the film. */
+.player-options[data-place="info"] .player-hud-eyebrow { margin-bottom: 8px; font-size: 16px; line-height: 22px; }
+.player-options[data-place="info"] .player-hud-columns { gap: 32px; }
+.player-options[data-place="info"] .player-hud-columns h2 { margin: 4px 20px 8px; font-size: 28px; line-height: 34px; }
+.player-options[data-place="info"] .player-hud-columns p { margin: 6px 20px; font-size: 18px; }
+.player-options[data-place="info"] .player-hud-episode { margin-top: 10px; font-size: 16px; }
+.player-options[data-place="info"] .player-hud-chip { margin: 10px 20px; padding: 5px 14px; font-size: 16px; }
+.player-options[data-place="info"] .player-hud-readonly { min-height: 38px; }
+.player-options[data-place="info"] .player-hud-readonly span, .player-options[data-place="info"] .player-hud-readonly strong { font-size: 18px; }
+.player-options[data-place="info"] .player-cast { margin-top: 22px; }
+.player-options[data-place="info"] .player-cast-track { gap: 14px; padding: 10px 20px 4px; }
+.player-options[data-place="info"] .detail-cast-card { width: 142px; }
+.player-options[data-place="info"] .detail-cast-photo { width: 92px; height: 92px; margin-bottom: 10px; font-size: 32px; }
+.player-options[data-place="info"] .detail-cast-card strong { font-size: 17px; line-height: 22px; }
+.player-options[data-place="info"] .detail-cast-card small { font-size: 16px; line-height: 20px; }
+
 /* Info: what the file had where Silo changed it, under the rows for what it sends (#447). */
-.player-hud-columns .player-delivered-from { margin: -8px 20px 14px; text-align: right; font-size: 22.36px; line-height: 28px; }
+.player-options .player-hud-columns .player-delivered-from { margin: -4px 20px 8px; text-align: right; font-size: 16px; line-height: 20px; }
 /* Stats: why the title plays this way (#447). */
 .player-delivery-why { margin: 20px 20px 0; padding-top: 20px; border-top: 2px solid rgba(255,255,255,.08); }
 .player-hud-columns .player-delivery-why p { margin: 0 0 10px; color: rgba(237,237,237,.75); line-height: 32px; }
@@ -3284,10 +3305,13 @@ body {
   background-repeat: no-repeat;
 }
 
+/* The bar's sizes are Android TV's (TvSkyline), at 2 px to its dp: 60 px tabs with 26 px names. The
+   space above them is inside the bar's 96 px, which every screen's height is worked out from. */
 .tv-nav {
   height: 96px;
-  padding: 0 clamp(36px, 4.2vw, 82px);
-  grid-template-columns: clamp(76px, 5vw, 96px) minmax(0, 1fr) 48px;
+  padding: 14px clamp(36px, 4.2vw, 82px) 0;
+  box-sizing: border-box;
+  grid-template-columns: clamp(76px, 5vw, 96px) minmax(0, 1fr) 56px;
   gap: clamp(22px, 3vw, 56px);
 }
 
@@ -3317,17 +3341,17 @@ body {
 }
 
 .tv-nav nav {
-  gap: 4px;
+  gap: 8px;
 }
 
 .nav-item {
-  height: 38px;
-  padding: 0 16px;
+  height: 60px;
+  padding: 0 28px;
   border: 1px solid transparent;
   border-radius: 999px;
   color: rgba(255,255,255,.62);
   font-family: Inter, Arial, sans-serif;
-  font-size: 1.25rem;
+  font-size: 1.6125rem;
   font-weight: calc(500 + var(--font-weight-boost));
   line-height: 1;
   white-space: nowrap;
@@ -3370,16 +3394,16 @@ body {
 }
 
 .nav-entry-search .nav-item {
-  width: 30px;
-  min-width: 30px;
+  width: 60px;
+  min-width: 60px;
   padding: 0;
   display: grid;
   place-items: center;
 }
 
 .nav-entry-search svg {
-  width: 18px;
-  height: 18px;
+  width: 30px;
+  height: 30px;
   fill: none;
   stroke: currentColor;
   stroke-width: 1.8;
@@ -5794,9 +5818,9 @@ html[data-poster-size="large"] .wide-rail .media-card:focus { transform: scale(1
 
 /* Top-nav lockup: mark + word. Mark viewBox is 632x706. */
 .tv-nav .brand-mark { width: auto; min-width: 0; }
-.brand-lockup { display: inline-flex; align-items: center; gap: 10px; white-space: nowrap; }
-.brand-lockup-mark { width: 33px; height: 37px; }
-.brand-lockup-word { color: #f4f4f2; font-size: 1.45rem; font-weight: calc(700 + var(--font-weight-boost)); letter-spacing: .01em; }
+.brand-lockup { display: inline-flex; align-items: center; gap: 12px; white-space: nowrap; }
+.brand-lockup-mark { width: 43px; height: 48px; }
+.brand-lockup-word { color: #f4f4f2; font-size: 2rem; font-weight: calc(700 + var(--font-weight-boost)); letter-spacing: .01em; }
 
 /* A row's strip of cards. By default it is not a box at all, so the track lays the cards out
    and scrolls as it always did. */
