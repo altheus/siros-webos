@@ -4229,7 +4229,7 @@ body {
 
 .series-copy {
   width: min(820px, 62vw);
-  padding: clamp(112px, 13vh, 156px) clamp(58px, 6vw, 112px) 48px;
+  padding: clamp(112px, 13vh, 156px) clamp(58px, 6vw, 112px) 28px;
 }
 
 .series-copy h1 {
