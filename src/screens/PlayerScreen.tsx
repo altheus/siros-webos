@@ -21,7 +21,7 @@ import { IDLE_OBSERVATION, roomTransportAuthorized, type RoomPlayerObservation }
 import { currentParty, requestSourceFallback } from "../core/watchParty";
 import type { RoomSnapshot } from "../api/watchParty";
 import { audioChoiceLabel, audioTrackName } from "../components/PlaybackOptions";
-import { classifyPlaybackFailure, recoveryStep } from "./playbackFailure";
+import { classifyPlaybackFailure, directFailureStep, recoveryStep } from "./playbackFailure";
 import { playerErrorCode, playerErrorText } from "./playerError";
 import { currentAudioTrack, isAudioOnly, nowPlayingByline } from "./playerAudio";
 import { bookLength, bookParts, partAt, type BookPart } from "../core/audiobookParts";
@@ -709,6 +709,9 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
   const awaitingStart = useRef(false);
   /** The playback attempt whose file was already asked for from the main server. */
   const nodeRetried = useRef("");
+  /** The restart that is asking the main server now; a newer restart takes over from it. */
+  const nodeAsking = useRef(0);
+  const askingMainServer = () => nodeAsking.current !== 0 && nodeAsking.current === restartId.current;
   /** The viewer paused during that wait: the start stops on its first frame instead of playing. */
   const pausedBeforeStart = useRef(false);
   /** A seek in a direct-played file that may need stepping forward when it lands short (#351). */
@@ -1009,7 +1012,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
   // The buffering controller's replan: a lowering or a restore, at the same position and tracks.
   bufferingSend.current = async (replan: BufferingQualityReplan) => {
     const active = stateRef.current;
-    if (!active) return false;
+    if (!active || askingMainServer()) return false;
     try {
       const next = await replanPlaybackV3(session, active, "quality_change", sourcePosition(), replan.qualityPreference, active.plan.selected_tracks, replan);
       if (stateRef.current !== active) return false;
@@ -2032,6 +2035,8 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
   async function replan(operation: "track_change" | "quality_change", quality: string, audio?: { id: string; index?: number }, subtitle?: { id: string; index?: number }, capKbps?: number | null): Promise<boolean> {
     const active = stateRef.current;
     if (!active) return false;
+    // A second replan would race the one asking for the file from the main server.
+    if (askingMainServer()) { setPassingError(playerErrorText("change")); return false; }
     replanning.current = true;
     setBusy(true); clearError();
     const pick = operation === "quality_change";
@@ -2131,7 +2136,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
   }
   async function refreshAfterSubtitleDownload() {
     const active = stateRef.current;
-    if (!active) return false;
+    if (!active || askingMainServer()) return false;
     const known = new Set(active.plan.subtitle.inventory.map(track => track.track_id));
     try {
       const refreshed = await replanPlaybackV3(session, active, "track_change", sourcePosition(), qualityRef.current, { audio: active.plan.selected_tracks.audio, subtitle: active.plan.selected_tracks.subtitle });
@@ -2635,6 +2640,8 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     const at = sourcePosition();
     const id = ++restartIdCounter.current;
     restartId.current = id;
+    nodeAsking.current = id;
+    setBusy(true);
     // Another stream has replaced the failed one. Audio chosen in the player changes the state but
     // keeps the stream, so compare the plan attempt.
     const replaced = () => stateRef.current?.planAttemptId !== active.planAttemptId;
@@ -2642,8 +2649,9 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
       const next = await replanPlaybackV3(session, active, "failure_recovery", at, qualityRef.current, active.plan.selected_tracks, null, { classification: NODE_REFUSED, message: reason });
       if (unmounted.current || restartId.current !== id) return;
       restartId.current = 0;
+      setBusy(false);
       if (replaced()) return;
-      clientDiagnostic("main server replan", { delivery: next.plan.delivery, deliveryNode: fromDeliveryNode(session, next.plan) });
+      clientDiagnostic("main server replan", { delivery: next.plan.delivery, deliveryNode: fromDeliveryNode(next.plan) });
       // The viewer may have skipped or picked another audio track while Silo was answering.
       const audio = stateRef.current?.plan.selected_tracks.audio;
       const sought = pendingSeekTarget.current !== at ? pendingSeekTarget.current : null;
@@ -2654,7 +2662,14 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     } catch (failed) {
       if (unmounted.current || restartId.current !== id) return;
       restartId.current = 0;
-      if (serverEnded.current(failed) || replaced()) return;
+      setBusy(false);
+      // An outage already being waited out starts the stream again by itself.
+      if (serverEnded.current(failed) || replaced() || outageWait.current) return;
+      // No answer says nothing about the file: wait for the server, with direct play still on.
+      if (failed instanceof NetworkError) {
+        if (!beginOutage.current()) failPlayback(playerErrorText("play", failed), "main server replan: no answer", { reason: String(failed) }, at);
+        return;
+      }
       restartOverHls(failed instanceof Error ? failed.message : String(failed));
     }
   }
@@ -2678,10 +2693,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     // A file the TV would not play as it is: play it again over HLS, before any other recovery. Once:
     // if Silo sends the file again all the same, that failure counts like any other below.
     if (recoveryStep({ direct: isDirectPlay(active.plan), directGivenUp: directGivenUp.current, attempt: 1, dolby: false }) === "without_direct") {
-      // The TV reports a delivery node it can't reach just like a file it can't play. So ask once
-      // for the same file from Silo's main server before converting it. Not when the TV opened the
-      // file but the chosen audio track isn't in it: the main server's copy is the same.
-      if (failure.classification !== "audio_track_unmapped" && fromDeliveryNode(session, active.plan) && nodeRetried.current !== active.playbackAttemptId) {
+      if (directFailureStep({ fromNode: fromDeliveryNode(active.plan), askedMainServer: nodeRetried.current === active.playbackAttemptId, classification: failure.classification }) === "main_server") {
         nodeRetried.current = active.playbackAttemptId;
         clientDiagnostic("direct play from a delivery node failed; asking the main server for the file", { reason });
         if (!session.temporary) notePlaybackEvent(`direct play from a delivery node failed, main server instead: ${reason}`);
@@ -3446,7 +3458,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
       const video = videoRef.current;
       const refused = (message: string) => ({ ok: false as const, code: "command_failed", message });
       const switching = command.name === "select_audio_track" || command.name === "select_subtitle_track" || command.name === "set_quality";
-      if (switching && replanning.current) return refused("The TV is still switching. Try again in a moment.");
+      if (switching && (replanning.current || askingMainServer())) return refused("The TV is still switching. Try again in a moment.");
       if (failure != null && command.name !== "stop" && command.name !== "play_next") {
         if (command.name !== "play" && command.name !== "play_pause") return refused(failure);
         tryAgain();

@@ -768,10 +768,12 @@ export class PlaybackRefused extends PlainError {
  */
 export const NODE_REFUSED = "sourceRefused";
 
-/** True when a delivery node on another host sends this stream, not the server the TV is signed in to. */
-export function fromDeliveryNode(session: Pick<Session, "serverUrl">, plan: Pick<PlaybackPlan, "stream">): boolean {
-  if (!/^https?:/i.test(plan.stream.url)) return false;
-  try { return new URL(plan.stream.url).host !== new URL(session.serverUrl).host; } catch { return false; }
+/**
+ * True when a delivery node sends this stream. Silo gives a node's stream as an absolute URL and its
+ * own as a path, and a node can sit behind the server's host, so the server tells them apart this way.
+ */
+export function fromDeliveryNode(plan: Pick<PlaybackPlan, "stream">): boolean {
+  return /^https?:\/\//i.test(plan.stream.url);
 }
 
 /**
