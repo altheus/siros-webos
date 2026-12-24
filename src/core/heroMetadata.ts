@@ -1,7 +1,7 @@
 /**
  * The facts row under a title's name on Details and Series (Android TV's TvDetailMetadata, which
  * mirrors tvOS's DetailHeroMetadata). The row reads: rating chips, then the facts (year or air
- * date, runtime or season count), then the external ratings, then the source tokens (type and
+ * date, runtime or season count), then the external ratings, then the source tokens (the
  * genres, or season and episode), each group joined by middle dots. Hopper parts two genres with a comma (docs/DECISIONS.md).
  */
 import { calendarDay, formatAirDate, labelsByAirDate } from "./episodeLabel";
@@ -99,14 +99,10 @@ export function titleFacts(item: SiloItem, seasonCount?: number): HeroFacts {
     const runtime = runtimeText(item.RuntimeMinutes);
     if (runtime) facts.push(runtime);
   }
-  let sources: string[];
-  if (item.Type === "Episode") {
-    sources = [[seasonLabel(item.ParentIndexNumber), episodeNumber(item)].filter(Boolean).join(" · "), genres(item, 1)].filter(Boolean);
-  } else if (item.Type === "Series") {
-    sources = ["TV Show", genres(item, 2)].filter(Boolean);
-  } else {
-    sources = [item.Type === "Movie" ? "Movie" : item.Type ?? "", genres(item, 2)].filter(Boolean);
-  }
+  // No "Movie" or "TV Show": the viewer opened the title's page and knows (docs/DECISIONS.md).
+  const sources = (item.Type === "Episode"
+    ? [[seasonLabel(item.ParentIndexNumber), episodeNumber(item)].filter(Boolean).join(" · "), genres(item, 1)]
+    : [genres(item, 2)]).filter(Boolean);
   return { facts, ratings: titleRatings(item), sources };
 }
 
