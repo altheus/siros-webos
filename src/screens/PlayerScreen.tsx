@@ -2296,20 +2296,15 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
   }
 
   /**
-   * A click on the picture, or on a cover, which lets clicks through to the video (#437): plays or
-   * pauses as the button does, and brings the controls up. Everything drawn over the video is beside
+   * A click on the picture, or on a cover, which lets clicks through to the video (#437): brings the
+   * controls up, as OK does, and never plays or pauses. Everything drawn over the video is beside
    * it in the page, so a click there never gets here, and nor does the click that Enter makes, since
    * the video can't have focus. A menu or dialog open anywhere else on the screen takes the click.
    */
   function clickPicture() {
-    const video = videoRef.current;
-    if (!video || outage || document.querySelector("[data-modal='true'], [role='dialog']")) return;
-    // No stream yet (Silo is planning, or hls.js is still loading): it starts by itself, and play()
-    // here would run ahead of it. The TV's own player remembers the press (awaitingStart).
-    if (!awaitingStart.current && video.readyState === 0) return;
+    if (!videoRef.current || outage || document.querySelector("[data-modal='true'], [role='dialog']")) return;
     if (ui.current.cleanSeek) { commitCleanSeek(); return; }
     commitScrub();
-    togglePlayPause();
     revealHud(document.activeElement === document.body ? "transport" : undefined);
   }
 
@@ -3224,7 +3219,9 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
         // So does the offer during a film's credits, or while the pointer or Up has put focus on it.
         if ((!snapshot.hud || document.activeElement?.closest(".player-ending-offer")) && filmEndingRef.current.pressTakesOffer()) { openFilmEnding(); return; }
         if (!snapshot.hud) {
-          togglePlayPause();
+          // While Left or Right winds with the controls hidden, OK plays from there, as its hint says.
+          if (snapshot.cleanSeek) { commitCleanSeek(); return; }
+          // Otherwise it only brings the controls up, on Pause or Play, as on Android TV: the next press acts.
           revealHud("transport");
           return;
         }
