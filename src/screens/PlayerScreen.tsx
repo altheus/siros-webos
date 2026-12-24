@@ -1467,10 +1467,21 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     if (ui.current.panel || failedRef.current) return; // hold the chrome steady while a panel is open
     setHud(true);
     if (hideTimer.current) window.clearTimeout(hideTimer.current);
-    hideTimer.current = window.setTimeout(() => { hideTimer.current = undefined; setHud(false); }, controlsHideMs(audioGuidanceOn()));
+    hideTimer.current = window.setTimeout(() => {
+      hideTimer.current = undefined;
+      // A seek running along the bar needs the bar on screen; its end arms the timer again.
+      if (ui.current.autoSeekRate === 0) setHud(false);
+    }, controlsHideMs(audioGuidanceOn()));
     if (focus === "transport") transportRef.current?.querySelector<HTMLElement>("button.primary")?.focus();
     if (focus === "scrubber") scrubberRef.current?.focus();
   }, []);
+
+  const autoSeeking = autoSeekRate !== 0;
+  const wasAutoSeeking = useRef(false);
+  useEffect(() => {
+    if (wasAutoSeeking.current && !autoSeeking) revealHud();
+    wasAutoSeeking.current = autoSeeking;
+  }, [autoSeeking, revealHud]);
 
   /** Back hides the controls (#437). Focus stays where it was, as when they hide by themselves. */
   const hideHud = useCallback(() => {
