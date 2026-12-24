@@ -3268,26 +3268,27 @@ html[data-high-contrast="true"] .home-rails .media-card-meta { color: var(--fore
   color: #a7e8ba;
 }
 
+/* Android TV's sizes (TvProfileSelectionScreen) at 2 px to its dp: 110 dp pictures in 128 dp columns, 14 dp apart. */
 .profile-selection-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(140px, 160px));
+  grid-template-columns: repeat(auto-fit, 256px);
   justify-content: center;
   justify-items: center;
   align-content: center;
-  gap: 26px 30px;
+  gap: 26px 28px;
   width: 100%;
   margin: auto;
   padding: 34px 8px;
 }
 
 .profile-selection-card {
-  min-height: 150px;
+  min-height: 290px;
   width: 100%;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: flex-start;
-  gap: 13px;
+  gap: 24px;
   padding: 8px;
   border: 0;
   border-radius: 18px;
@@ -3306,16 +3307,17 @@ html[data-high-contrast="true"] .home-rails .media-card-meta { color: var(--fore
 .profile-selection-card strong {
   max-width: 100%;
   overflow: hidden;
-  font-size: 1.25rem;
+  font-size: 1.875rem;
   font-weight: calc(650 + var(--font-weight-boost));
   line-height: 1.25;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
+.profile-selection-card .profile-avatar-large { width: 220px; height: 220px; font-size: 4.6rem; }
 .profile-selection-card:focus .profile-avatar-large {
   transform: scale(1.12);
-  box-shadow: 0 0 0 3px rgba(255,255,255,.96), 0 0 28px rgba(255,255,255,.24);
+  box-shadow: 0 0 0 5px rgba(255,255,255,.96), 0 0 40px rgba(255,255,255,.24);
 }
 
 .profile-avatar-large {
@@ -3562,7 +3564,7 @@ body {
   display: flex;
   flex-direction: column;
   align-items: center;
-  width: min(100%, 1120px);
+  width: min(100%, 1692px);
   min-height: min(680px, calc(100vh - 150px));
 }
 
@@ -5651,23 +5653,23 @@ html[data-poster-size="large"] .wide-rail .media-card:focus { transform: scale(1
 .profile-delete-button { min-height: 0; padding: 6px 14px; font-size: 1.25rem; }
 .profile-edit-badge {
   position: absolute;
-  top: 74px;
-  left: calc(50% + 24px);
+  top: 178px;
+  left: calc(50% + 56px);
   display: grid;
   place-items: center;
-  width: 32px;
-  height: 32px;
+  width: 48px;
+  height: 48px;
   border-radius: 50%;
   color: #fff;
   background: rgba(0,0,0,.72);
   border: 2px solid rgba(255,255,255,.85);
-  font-size: 1rem;
+  font-size: 1.5rem;
 }
 .profile-add-card .profile-avatar-large {
   color: rgba(255,255,255,.8);
   background: rgba(255,255,255,.08);
   border: 2px dashed rgba(255,255,255,.28);
-  font-size: 2.6rem;
+  font-size: 5.6rem;
 }
 
 .content-screen.profile-form-screen {
