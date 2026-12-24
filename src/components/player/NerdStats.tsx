@@ -94,7 +94,7 @@ export function NerdStats({ shown, session, plan, file, audio, subtitles, videoR
     ],
     [
       ["File", [(file?.container || plan.stream.container)?.toUpperCase(), fileSizeLabel(file?.file_size), filmKbps ? `${bitrateLabel(filmKbps)} average` : ""].filter(Boolean).join(" · ")],
-      ["Route", [direct ? "Direct play, file untouched" : "Converted by Silo", fromDeliveryNode(session, plan) ? "delivery node" : "main server"].join(" · ")],
+      ["Route", [direct ? "Direct play, file untouched" : "Converted by Silo", fromDeliveryNode(plan) ? "delivery node" : "main server"].join(" · ")],
       ["Sent", direct ? "" : [pictureSize(recipe?.width, recipe?.height, recipe?.frame_rate), video.replace(/^\S+ · /, ""), sentAudio, bitrateLabel(recipe?.bitrate_kbps)].filter(Boolean).join(" · ")],
       ["On the TV", handling]
     ],

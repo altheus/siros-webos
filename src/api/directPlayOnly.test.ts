@@ -117,9 +117,10 @@ describe("Direct Play Only", () => {
   });
 
   it("knows a delivery node from the main server", () => {
-    const from = (url: string) => fromDeliveryNode(session, { stream: { url, protocol: "http_progressive" } });
+    const from = (url: string) => fromDeliveryNode({ stream: { url, protocol: "http_progressive" } });
     expect(from("https://node.test/stream/direct/x")).toBe(true);
-    expect(from("https://silo.test/stream/direct/x")).toBe(false);
+    // A node behind the server's own host is still a node.
+    expect(from("https://silo.test/node/stream/direct/x")).toBe(true);
     expect(from("/stream/direct/x")).toBe(false);
   });
 });
