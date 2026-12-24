@@ -45,7 +45,7 @@ import { allowNativeHls, tvPlaysHls } from "../platform/nativeHls";
 import { refreshSoundOutput, soundOutput } from "../platform/soundOutput";
 import { BUFFERING_COPY, usePlayerBufferingQuality } from "./playerBufferingQuality";
 import { bufferingQualityModeFrom, DEFAULT_BUFFERING_QUALITY_MODE, PROMPT_SECONDS, type BufferingQualityReplan } from "../core/bufferingQuality";
-import { AudioHandlingRow, DeliveredLine, DeliveredRows, DeliveryReasons } from "../components/player/DeliveredLine";
+import { AudioHandlingRow, DeliveredLine, DeliveredRows, DeliveryReasons, InfoRow, PlaybackRow } from "../components/player/DeliveredLine";
 import { PauseScreen, usePauseScreen } from "../components/player/PauseScreen";
 import { CastRow, moveInCast } from "../components/player/CastRow";
 import { StartArtwork } from "../components/player/StartArtwork";
@@ -3412,8 +3412,11 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
   pauseShownRef.current = pauseShown;
   // Hidden until the profile's settings are in: an overview that shows and then goes has been read.
   const overviewHidden = item.Type === "Episode" && (!playerSettingsLoaded || (hideUnwatchedOverview && isUnwatchedEpisode(item)));
+  // Info lies over the bottom of the picture (#453), so the controls and subtitles step out of its way.
+  const infoOpen = panel != null && hudTab === "Info";
+  const infoFacts = [episodeCode, item.ProductionYear ? String(item.ProductionYear) : "", duration > 0 ? runtimeLabel(duration) : ""].filter(Boolean).join("  ·  ");
 
-  return <main className={subtitleRange === "sdr" ? "player-shell" : "player-shell player-hdr"} data-pause-screen={pauseShown || undefined} onMouseMove={event => notePointerMove(event.clientX, event.clientY)}>
+  return <main className={subtitleRange === "sdr" ? "player-shell" : "player-shell player-hdr"} data-pause-screen={pauseShown || undefined} data-info={infoOpen || undefined} onMouseMove={event => notePointerMove(event.clientX, event.clientY)}>
     {subtitleCss ? <style>{subtitleCss}</style> : null}
     {party && !partyLobby && (partyPlayback.lines.length || partyPlayback.notice) ? (
       <div className="party-player-status" aria-live="off">
@@ -3476,7 +3479,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
       name={seriesLine || (detail?.title ?? item.Name)} episodeLine={titleLine}
       overview={overviewHidden ? undefined : detail?.overview || item.Overview} position={position} duration={duration} />
 
-    <div className={`player-chrome ${hud && (started || startTouched || audioOnly) ? "visible" : ""}`} data-raised={panel === "chapters"}>
+    <div className={`player-chrome ${hud && (started || startTouched || audioOnly) ? "visible" : ""}`} data-raised={panel === "chapters"} data-info={infoOpen || undefined}>
       <div className="player-scrim" />
       {sleepRemaining != null ? <div className="player-sleep-chip" aria-label={`Sleep timer ${formatClock(sleepRemaining)}`}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.2A8 8 0 1 1 9.8 4a6.3 6.3 0 0 0 10.2 10.2z" fill="currentColor" /></svg><span>{formatClock(sleepRemaining)}</span></div> : null}
       <div className="player-overlay-block">
@@ -3643,23 +3646,25 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
       subtitleSources={subtitles.filter(track => !/pgs|hdmv|dvd|vobsub|dvb/i.test(track.codec ?? "")).map((track): AiSource => ({ label: `${subtitleName(track)}${track.codec ? ` ${track.codec.toUpperCase()}` : ""}${track.source === "external" ? " (External)" : ""}`, index: track.combined_index, language: track.language ?? "" }))}
       audioSources={audioTracks.map((track, i): AiSource => ({ label: audioTrackDescription(track, i), index: track.index ?? i, language: track.language ?? "" }))} /> : null}
     <ChapterRow open={panel === "chapters"}>{chapterStrip}</ChapterRow>
-    {panel && panel !== "chapters" ? <section className="player-options" data-modal="true" aria-label={panel === "audio" ? "Audio" : panel === "subtitles" ? "Subtitles" : panel === "info" ? "Info" : "Playback"}>
-      <div className="player-hud-card" data-hud-pane={hudTab} tabIndex={-1}>
-        {hudTab === "Info" ? <><div className="player-hud-columns">
-          <div><div className="player-hud-eyebrow">Title</div>
-            {seriesLine ? <small className="player-hud-episode">{seriesLine}</small> : null}
-            <h2>{detail?.title ?? item.Name}</h2>
-            {episodeCode ? <p className="player-hud-code">{episodeCode}</p> : null}
-            {item.ProductionYear || duration > 0 ? <p>{[item.ProductionYear ? String(item.ProductionYear) : "", duration > 0 ? runtimeLabel(duration) : ""].filter(Boolean).join("  ·  ")}</p> : null}
-            {!overviewHidden && (detail?.overview || item.Overview) ? <p className="player-hud-overview">{detail?.overview || item.Overview}</p> : null}
+    {panel && panel !== "chapters" ? <section className={infoOpen ? "player-options is-info" : "player-options"} data-modal="true" aria-label={panel === "audio" ? "Audio" : panel === "subtitles" ? "Subtitles" : panel === "info" ? "Info" : "Playback"}>
+      <div className={hudTab === "Info" ? "player-info-sheet" : "player-hud-card"} data-hud-pane={hudTab} tabIndex={-1}>
+        {hudTab === "Info" ? <>
+          <div className="player-info-columns">
+            <div className="player-info-title">
+              {seriesLine ? <div className="player-eyebrow">{seriesLine}</div> : null}
+              <h2>{detail?.title ?? item.Name}</h2>
+              {infoFacts ? <p className="player-info-facts">{infoFacts}</p> : null}
+              {!overviewHidden && (detail?.overview || item.Overview) ? <p className="player-info-overview">{detail?.overview || item.Overview}</p> : null}
+            </div>
+            <div className="player-info-playing"><div className="player-info-heading">Now Playing</div>
+              <DeliveredRows plan={plan} audioName={selectedAudioTrack ? audioTrackName(selectedAudioTrack, audioTracks.indexOf(selectedAudioTrack)) : ""} />
+              <InfoRow label="Subtitles" value={subtitleValue} />
+              <PlaybackRow plan={plan} />
+              <InfoRow label="Chapter" value={currentChapterTitle ?? ""} />
+            </div>
           </div>
-          <div><div className="player-hud-eyebrow">Now Playing</div>
-            <DeliveredRows plan={plan} audioName={selectedAudioTrack ? audioTrackName(selectedAudioTrack, audioTracks.indexOf(selectedAudioTrack)) : ""} />
-            <div className="player-hud-readonly"><span>Subtitles</span><strong>{subtitleValue}</strong></div>
-            {plan ? <div className="player-hud-readonly"><span>Playback</span><strong>{isDirectPlay(plan) ? "Direct play" : plan.delivery ? plan.delivery.replace(/_/g, " ") : "—"}</strong></div> : null}
-            {currentChapterTitle ? <div className="player-hud-readonly"><span>Chapter</span><strong>{currentChapterTitle}</strong></div> : null}
-          </div>
-        </div><CastRow session={session} item={item} seriesId={item.SeriesId ?? detail?.series_id} /></> : null}
+          <CastRow session={session} item={item} seriesId={item.SeriesId ?? detail?.series_id} />
+        </> : null}
         {hudTab === "Stats" ? <div className="player-hud-columns">
           <div><div className="player-hud-eyebrow">Delivery</div>
             <div className="player-hud-readonly"><span>Route</span><strong>{plan?.delivery || "—"}</strong></div>
