@@ -3,6 +3,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { apiError } from "../api/errors";
 import { currentAppNotice } from "../core/appNotice";
+import { publishWatchState } from "../core/watchState";
 import type { Session, SiloItem } from "../types";
 
 const silo = vi.hoisted(() => ({ isFavorite: vi.fn(), setFavorite: vi.fn(), setNotInterested: vi.fn(), setWatched: vi.fn(), setWatchlist: vi.fn() }));
@@ -52,6 +53,32 @@ describe("a card menu change the server refuses (silo-android#1444)", () => {
     await openMenu();
     expect(row(action).textContent).toBe(label);
     expect(host.querySelector(".media-card-watched-check")).toBeNull();
+  });
+});
+
+describe("a card menu change still on its way", () => {
+  it.each(["watched", "favorites", "watchlist", "not-interested"])("%s gives the card focus back at once", async action => {
+    for (const mock of Object.values(silo)) mock.mockReturnValue(new Promise(() => undefined));
+    silo.isFavorite.mockResolvedValue(false);
+    await show(movie);
+    await openMenu();
+    await act(async () => { row(action).focus(); row(action).click(); await new Promise(done => requestAnimationFrame(done)); });
+    expect(document.activeElement).toBe(host.querySelector("button"));
+  });
+
+  it("puts back only the watched fields when it is refused", async () => {
+    let refuse: (cause: unknown) => void = () => undefined;
+    silo.setWatched.mockReturnValue(new Promise((_done, reject) => { refuse = reject; }));
+    await show(movie);
+    await openMenu();
+    await act(async () => row("watched").click());
+    await act(async () => publishWatchState({ ...movie, Name: "A Film, renamed" }));
+    await act(async () => publishWatchState({ ...movie, Name: "A Film, renamed", UserData: { Played: true, InWatchlist: true } }));
+    await act(async () => refuse(apiError("/x", 503)));
+    expect(host.querySelector(".media-card-title")!.textContent).toBe("A Film, renamed");
+    expect(host.querySelector(".media-card-watched-check")).toBeNull();
+    await openMenu();
+    expect(row("watchlist").textContent).toBe("Remove from Watchlist");
   });
 });
 

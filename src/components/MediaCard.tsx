@@ -115,16 +115,18 @@ export const MediaCard = memo(function MediaCard({ session, item, image, onOpen,
 
   async function toggleMenuWatched(next: boolean) {
     setMenuOpen(false);
+    focusCard();
     const before = live;
     setLive(applyWatchedState(before.Id === item.Id ? before : item, next));
     try {
       await setWatched(session, item.Id, next);
       publishWatchState(applyWatchedState(before, next));
     } catch (cause) {
-      setLive(before);
+      // Only the watched fields go back: something else about the card may have changed meanwhile.
+      const { Played, PlayedPercentage, PlaybackPositionTicks } = before.UserData ?? {};
+      setLive(current => ({ ...current, UserData: { ...current.UserData, Played, PlayedPercentage, PlaybackPositionTicks } }));
       reportFailure(cause, "Couldn't change what's marked watched.");
     }
-    focusCard();
   }
 
   async function toggleMenuWatchlist(next: boolean) {
@@ -147,6 +149,7 @@ export const MediaCard = memo(function MediaCard({ session, item, image, onOpen,
   const tunesRecommendations = useContext(RecommendationsContext) && (item.Type === "Movie" || item.Type === "Series");
   async function toggleMenuNotInterested(next: boolean) {
     setMenuOpen(false);
+    focusCard();
     setLive(current => ({ ...current, NotInterested: next }));
     try {
       await setNotInterested(session, item.Id, next);
@@ -155,18 +158,17 @@ export const MediaCard = memo(function MediaCard({ session, item, image, onOpen,
       setLive(current => ({ ...current, NotInterested: !next }));
       reportFailure(cause, "Couldn't change your recommendations.");
     }
-    requestAnimationFrame(() => cardRef.current?.focus({ preventScroll: true }));
   }
 
   async function toggleMenuFavorite(next: boolean) {
     setMenuOpen(false);
+    focusCard();
     try {
       await setFavorite(session, item.Id, next);
       setMenuFavorite(next);
     } catch (cause) {
       reportFailure(cause, "Couldn't change your favorites.");
     }
-    requestAnimationFrame(() => cardRef.current?.focus({ preventScroll: true }));
   }
 
   return (
