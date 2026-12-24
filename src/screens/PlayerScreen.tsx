@@ -487,7 +487,12 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
       if (remaining === 0) {
         // In a party a local pause would split this TV from the room: leave the player instead.
         if (partyRef.current) exitPlayer();
-        else pauseVideo();
+        else {
+          pauseVideo();
+          // The pause holds a card that follows the video, but not one counting on its own clock.
+          slept.current = true;
+          setUpNextCountdown(null);
+        }
         setSleepDeadline(null);
       }
     };
@@ -660,6 +665,8 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
   const upNextHandled = useRef(false);
   const upNextPendingEnd = useRef<boolean | null>(null);
   const upNextStartedAtEnd = useRef(false);
+  /** The sleep timer ran out and nothing has played since: Up Next counts nothing down (#525). */
+  const slept = useRef(false);
   const upNextWall = useRef(NEXT_UP_COUNTDOWN_SECONDS);
   const previousPosition = useRef(0);
   const [playerSettingsLoaded, setPlayerSettingsLoaded] = useState(false);
@@ -1090,7 +1097,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     const gated = threshold > 0 && advanceCount.current >= threshold;
     // With Next Up off, the card opened from the Next Up button counts nothing down: Play Next Up only.
     // Nor while Audio Guidance is reading the card (#459).
-    const counting = nextUpEnabled && autoPlayNext && !gated && !audioGuidanceOn();
+    const counting = nextUpEnabled && autoPlayNext && !gated && !slept.current && !audioGuidanceOn();
     const initial = !counting ? null : videoEnded ? NEXT_UP_COUNTDOWN_SECONDS : Math.ceil(Math.max(0, ui.current.duration - ui.current.position));
     upNextStartedAtEnd.current = videoEnded;
     upNextWall.current = NEXT_UP_COUNTDOWN_SECONDS;
@@ -3468,7 +3475,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
       // Focus stays where it was: a press on the picture would drop it.
       onMouseDown={event => event.preventDefault()}
       onClick={clickPicture}
-      onPlay={() => { setPlaying(true); revealHudForMedia(); }}
+      onPlay={() => { slept.current = false; setPlaying(true); revealHudForMedia(); }}
       onPause={() => { setPlaying(false); setPausedHere(!partyRef.current || performance.now() - partyPauseAsked.current < PARTY_PAUSE_ANSWER_MS); revealHudForMedia(); }}
       onLoadStart={() => setBuffering(true)}
       onWaiting={() => setBuffering(true)}
