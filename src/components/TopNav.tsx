@@ -428,13 +428,7 @@ export function ProfileAvatar({ session }: { session: Session }) {
 
     let active = true;
     let objectUrl = "";
-    ensureAccessToken(session).then(() => fetch(source, {
-      headers: {
-        Authorization: `Bearer ${session.accessToken}`,
-        ...(session.profileId ? { "X-Profile-Id": session.profileId } : {}),
-        ...(session.profileToken ? { "X-Profile-Token": session.profileToken } : {})
-      }
-    }))
+    ensureAccessToken(session).then(() => fetch(source, { headers: mediaHeaders(session, source) }))
       .then((response) => {
         if (!response.ok) throw new Error(`Avatar request failed: ${response.status}`);
         return response.blob();
@@ -473,6 +467,7 @@ function isSiloAsset(value: string) {
 }
 import { useEffect, useState } from "react";
 import { ensureAccessToken, getLibraryCollectionSections, getProfileLimits } from "../api/silo";
+import { mediaHeaders } from "../api/credentials";
 import { profileAvatarText, profileAvatarUrl } from "../core/profileAvatars";
 import { childsApp } from "../core/childProfile";
 import { checkPicksOffered, usePicksOffered } from "../core/picksOffered";

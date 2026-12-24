@@ -2,7 +2,7 @@ import { useEffect, useRef } from "react";
 import type { PlaybackPlan } from "../../api/playback";
 import { localSubtitlesAfterSkipBack } from "../../core/playerSettings";
 import { momentAfterSeek, momentCues, momentEnd, momentWindow, skipBackTrack, subtitlesAreOff, type SkipBackMoment, type TimedCue } from "../../core/skipBackSubtitles";
-import { addSidecarCues, loadSidecarWindow, sidecarHeaders } from "../../core/subtitleSidecar";
+import { addSidecarCues, loadSidecarWindow } from "../../core/subtitleSidecar";
 import type { Session } from "../../types";
 
 /** What the player knows, read when a seek or the clock asks for it. */
@@ -56,7 +56,7 @@ class SkipBackSubtitles {
     this.loading?.abort.abort();
     const loading: Loading = { trackId: track.track_id, from: start, to, abort: new AbortController() };
     this.loading = loading;
-    loadSidecarWindow(host.session, sidecarHeaders(host.session, plan), track, start, to, loading.abort.signal).then(answer => {
+    loadSidecarWindow(host.session, plan.stream.headers, track, start, to, loading.abort.signal).then(answer => {
       if (this.loading !== loading) return;
       this.loading = null;
       if (!answer) return;
