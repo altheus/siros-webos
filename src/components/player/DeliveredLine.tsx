@@ -15,7 +15,9 @@ export function InfoRow({ label, value, note, long }: { label: string; value: st
 /** Info: the picture and sound reaching the TV, and what the file had where Silo changed it. */
 export function DeliveredRows({ plan, audioName }: { plan: PlaybackPlan | undefined; audioName: string }) {
   const { video, audio } = deliveredParts(plan);
-  const sound = [audioName, audio].filter(Boolean).join(" · ");
+  // A track titled "TrueHD Atmos 7.1" is named "English · Atmos", which the format after it says already.
+  const name = /atmos/i.test(audio) ? audioName.replace(/ · Atmos$/i, "") : audioName;
+  const sound = [name, audio].filter(Boolean).join(" · ");
   const from = convertedFrom(plan);
   const note = from ? `From: ${from}` : "";
   return <>
