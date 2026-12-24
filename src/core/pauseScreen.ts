@@ -3,11 +3,11 @@ import type { SiloItem } from "../types";
 
 /**
  * The pause screen (#445): the title's name, facts and time left at the lower left of a paused picture,
- * some seconds after the controls have gone.
+ * as the controls go.
  */
 
-/** How long the bare picture stays after the controls hide, before the pause screen fades in. */
-export const PAUSE_SCREEN_DELAY_MS = 4000;
+/** How long after the controls hide the pause screen starts to fade in: only long enough to be on the page first. */
+export const PAUSE_SCREEN_DELAY_MS = 250;
 /** After this long the text and the whole picture dim, for an OLED showing one still frame. */
 export const PAUSE_REST_AFTER_MS = 3 * 60_000;
 /** The text moves a few pixels this often, so no letter's edge stays on the same pixels. */
