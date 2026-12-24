@@ -1,5 +1,12 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { moveInCast } from "./CastRow";
+import { act, createElement } from "react";
+import { createRoot } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { loadPlayerTitle } from "../../core/playerTitle";
+import type { Session, SiloItem } from "../../types";
+import { CastRow, moveInCast } from "./CastRow";
+
+vi.mock("../../core/playerTitle", () => ({ loadPlayerTitle: vi.fn() }));
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const focused = () => document.activeElement?.textContent;
 const pane = () => document.querySelector<HTMLElement>("[data-hud-pane]")!;
@@ -37,5 +44,22 @@ describe("the arrows in Info's cast (#453)", () => {
   it("leaves the arrows alone when there is no cast", () => {
     document.querySelector(".player-cast-track")!.remove();
     expect(moveInCast("ArrowDown", false)).toBe(false);
+  });
+});
+
+describe("the row's place in Info", () => {
+  const item: SiloItem = { Id: "m1", Name: "A Film", Type: "Movie" };
+  it.each([
+    ["while the cast is read", () => new Promise<never>(() => undefined)],
+    ["with nobody in the cast", () => Promise.resolve({ cast: [] })],
+    ["when the read fails", () => Promise.reject(new Error("no answer"))]
+  ])("is kept, empty, %s", async (_name, read) => {
+    vi.mocked(loadPlayerTitle).mockImplementation(read as never);
+    const host = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(host);
+    await act(async () => { root.render(createElement(CastRow, { session: {} as Session, item })); });
+    expect(host.querySelector(".player-cast")).not.toBeNull();
+    expect(host.textContent).toBe("");
+    await act(async () => root.unmount());
   });
 });
