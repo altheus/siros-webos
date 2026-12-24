@@ -224,12 +224,16 @@ function applyCommand(state: Running, id: string, command: ControlCommand) {
     if (command.name !== "stop") send(id, errorMessage("player_not_ready", "Nothing is playing on the TV."));
     return;
   }
-  if (command.name !== "stop" && player.adapter.finished?.()) {
+  const finished = player.adapter.finished?.() === true;
+  if (command.name !== "stop" && finished) {
     send(id, errorMessage("player_not_ready", "Nothing is playing on the TV."));
     return;
   }
   const result = player.adapter.command(command);
   if (!result.ok) send(id, errorMessage(result.code, result.message));
+  // Stop on a finished film clears its flag before the player has gone, and the film would be
+  // sent as loaded again (#497). The phones already have the idle state.
+  if (finished) return;
   state.lastIdle = "";
   publishState(state);
 }

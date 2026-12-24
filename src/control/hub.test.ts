@@ -68,6 +68,15 @@ describe("a film that has ended with its page still up (#497)", () => {
     expect(command).toHaveBeenCalledWith(expect.objectContaining({ name: "stop" }));
   });
 
+  it("doesn't send the film again when Stop closes the page", () => {
+    film();
+    vi.mocked(service.sendControlMessage).mockClear();
+    // Leaving clears the player's finished flag before it unmounts.
+    command.mockImplementationOnce(() => { over = false; return { ok: true as const }; });
+    control("stop");
+    expect(sent().filter(message => message.type === "state")).toEqual([]);
+  });
+
   it("asks no other profile to confirm replacing it", () => {
     const asked = () => sent().filter(message => (message as { handoffCancel?: { reason: string } }).handoffCancel?.reason === "replace_confirmation_required").length;
     offer();
