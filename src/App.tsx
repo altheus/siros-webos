@@ -12,6 +12,7 @@ import { TopNav, type AppSection, type LibraryLanding } from "./components/TopNa
 import { advanceShuffle, createShuffle, deleteShuffle, getCatalogItem, getEpisodes, getLibraries, getProfileAppearance, getRequestsFeatureStatus, getServerAccent, getSeasons, getSetupStatus, restoreDefaultProfile } from "./api/silo";
 import { logoutSession } from "./api/deviceLogin";
 import { serverRegistry } from "./core/serverRegistry";
+import { afterNoRecommendations } from "./core/libraryTab";
 import { ACCENT_CHANGED_EVENT, applyAccent, cachedAccent, profileAccentChoice, rememberAccent, resolveAccent } from "./core/accent";
 import { NAVIGATION_KEY, forgetAccountData } from "./core/accountData";
 import { outdateHomeRails, resumeHomeRails } from "./core/homeRailsCache";
@@ -232,6 +233,8 @@ export default function App() {
   const [section, setSection] = useState<AppSection>("home");
   /** The library open under Movies, Series, Music or Audiobooks (#249): each opens one library at a time, as on Android TV. */
   const [selectedLibraryId, setSelectedLibraryId] = useState<number | null>(null);
+  /** The open library was picked in the menu, not opened by its tab. */
+  const [libraryPicked, setLibraryPicked] = useState(false);
   const [libraryLanding, setLibraryLanding] = useState<LibraryLanding>("recommended");
   const [browseDetail, setBrowseDetail] = useState<BrowseDetail | null>(null);
   /** Where a collection opened from a row of collections returns to on Back (#170). */
@@ -1742,7 +1745,11 @@ export default function App() {
           libraries={matchingLibraries}
           onOpen={openItem}
           onExplore={openSectionBrowse}
-          onNoRecommendations={() => setLibraryLanding("browse")}
+          onNoRecommendations={() => {
+            const next = afterNoRecommendations(sectionLibraries, matchingLibraries[0].id, libraryPicked);
+            if (next) setSelectedLibraryId(next.id);
+            else setLibraryLanding("browse");
+          }}
         />
       );
     } else {
@@ -1780,6 +1787,7 @@ export default function App() {
             // The tab itself (no library chosen) keeps the open library, else opens the first.
             const keep = libraryId == null && next === section && nextLibraries.some(library => library.id === selectedLibraryId);
             setSelectedLibraryId(libraryId ?? (keep ? selectedLibraryId : nextLibraries[0].id));
+            setLibraryPicked(libraryId != null || (keep && libraryPicked));
           }
           setLibraryLanding(landing);
           setBrowseDetail(null);
