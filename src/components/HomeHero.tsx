@@ -31,6 +31,35 @@ export function warmBackdrop(url: string) {
   return image.decode().catch(() => { warmBackdrops.delete(url); });
 }
 
+/** TV only: a logo loads once focus has rested this long, so a run along a row fetches and decodes none. */
+const TV_LOGO_SETTLE_MS = 200;
+/** How long the title's place stays empty for its logo before the name shows, as on Android TV. */
+const TV_LOGO_GRACE_MS = 700;
+/** Logos already shown, which the TV has cached: they come back at once. */
+const shownLogos = new Set<string>();
+
+/** A title's logo on the TV: drawn only once it is decoded, so it never holds up a move of focus. */
+export function useTvLogo(url: string): { logo: string; name: boolean } {
+  const [state, setState] = useState(() => ({ logo: shownLogos.has(url) ? url : "", name: !url }));
+  useEffect(() => {
+    if (!url || shownLogos.has(url)) { setState({ logo: url, name: !url }); return; }
+    let gone = false;
+    setState({ logo: "", name: false });
+    const showName = () => { if (!gone) setState(current => current.logo ? current : { logo: "", name: true }); };
+    const load = window.setTimeout(() => {
+      const image = new Image();
+      image.src = url;
+      image.decode().then(() => {
+        shownLogos.add(url);
+        if (!gone) setState({ logo: url, name: false });
+      }, showName);
+    }, TV_LOGO_SETTLE_MS);
+    const grace = window.setTimeout(showName, TV_LOGO_GRACE_MS);
+    return () => { gone = true; window.clearTimeout(load); window.clearTimeout(grace); };
+  }, [url]);
+  return state;
+}
+
 export type HomeHeroHandle = {
   /** Focus moved to `item`: update the hero, debounced within a row. */
   preview: (item: SiloItem, railIndex: number) => void;
@@ -457,8 +486,9 @@ function FeaturedCopy({
   onLogoLoad?: () => void;
   onLogoError?: () => void;
 }) {
-  // TV (like Plex): a plain text title. No logo fetch or decode per focus change.
-  const logo = isTv() ? "" : mediaLogoUrl(session, item);
+  const tv = isTv();
+  const logo = mediaLogoUrl(session, item);
+  const tvLogo = useTvLogo(tv ? logo : "");
   const hasLogo = Boolean(logo && failedLogoFor !== item.Id);
   const isEpisode = item.Type?.toLowerCase() === "episode";
   const title = isEpisode ? item.SeriesName ?? item.Name : item.Name;
@@ -474,7 +504,12 @@ function FeaturedCopy({
   return (
     <div className={`home-featured-copy ${className}`} aria-hidden={className.includes("previous")}>
       <div className={`home-featured-heading ${hasLogo ? "has-logo" : ""}`}>
-        {hasLogo ? (
+        {hasLogo && tv ? (
+          <>
+            <h1 className={`home-featured-title ${tvLogo.name ? "" : "fallback-hidden"}`}>{title}</h1>
+            {tvLogo.logo ? <img className="home-featured-logo loaded" src={tvLogo.logo} alt="" /> : null}
+          </>
+        ) : hasLogo ? (
           <>
             <h1 className="home-featured-title fallback-hidden">
               {title}
