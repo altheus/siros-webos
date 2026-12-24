@@ -1,6 +1,15 @@
 import { DEFAULT_SUBTITLE_APPEARANCE, type SubtitleAppearance } from "../api/settings";
 import { dimmedRgba } from "./subtitleBrightness";
 
+/**
+ * How far the box the cues are drawn in moves up from the bottom, as a share of the video's height,
+ * so it holds in the small Up Next and credits pictures too. `top` on a relative box, not the
+ * `translate` property: that needs Chrome 104, and webOS 6 and 22 ignore it (#482). At Top, larger
+ * text moves up less, which leaves room above the last line for about four lines.
+ */
+const LOWER_THIRD_RISE = 15;
+const TOP_RISE: Record<SubtitleAppearance["fontSize"], number> = { small: 80, medium: 78, large: 73, xlarge: 67, xxlarge: 59 };
+
 const SIZE_VH: Record<SubtitleAppearance["fontSize"], number> = { small: 3.2, medium: 4, large: 5, xlarge: 6.4, xxlarge: 8 };
 
 export function parseSubtitleAppearance(value: unknown): SubtitleAppearance {
@@ -18,7 +27,8 @@ export function subtitleCueCss(appearance: SubtitleAppearance, brightness = 100)
   const shadow = appearance.backgroundStyle === "shadow" ? "0 2px 6px rgba(0,0,0,.95)" : appearance.backgroundStyle === "outline" ? "-2px 0 #000,2px 0 #000,0 -2px #000,0 2px #000" : "";
   const textShadow = [outline, shadow].filter(Boolean).join(",") || "none";
   const background = appearance.backgroundStyle === "box" ? dimmedRgba(appearance.backgroundColor, brightness, appearance.backgroundOpacity) : "transparent";
-  return `video.player::-webkit-media-text-track-container { align-items: ${appearance.position === "top" ? "flex-start" : "flex-end"}; padding-bottom: 0; padding-top: 0; top: ${appearance.position === "top" ? "0" : "auto"}; bottom: ${appearance.position === "top" ? "auto" : "auto"}; height: 92%; margin-top: ${appearance.position === "top" ? "0" : "auto"}; translate: 0 ${appearance.position === "bottom" ? "0" : appearance.position === "lower-third" ? "-15vh" : "-80vh"}; }
+  const rise = appearance.position === "top" ? TOP_RISE[appearance.fontSize] ?? TOP_RISE.large : appearance.position === "lower-third" ? LOWER_THIRD_RISE : 0;
+  return `video.player::-webkit-media-text-track-container { position: relative; top: ${rise ? `-${rise}%` : "0"}; height: 92%; }
   video.player::cue { background-color: transparent; }
   video.player::cue { color: ${dimmedRgba(appearance.fontColor, brightness, appearance.textOpacity)}; font-family: ${appearance.fontFamily}; font-size: ${SIZE_VH[appearance.fontSize] ?? 5}vh; background-color: ${background}; text-shadow: ${textShadow}; }`;
 }

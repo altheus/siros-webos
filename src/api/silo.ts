@@ -4,7 +4,7 @@ import type { ThemeSelection } from "../core/themeMusic";
 import { childsApp, posterSizeFor } from "../core/childProfile";
 import type { DisplayRating, HomeRail, ItemsResponse, Session, TemporaryLane, SiloCalendarDay, SiloBoxSet, SiloCalendarItem, SiloCollection, SiloItem, SiloLibrary, SiloMediaRequest, SiloProfile, SiloRequestResult } from "../types";
 import { serverRegistry } from "../core/serverRegistry";
-import { pickerCategories, type AvatarCategory } from "../core/profileAvatars";
+import { pickerCategories, savedProfileAvatar, type AvatarCategory } from "../core/profileAvatars";
 import { FILMOGRAPHY_SORTS, type FilmographyCounts, type FilmographyType, type FilmographyView } from "../core/personPage";
 import { getDeviceId } from "../platform/device";
 import { publishSessionExpired, serverFetch } from "./connection";
@@ -862,7 +862,7 @@ export async function restoreDefaultProfile(session: Session): Promise<Session> 
   return {
     ...session,
     profileId: profile.id,
-    profileAvatar: profile.avatarUrl ?? profile.avatarEmoji,
+    profileAvatar: savedProfileAvatar(profile.avatarEmoji, profile.avatarUrl),
     profileMetadataLoaded: true,
     profileIsChild: profile.isChild,
     username: profile.name
