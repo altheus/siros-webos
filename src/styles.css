@@ -1607,19 +1607,19 @@ textarea:hover:not(:focus) {
   top: 52px;
   left: 96px;
   margin: 0;
-  padding: 18px 26px;
-  border-radius: 20px;
+  padding: 14px 20px;
+  border-radius: 14px;
   background: rgba(0,0,0,.72);
   color: #EDEDED;
-  font-size: 22px;
-  line-height: 30px;
+  font-size: 18px;
+  line-height: 25px;
   font-weight: 500;
   font-variant-numeric: tabular-nums;
   pointer-events: none;
 }
-.nerd-stats-group + .nerd-stats-group { margin-top: 12px; }
+.nerd-stats-group + .nerd-stats-group { margin-top: 10px; }
 .nerd-stats-group > div { display: flex; }
-.nerd-stats dt { flex: 0 0 132px; color: rgba(237,237,237,.66); }
+.nerd-stats dt { flex: 0 0 108px; color: rgba(237,237,237,.66); }
 .nerd-stats dd { margin: 0; white-space: nowrap; }
 
 /* The scrubber: preview card above the puck, 4/5/7dp bar, clocks row. */
