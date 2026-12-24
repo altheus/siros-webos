@@ -61,7 +61,7 @@ import { FilmEnding, FilmEndingOffer } from "../components/player/FilmEnding";
 import { useFilmEnding } from "../components/player/useFilmEnding";
 import { useSkipBackSubtitles } from "../components/player/useSkipBackSubtitles";
 import { SubtitleSearchDialog } from "../components/SubtitleSearchDialog";
-import { languageSearchCode } from "../core/languageNames";
+import { languageDisplayName, languageSearchCode } from "../core/languageNames";
 import { AiTranslateDialog, type AiSource } from "../components/AiTranslateDialog";
 import { createAiTranslateStore, type AiTranslateStore } from "../core/aiTranslateJob";
 import { getAiStatus, getSubtitleProviderStatus, SUBTITLE_PROVIDER_STATUS_TIMEOUT_MS, subtitleSearchAvailableAfter, type AiStatus } from "../api/subtitles";
@@ -162,19 +162,26 @@ function trickplayTileAt(trickplay: Trickplay, seconds: number) {
   };
 }
 
-const languageNames: Record<string, string> = {
-  en: "English", eng: "English", nl: "Dutch", nld: "Dutch", dut: "Dutch",
-  de: "German", deu: "German", ger: "German", fr: "French", fra: "French", fre: "French",
-  es: "Spanish", spa: "Spanish", it: "Italian", ita: "Italian", pt: "Portuguese", por: "Portuguese",
-  ja: "Japanese", jpn: "Japanese", ko: "Korean", kor: "Korean", zh: "Chinese", zho: "Chinese", chi: "Chinese"
-};
+export function subtitleName(track: Pick<SubtitleInventory, "language" | "label" | "codec">) {
+  const language = track.language?.trim() ? languageDisplayName(track.language) : undefined;
+  const label = track.label?.trim();
+  const plain = (value: string) => value.toLowerCase().replace(/[_ -]/g, "");
+  const codecLike = label && track.codec && plain(label) === plain(track.codec);
+  // A label that says more about the same language ("Chinese (Simplified)") tells two tracks apart.
+  if (language && label && label.toLowerCase().startsWith(`${language.toLowerCase()} `)) return label;
+  return language ?? (!codecLike ? label : undefined) ?? "Unknown language";
+}
 
-function subtitleName(track: SubtitleInventory) {
-  const code = track.language?.trim().toLowerCase();
-  const language = code ? languageNames[code] ?? track.language!.toUpperCase() : undefined;
-  const genericLabel = track.label?.trim();
-  const codecLike = genericLabel && track.codec && genericLabel.toLowerCase().replace(/[_ -]/g, "") === track.codec.toLowerCase().replace(/[_ -]/g, "");
-  return language ?? (!codecLike ? genericLabel : undefined) ?? "Unknown language";
+/** A subtitle format by the name people know, as the official apps have it. */
+export function subtitleFormat(codec?: string) {
+  const name = codec?.trim().toLowerCase();
+  if (!name) return undefined;
+  if (/subrip|^srt$/.test(name)) return "SRT";
+  if (/pgs/.test(name)) return "PGS";
+  if (/^(dvd_?sub(title)?|vobsub)$/.test(name)) return "VobSub";
+  if (/^dvb_?sub(title)?$/.test(name)) return "DVB";
+  if (/^(web)?vtt$/.test(name)) return "VTT";
+  return codec!.trim().toUpperCase();
 }
 
 /** The tick before a menu's choices. Its place is kept without one, so the names line up. */
@@ -183,7 +190,7 @@ function OptionCheck({ on }: { on: boolean }) {
 }
 
 function subtitleDetail(track: SubtitleInventory) {
-  return [track.codec?.toUpperCase(), track.hearing_impaired ? "SDH" : undefined, track.forced ? "Forced" : undefined]
+  return [subtitleFormat(track.codec), track.hearing_impaired ? "SDH" : undefined, track.forced ? "Forced" : undefined]
     .filter(Boolean).join(" · ");
 }
 
