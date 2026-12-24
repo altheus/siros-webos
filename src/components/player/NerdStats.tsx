@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
 import { fromDeliveryNode, isDirectPlay, type AudioTrack, type FileVersion, type PlaybackPlan } from "../../api/playback";
 import { audioHandling, deliveredParts } from "../../core/deliveredFormat";
-import { ArrivalRate, audioFormat, audioSamples, bitrateLabel, colourFormat, dynamicRange, fileSizeLabel, pictureSize, StallCounter, stallsLabel, videoFormat } from "../../core/nerdStats";
+import { ArrivalRate, audioFormat, audioSamples, bitrateLabel, colourFormat, dolbyVisionLayers, dynamicRange, fileSizeLabel, pictureSize, StallCounter, stallsLabel, videoFormat } from "../../core/nerdStats";
 import { refreshSoundOutput, soundOutput } from "../../platform/soundOutput";
 import type { Session } from "../../types";
 
@@ -79,6 +79,7 @@ export function NerdStats({ shown, session, plan, file, audio, subtitles, videoR
       ["Video", videoFormat(track, source?.video_codec || file?.codec_video)],
       ["Picture", pictureSize(track?.width ?? source?.width, track?.height ?? source?.height, track?.frame_rate ?? source?.frame_rate, track?.interlaced)],
       ["Range", dynamicRange(track) || video.replace(/^\S+ · /, "")],
+      ["Layers", dolbyVisionLayers(track)],
       ["Colour", colourFormat(track)]
     ],
     [

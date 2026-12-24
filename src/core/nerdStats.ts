@@ -120,22 +120,37 @@ export function colourFormat(track: VideoTrack | undefined): string {
   return joined([named(PRIMARIES, track?.color_primaries), named(TRANSFERS, track?.color_transfer), named(MATRICES, track?.color_space), named(RANGES, track?.color_range)]);
 }
 
-/** "Dolby Vision Profile 7.6 · Level 6 · BL + EL + RPU"; without Dolby Vision, "HDR10+", "HDR10", "HLG" or "SDR". */
+/** "Dolby Vision Profile 7.6 · Level 6"; without Dolby Vision, "HDR10+", "HDR10", "HLG" or "SDR". */
 export function dynamicRange(track: VideoTrack | undefined): string {
   if (!track) return "";
   if (track.dv_profile) {
-    const layer = key(track.dv_enhancement_layer);
-    const el = track.dv_el_present && (layer === "fel" || layer === "mel" ? layer.toUpperCase() : "EL");
     return joined([
       `Dolby Vision Profile ${track.dv_profile}${track.dv_bl_compat_id ? `.${track.dv_bl_compat_id}` : ""}`,
       track.dv_level ? `Level ${track.dv_level}` : "",
-      [track.dv_bl_present && "BL", el, track.dv_rpu_present && "RPU"].filter(Boolean).join(" + "),
       track.hdr10_plus && "HDR10+"
     ]);
   }
   if (track.hdr10_plus) return "HDR10+";
   const transfer = key(track.color_transfer);
   return transfer === "smpte2084" ? "HDR10" : transfer === "arib-std-b67" ? "HLG" : transfer ? "SDR" : "";
+}
+
+/** What a Dolby Vision base layer is by itself, by its compatibility id: what a TV without Dolby Vision shows. */
+const BASE_LAYERS: Record<number, string> = { 1: "HDR10", 2: "SDR", 4: "HLG", 6: "HDR10" };
+
+/**
+ * What a Dolby Vision file is made of, in words: "Base picture (HDR10) + enhancement layer + dynamic
+ * metadata (RPU)". Full (FEL) and minimal (MEL) enhancement layers are told apart only where Silo does.
+ */
+export function dolbyVisionLayers(track: VideoTrack | undefined): string {
+  if (!track?.dv_profile) return "";
+  const base = BASE_LAYERS[track.dv_bl_compat_id ?? 0];
+  const kind = key(track.dv_enhancement_layer);
+  return [
+    track.dv_bl_present && `Base picture${base ? ` (${base})` : ""}`,
+    track.dv_el_present && (kind === "fel" ? "full enhancement layer (FEL)" : kind === "mel" ? "minimal enhancement layer (MEL)" : "enhancement layer"),
+    track.dv_rpu_present && "dynamic metadata (RPU)"
+  ].filter(Boolean).join(" + ");
 }
 
 /** "Dolby TrueHD + Dolby Atmos", "DTS-HD MA", "AAC LC": the profile says it all where it names the family. */

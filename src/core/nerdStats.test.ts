@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ArrivalRate, audioFormat, audioSamples, bitrateLabel, colourFormat, dynamicRange, fileSizeLabel, pictureSize, StallCounter, stallsLabel, videoFormat } from "./nerdStats";
+import { ArrivalRate, audioFormat, audioSamples, bitrateLabel, colourFormat, dolbyVisionLayers, dynamicRange, fileSizeLabel, pictureSize, StallCounter, stallsLabel, videoFormat } from "./nerdStats";
 
 describe("how fast the film arrives", () => {
   it("is the buffer's growth times the film's bitrate", () => {
@@ -60,11 +60,16 @@ describe("the file's exact formats", () => {
     expect(videoFormat(disc)).toBe("HEVC Main 10 · Level 5.1 · 10-bit 4:2:0");
     expect(pictureSize(disc.width, disc.height, disc.frame_rate)).toBe("3840 × 2160 · 23.976 fps");
     expect(colourFormat(disc)).toBe("BT.2020 · PQ (ST 2084) · BT.2020 NCL · Limited");
-    expect(dynamicRange(disc)).toBe("Dolby Vision Profile 7.6 · Level 6 · BL + EL + RPU");
-    expect(dynamicRange({ ...disc, dv_enhancement_layer: "FEL", hdr10_plus: true })).toBe("Dolby Vision Profile 7.6 · Level 6 · BL + FEL + RPU · HDR10+");
+    expect(dynamicRange(disc)).toBe("Dolby Vision Profile 7.6 · Level 6");
+    expect(dolbyVisionLayers(disc)).toBe("Base picture (HDR10) + enhancement layer + dynamic metadata (RPU)");
+    expect(dolbyVisionLayers({ ...disc, dv_enhancement_layer: "FEL" })).toBe("Base picture (HDR10) + full enhancement layer (FEL) + dynamic metadata (RPU)");
+    expect(dynamicRange({ ...disc, hdr10_plus: true })).toBe("Dolby Vision Profile 7.6 · Level 6 · HDR10+");
   });
   it("other ranges and codecs", () => {
-    expect(dynamicRange({ dv_profile: 5, dv_level: 6, dv_bl_compat_id: 0, dv_bl_present: true, dv_rpu_present: true })).toBe("Dolby Vision Profile 5 · Level 6 · BL + RPU");
+    const web = { dv_profile: 5, dv_level: 6, dv_bl_compat_id: 0, dv_bl_present: true, dv_rpu_present: true };
+    expect(dynamicRange(web)).toBe("Dolby Vision Profile 5 · Level 6");
+    expect(dolbyVisionLayers(web)).toBe("Base picture + dynamic metadata (RPU)");
+    expect(dolbyVisionLayers({ color_transfer: "smpte2084" })).toBe("");
     expect(dynamicRange({ color_transfer: "smpte2084" })).toBe("HDR10");
     expect(dynamicRange({ color_transfer: "smpte2084", hdr10_plus: true })).toBe("HDR10+");
     expect(dynamicRange({ color_transfer: "arib-std-b67" })).toBe("HLG");
