@@ -9,6 +9,7 @@ import { useReturnedToRow } from "../navigation/rowReturn";
 import { subscribePlaybackSettled } from "../core/watchState";
 import { checkSpeedBeforePlay } from "../core/bandwidthProbe";
 import { backdropUrl, getCatalogItem, getEpisodes, getRequestsFeatureStatus, getSeasonRequestState, getUnavailableEpisodes, getUnavailableEpisodesCapability, requestSeason, setSeriesRequestFollow, requestDescriptionTranslation, getSeasons, getShuffleCapability, getSimilarItems, imageUrl, isFavorite, isInWatchlist, mediaLogoUrl, setFavorite, setWatched, setWatchlist } from "../api/silo";
+import { showAppNotice } from "../core/appNotice";
 import { errorText } from "../api/errors";
 import { CastSection, FactsSection, TrailersSection, factsFor, useDetailExtras } from "../components/DetailSections";
 import { PlaybackOptionsDialog, PlaybackSummary, useWatchDetail } from "../components/PlaybackOptions";
@@ -875,7 +876,7 @@ function EpisodeCard({ session, episode, current, onFocus, onOpen, onSetWatched,
           <button type="button" data-tv-focusable="true" data-card-action="favorites" className="browse-panel-row" onClick={() => {
             const next = !menuFavorite;
             setMenuFavorite(next);
-            void setFavorite(session, episode.Id, next).catch(() => setMenuFavorite(!next));
+            void setFavorite(session, episode.Id, next).catch(cause => { setMenuFavorite(!next); showAppNotice(errorText(cause, "Couldn't change your favorites.")); });
             setMenuOpen(false);
             requestAnimationFrame(() => cardRef.current?.focus({ preventScroll: true }));
           }}>

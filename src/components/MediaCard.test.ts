@@ -1,0 +1,79 @@
+import { act, createElement } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { apiError } from "../api/errors";
+import { currentAppNotice } from "../core/appNotice";
+import type { Session, SiloItem } from "../types";
+
+const silo = vi.hoisted(() => ({ isFavorite: vi.fn(), setFavorite: vi.fn(), setNotInterested: vi.fn(), setWatched: vi.fn(), setWatchlist: vi.fn() }));
+vi.mock("../api/silo", () => silo);
+vi.mock("../api/playback", () => ({ invalidateWatchDetail: vi.fn(), prewarmPlayback: vi.fn() }));
+vi.mock("../core/bandwidthProbe", () => ({ checkSpeedBeforePlay: vi.fn() }));
+vi.mock("./ArtworkImage", () => ({ ArtworkImage: () => null, defaultArtworkKindForType: () => "Movie" }));
+vi.mock("./CardBadges", () => ({ CardBadges: () => null }));
+
+import { MediaCard } from "./MediaCard";
+import { RecommendationsContext } from "./RecommendationsContext";
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const session = { serverUrl: "https://silo.example.com", profileId: "p1" } as Session;
+const movie: SiloItem = { Id: "m1", Name: "A Film", Type: "Movie", UserData: { Played: false, InWatchlist: false } };
+let root: Root;
+let host: HTMLElement;
+
+beforeEach(() => {
+  vi.spyOn(console, "warn").mockImplementation(() => undefined);
+  for (const mock of Object.values(silo)) mock.mockReset().mockRejectedValue(apiError("/x", 503));
+  silo.isFavorite.mockResolvedValue(false);
+  host = document.body.appendChild(document.createElement("div"));
+  root = createRoot(host);
+});
+afterEach(async () => { await act(async () => root.unmount()); host.remove(); vi.restoreAllMocks(); });
+
+const show = (item: SiloItem, props: { variant?: "browse" } = {}) => act(async () => {
+  root.render(createElement(RecommendationsContext.Provider, { value: true },
+    createElement(MediaCard, { session, item, image: "", onOpen: () => undefined, ...props })));
+});
+const openMenu = () => act(async () => { host.querySelector("button")!.dispatchEvent(new CustomEvent("silo:open-card-menu", { bubbles: true })); });
+const row = (action: string) => document.querySelector<HTMLButtonElement>(`[data-card-action="${action}"]`)!;
+
+describe("a card menu change the server refuses (silo-android#1444)", () => {
+  it.each([
+    ["watched", "Couldn't change what's marked watched.", "Mark Watched"],
+    ["favorites", "Couldn't change your favorites.", "Add to Favorites"],
+    ["watchlist", "Couldn't change your watchlist.", "Add to Watchlist"],
+    ["not-interested", "Couldn't change your recommendations.", "Not Interested"]
+  ])("says so and leaves %s as it was", async (action, message, label) => {
+    await show(movie);
+    await openMenu();
+    await act(async () => row(action).click());
+    expect(currentAppNotice()?.text).toBe(`${message} The server is having trouble. Try again in a moment.`);
+    await openMenu();
+    expect(row(action).textContent).toBe(label);
+    expect(host.querySelector(".media-card-watched-check")).toBeNull();
+  });
+});
+
+describe("an episode card in a grid (silo-android#1354)", () => {
+  const episode: SiloItem = { Id: "e1", Name: "Chapter 8", Type: "Episode", SeriesName: "The Show", ParentIndexNumber: 1, IndexNumber: 8, ProductionYear: 2026 };
+
+  it("names the show and the episode, on screen and aloud", async () => {
+    await show(episode, { variant: "browse" });
+    expect(host.querySelector(".media-card-meta")!.textContent).toBe("The Show · S01E08");
+    expect(host.querySelector("button")!.getAttribute("aria-label")).toBe("Chapter 8, The Show, Season 1, Episode 8");
+  });
+
+  it("shows a date-labelled series' air date and a file's range", async () => {
+    await show({ ...episode, IndexNumberEnd: 9 }, { variant: "browse" });
+    expect(host.querySelector(".media-card-meta")!.textContent).toBe("The Show · S01E08–E09");
+    await show({ ...episode, EpisodeLabels: "air_date", AirDate: "2026-11-20" }, { variant: "browse" });
+    expect(host.querySelector(".media-card-meta")!.textContent).toContain("2026");
+    expect(host.querySelector(".media-card-meta")!.textContent).not.toContain("S01E08");
+  });
+
+  it("keeps the year without a series name", async () => {
+    await show({ ...episode, SeriesName: undefined }, { variant: "browse" });
+    expect(host.querySelector(".media-card-meta")!.textContent).toBe("2026");
+  });
+});

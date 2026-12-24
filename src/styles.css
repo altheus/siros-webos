@@ -4375,6 +4375,11 @@ body {
   }
 }
 
+/* An episode in a grid: the show's name gives way, its code stays. */
+.media-card-meta.media-card-episode { display: flex; }
+.media-card-episode > span { flex: none; white-space: pre; }
+.media-card-episode > span:first-child { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+
 .media-card.browse .media-card-title {
   min-height: 0;
   -webkit-line-clamp: 1;
