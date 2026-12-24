@@ -199,6 +199,35 @@ describe("a seek held with the controls hidden", () => {
     expect(video().currentTime).toBeGreaterThanOrEqual(0);
   });
 
+  /** What the play button does next: "Pause" while the film plays. */
+  const playButton = () => host.querySelector(".transport-button.primary")!.getAttribute("aria-label");
+  /** Holds Right for a second over a playing film, then presses `key`. */
+  async function pressWhileHeld(key: string) {
+    answers = playable;
+    await hidden();
+    await vi.waitFor(() => expect(video().getAttribute("src")).toContain("/file.mp4"), { timeout: 5000 });
+    expect(playButton()).toBe("Pause");
+    await press("keydown", "ArrowRight");
+    await wait(1000);
+    expect(scanning()).toBe(true);
+    video().currentTime = -1;
+    await press("keydown", key);
+    await press("keyup", key);
+  }
+
+  it("lands where it is on OK, without pausing or bringing the controls up", async () => {
+    await pressWhileHeld("Enter");
+    expect(scanning()).toBe(false);
+    expect(video().currentTime).toBeGreaterThanOrEqual(0);
+    expect(playButton()).toBe("Pause");
+    expect(controlsUp()).toBe(false);
+  });
+
+  it("doesn't keep a keyboard's Space from pausing", async () => {
+    await pressWhileHeld(" ");
+    expect(playButton()).toBe("Play");
+  });
+
   it("stays one short skip when the pointer moves during a tap", async () => {
     await hidden();
     await press("keydown", "ArrowRight");

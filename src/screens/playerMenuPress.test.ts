@@ -130,19 +130,6 @@ describe("OK with the controls hidden", () => {
     expect(play).toHaveBeenCalledTimes(1);
   });
 
-  it("ends a held seek without pausing or bringing them up", async () => {
-    vi.useFakeTimers();
-    await key("keydown", "ArrowRight");
-    await act(async () => { vi.advanceTimersByTime(2000); });
-    expect(host.querySelector(".player-chrome[data-timeline-only]")).not.toBeNull();
-    await ok("keydown");
-    await ok("keyup");
-    await act(async () => { vi.advanceTimersByTime(50); });
-    vi.useRealTimers();
-    expect(shown()).toBe(false);
-    expect(pause).not.toHaveBeenCalled();
-  });
-
   it("a keyboard's Space still pauses", async () => {
     await key("keydown", " ");
     await key("keyup", " ");
