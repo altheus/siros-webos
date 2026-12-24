@@ -44,6 +44,7 @@ The three settings (Direct Play and the two Force ones) are under **Settings →
 | Android TV's spacing on Home, library, Search and title pages: more room between pictures, and rows that run off the screen's edges | It is easier to look at from a sofa, and shows that a row carries on. |
 | A smaller top bar, set lower | Same reason. |
 | Title logos on Home | Hopper leaves them out on TVs to keep scrolling quick. Siros loads one only after you've stopped on a title. |
+| Larger profile pictures on Who's watching | The same size as in Silo's Android TV app. They were less than half as wide. |
 | Labels on posters follow the size, weight and border you chose in Silo | They were too large and could overlap. |
 | Movies and Series skip empty libraries, and a library without a recommendations page opens its titles | These showed an error, or the previous library's rows. |
 
