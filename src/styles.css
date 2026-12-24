@@ -2076,7 +2076,7 @@ textarea:hover:not(:focus) {
 .player-hud-card::-webkit-scrollbar, .player-hud-picker::-webkit-scrollbar { display: none; }
 .player-options[data-place="stats"] .player-hud-card { width: 1040px; padding: 40px 44px 36px; }
 .player-options[data-place="pictures"] .player-hud-card { left: 96px; width: auto; padding: 40px 44px 36px; }
-.player-options[data-place="stats"] .player-hud-readonly strong { white-space: normal; text-align: right; overflow-wrap: anywhere; }
+.player-options[data-place="stats"] .player-hud-readonly strong { white-space: normal; text-align: right; word-break: break-word; }
 /* Info is read, so it gets the top of the screen and the controls give way. */
 .player-options[data-place="info"] .player-hud-card { top: 60px; right: 0; bottom: auto; left: 0; width: 1120px; max-height: 960px; margin: 0 auto; padding: 40px 44px 36px; }
 .player-chrome[data-menu="info"] .player-scrim, .player-chrome[data-menu="info"] .player-overlay-block { opacity: 0; }
