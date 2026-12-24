@@ -60,6 +60,7 @@
      is worked out from it. The side margin is its 44 dp. */
   --nav-height: 120px;
   --page-inset: clamp(44px, 4.584vw, 88px);
+  --detail-inset: clamp(50px, 5.209vw, 100px);
   --font-weight-ui: 400;
   --font-weight-medium-ui: 500;
   --font-weight-bold-ui: 700;
@@ -2741,11 +2742,21 @@ html[data-poster-size="large"] .home-screen { --home-art: clamp(212px, 16.49vw, 
 
 /* Android TV's row (TvSkylineSectionFeed, TvMediaCard) at 2 px to its dp: small pictures well apart,
    large names on one line, and only the focused card's name at full white. */
-.home-rails .rail-track.wide-rail { grid-auto-columns: clamp(240px, 18.75vw, 360px); }
-html[data-poster-size="compact"] .home-rails .rail-track:not(.wide-rail) { grid-auto-columns: clamp(101px, 7.865vw, 151px); }
-html[data-poster-size="large"] .home-rails .rail-track:not(.wide-rail) { grid-auto-columns: clamp(141px, 10.99vw, 211px); }
-html[data-poster-size="compact"] .home-rails .rail-track.wide-rail { grid-auto-columns: clamp(207px, 16.146vw, 310px); }
-html[data-poster-size="large"] .home-rails .rail-track.wide-rail { grid-auto-columns: clamp(288px, 22.5vw, 432px); }
+.home-rails .rail-track.wide-rail,
+.details-related .rail-track.wide-rail,
+.series-related .rail-track.wide-rail { grid-auto-columns: clamp(240px, 18.75vw, 360px); }
+html[data-poster-size="compact"] .home-rails .rail-track:not(.wide-rail),
+html[data-poster-size="compact"] .details-related .rail-track:not(.wide-rail),
+html[data-poster-size="compact"] .series-related .rail-track:not(.wide-rail) { grid-auto-columns: clamp(101px, 7.865vw, 151px); }
+html[data-poster-size="large"] .home-rails .rail-track:not(.wide-rail),
+html[data-poster-size="large"] .details-related .rail-track:not(.wide-rail),
+html[data-poster-size="large"] .series-related .rail-track:not(.wide-rail) { grid-auto-columns: clamp(141px, 10.99vw, 211px); }
+html[data-poster-size="compact"] .home-rails .rail-track.wide-rail,
+html[data-poster-size="compact"] .details-related .rail-track.wide-rail,
+html[data-poster-size="compact"] .series-related .rail-track.wide-rail { grid-auto-columns: clamp(207px, 16.146vw, 310px); }
+html[data-poster-size="large"] .home-rails .rail-track.wide-rail,
+html[data-poster-size="large"] .details-related .rail-track.wide-rail,
+html[data-poster-size="large"] .series-related .rail-track.wide-rail { grid-auto-columns: clamp(288px, 22.5vw, 432px); }
 .home-rails .media-card-title,
 .home-rails .media-card.landscape .media-card-title {
   min-height: 1.989rem;
@@ -4250,7 +4261,7 @@ body {
 
 .details-content {
   width: min(980px, 62vw);
-  padding: clamp(112px, 13vh, 156px) clamp(58px, 6vw, 112px) 86px;
+  padding: clamp(112px, 13vh, 156px) var(--detail-inset) 86px;
 }
 
 .details-content h1 {
@@ -4293,7 +4304,7 @@ body {
 
 .series-copy {
   width: min(820px, 62vw);
-  padding: clamp(112px, 13vh, 156px) clamp(58px, 6vw, 112px) 48px;
+  padding: clamp(112px, 13vh, 156px) var(--detail-inset) 48px;
 }
 
 .series-copy h1 {
@@ -4651,7 +4662,7 @@ body {
 .details-related {
   position: relative;
   z-index: 2;
-  padding: 0 clamp(58px, 6vw, 112px) 70px;
+  padding: 0 var(--detail-inset) 70px;
 }
 
 .details-more-scrim {
@@ -6065,7 +6076,7 @@ html[data-poster-size="large"] .wide-rail .media-card:focus { transform: scale(1
 .series-copy { width: min(1184px, 76vw); }
 .series-screen .details-facts {
   /* Wider than the text below it: an episode's facts with two ratings and the time left don't fit there. */
-  width: min(85rem, calc(100vw - 2 * clamp(58px, 6vw, 112px)));
+  width: min(85rem, calc(100vw - 2 * var(--detail-inset)));
   min-height: 1.5em;
   overflow: hidden;
 }
@@ -6514,12 +6525,12 @@ html[data-poster-size="large"] .wide-rail .media-card:focus { transform: scale(1
 
 /* Watch Party picker (#329): Android TV's TvWatchPartyPicker. The strip, then shelves that slide. */
 .party-picker { overflow-y: auto; background: var(--background); }
-.party-picker-strip { display: flex; align-items: center; gap: 16px; padding: 44px clamp(58px, 6vw, 112px) 8px; }
+.party-picker-strip { display: flex; align-items: center; gap: 16px; padding: 44px var(--detail-inset) 8px; }
 .party-picker-strip .tv-button { margin-top: 0; }
 .party-picker-name { font-size: 1.75rem; font-weight: calc(650 + var(--font-weight-boost)); }
 .party-picker-search { width: 420px; height: 52px; margin: 0; padding: 0 20px; border: 1px solid rgba(255,255,255,.18); border-radius: 999px; background: rgba(255,255,255,.08); color: var(--foreground); font-size: 1.25rem; }
 .party-picker-search:focus { outline: none; border-color: rgba(255,255,255,.7); background: rgba(255,255,255,.14); transform: none; }
-.party-picker-shelves { position: relative; padding: 8px clamp(58px, 6vw, 112px) 70px; }
+.party-picker-shelves { position: relative; padding: 8px var(--detail-inset) 70px; }
 .party-picker-status { padding: 24px 0; }
 .party-picker-empty { padding: 40px 0; }
 .party-picker-empty h2 { margin: 0 0 10px; font-size: 1.75rem; font-weight: calc(600 + var(--font-weight-boost)); }
@@ -6773,3 +6784,189 @@ html[data-reduce-motion="true"] body > :not(#boot-splash) .loading-spinner,
 html[data-reduce-motion="true"] body > :not(#boot-splash) .details-translate-spinner,
 html[data-reduce-motion="true"] body > :not(#boot-splash) .player-loading svg,
 html[data-reduce-motion="true"] body > :not(#boot-splash) .player-start-spinner { animation-duration: .9s !important; }
+
+/* Android TV's grids, search and title pages at 2 px to its dp and 1.72 px to its sp.
+   Grids (TvBrowseScreen): six across, 20 dp between and 30 dp below, with Home's card names. */
+.library-grid,
+.collection-grid,
+.collection-section-grid { gap: 60px 40px; }
+.library-grid { margin-top: 20px; }
+.collection-grid { margin-top: 28px; }
+/* Pages start 94 dp down, and the library's controls 108 dp. */
+.content-screen.search-screen,
+.content-screen.collection-screen,
+.content-screen.personal-screen,
+.content-screen.history-screen,
+.content-screen.calendar-screen,
+.content-screen.requests-screen,
+.content-screen.section-browse-screen { padding-top: 68px; }
+.library-results { padding-top: 68px; }
+.library-results .library-grid { margin-top: 39px; }
+@media (min-width: 1351px) {
+  html[data-poster-size="compact"] .library-grid,
+  html[data-poster-size="compact"] .collection-grid,
+  html[data-poster-size="compact"] .collection-section-grid { grid-template-columns: repeat(7, minmax(0, 1fr)); }
+  html[data-poster-size="large"] .library-grid,
+  html[data-poster-size="large"] .collection-grid,
+  html[data-poster-size="large"] .collection-section-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+}
+@media (max-width: 1699px) {
+  .library-grid,
+  .collection-grid,
+  .collection-section-grid { gap: 40px 26px; }
+}
+.collection-section-grid { padding: 8px 0 0; }
+.library-grid .media-card-title,
+.library-grid .media-card.landscape .media-card-title,
+.details-related .media-card-title,
+.details-related .media-card.landscape .media-card-title,
+.series-related .media-card-title,
+.series-related .media-card.landscape .media-card-title,
+.collection-card strong {
+  min-height: 1.989rem;
+  margin-top: 22px;
+  overflow: hidden;
+  color: rgba(255,255,255,.78);
+  font-size: 1.666rem;
+  line-height: 1.989rem;
+  -webkit-line-clamp: 1;
+  word-break: break-all;
+}
+.collection-card strong { white-space: nowrap; text-overflow: ellipsis; word-break: normal; }
+.library-grid .media-card-meta,
+.details-related .media-card-meta,
+.series-related .media-card-meta,
+.collection-card small {
+  min-height: 1.935rem;
+  margin-top: 0;
+  color: rgba(255,255,255,.7);
+  font-size: 1.505rem;
+  line-height: 1.935rem;
+}
+.library-grid .media-card:focus .media-card-title,
+.details-related .media-card:focus .media-card-title,
+.series-related .media-card:focus .media-card-title,
+.collection-card:focus strong { color: #fff; }
+html[data-high-contrast="true"] .library-grid .media-card-title,
+html[data-high-contrast="true"] .library-grid .media-card-meta,
+html[data-high-contrast="true"] .details-related .media-card-title,
+html[data-high-contrast="true"] .details-related .media-card-meta,
+html[data-high-contrast="true"] .series-related .media-card-title,
+html[data-high-contrast="true"] .series-related .media-card-meta,
+html[data-high-contrast="true"] .collection-card strong,
+html[data-high-contrast="true"] .collection-card small { color: var(--foreground); }
+
+/* The library: its cards start where the menu does (the results keep 16 px for the focused card). */
+.library-screen { padding: 12px 56px 20px calc(var(--page-inset) - 16px); }
+.library-screen:not(.has-alpha-rail) { padding-right: calc(var(--page-inset) - 16px); }
+.browse-toolbar,
+.personal-toolbar { gap: 16px; }
+.browse-dropdown-trigger,
+.browse-shuffle { min-height: 59px; padding: 0 28px; font-size: 1.505rem; }
+
+/* Search (TvSearchScreen): the field comes first, with no heading over it, and the grid is tighter. */
+.search-intro {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+}
+.search-field { width: min(1040px, 86vw); min-height: 104px; padding: 0 32px; border-radius: 28px; }
+.search-input { font-size: 1.72rem; }
+/* The field around it shows the focus. */
+.search-field .search-input:focus { box-shadow: none !important; }
+.search-clear { font-size: 1.505rem; }
+.search-hint { font-size: 1.505rem; }
+.search-results-heading { margin: 40px 0 0; font-size: 1.935rem; line-height: 2.365rem; }
+.search-results-heading span { font-size: 1.505rem; }
+.search-recent { width: min(1040px, 86vw); }
+.search-recent ul { margin-top: 20px; }
+.search-recent li { gap: 16px; margin-bottom: 12px; }
+.search-recent button { min-height: 63px; padding: 0 32px; font-size: 1.505rem; }
+.content-screen.search-screen { padding-top: 44px; }
+.search-screen .library-grid { gap: 40px 28px; }
+
+/* Title pages (TvDetailHero): 50 dp in, the picture part 690 px tall, then sections 32 dp apart. */
+.details-content:not(.audiobook-detail-content) {
+  width: min(1280px, 76vw);
+  min-height: calc(63.889vh + 64px);
+  padding: 116px var(--detail-inset) 64px;
+}
+.series-copy { width: min(1280px, 76vw); padding: 116px var(--detail-inset) 20px; }
+.details-content:not(.audiobook-detail-content) h1,
+.series-copy h1 { margin: 0; font-size: clamp(2.8rem, 3.76vw, 4.515rem); line-height: 1.096; }
+.details-logo { width: auto; height: 160px; max-width: 650px; max-height: none; margin: 0; }
+.series-copy .details-logo { height: 128px; }
+.details-facts { margin: 14px 0 0; gap: 12px; font-size: 1.505rem; line-height: 1.72rem; }
+.details-content:not(.audiobook-detail-content) .details-tokens { margin-top: 14px; font-size: 1.505rem; line-height: 1.72rem; }
+.overview-button { max-width: 1104px; margin: 8px -12px; }
+.details-overview:not(.audiobook-detail-overview),
+.series-overview { color: rgba(255,255,255,.92); font-size: 1.398rem; line-height: 1.881rem; }
+.series-overview-slot { height: calc(1.881rem * 3 + 28px); }
+.details-credit { color: rgba(255,255,255,.62); font-size: 1.29rem; font-weight: calc(500 + var(--font-weight-boost)); line-height: 1.505rem; }
+.details-content .playback-summary { margin-top: 20px; }
+.series-copy .playback-summary { margin-top: 10px; }
+.details-actions { gap: 18px; margin-top: 24px; }
+.details-content .playback-summary + .details-actions { margin-top: 20px; }
+.series-copy .playback-summary + .details-actions { margin-top: 12px; }
+.details-actions .tv-button { font-size: 1.505rem; }
+
+.details-related { padding: 0 var(--detail-inset) 76px; }
+.series-body { margin-top: 0; padding: 0 var(--detail-inset) 76px; }
+.series-related { padding-top: 40px; }
+.detail-section { padding: 0 0 64px; }
+.detail-section h2,
+.details-related .media-rail h2,
+.series-related .media-rail h2 { margin: 0; font-size: 2.2575rem; line-height: 2.58rem; }
+
+/* Every row on a title page runs off both edges of the screen, as Home's do. */
+.season-tabs,
+.series-body .episode-rail,
+.detail-cast-track,
+.detail-trailer-track,
+.details-related .rail-track,
+.series-related .rail-track {
+  margin-right: calc(var(--detail-inset) * -1);
+  margin-left: calc(var(--detail-inset) * -1);
+  padding-right: var(--detail-inset);
+  padding-left: var(--detail-inset);
+}
+.season-tabs { gap: 14px; padding-top: 10px; padding-bottom: 6px; }
+.season-tab { min-height: 52px; padding: 0 24px; font-size: 1.505rem; }
+.episode-rail { gap: 40px; }
+.series-body .episode-rail { margin-top: 0; padding-top: 20px; padding-bottom: 24px; }
+.series-body .episode-rail::after { content: none; }
+.episode-tile-wrap { flex-basis: clamp(220px, 18.75vw, 360px); }
+.episode-tile-art { border-radius: 16px; }
+.episode-tile strong { padding: 14px 0 0; line-height: 1.505rem; }
+.episode-tile small { padding: 6px 0 0; line-height: 1.4rem; }
+.detail-cast-track { gap: 44px; padding-top: 28px; padding-bottom: 26px; margin-bottom: -26px; }
+.detail-cast-card { width: 200px; }
+/* A name on two lines must not push its picture up. */
+.detail-cast-track[data-slide] > .rail-strip { align-items: flex-start; }
+.detail-cast-photo { width: 200px; height: 200px; margin-bottom: 16px; font-size: 3.4rem; }
+.detail-cast-card strong,
+.detail-cast-card small,
+.detail-trailer-card strong { font-size: 1.505rem; line-height: 1.935rem; }
+.detail-cast-card strong { display: -webkit-box; white-space: normal; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.detail-trailer-track { gap: 48px; margin-top: -12px; margin-bottom: -26px; padding-top: 26px; padding-bottom: 26px; }
+.detail-trailer-card { width: clamp(300px, 24.48vw, 470px); }
+.detail-trailer-art { margin-bottom: 14px; border-radius: 18px; }
+.detail-facts-table { gap: 0; max-width: 1440px; margin: 6px -20px 0; padding: 0 20px; }
+.detail-facts-row { grid-template-columns: 280px 1fr; gap: 64px; padding: 22px 0; font-size: 1.505rem; line-height: 1.935rem; }
+.detail-facts-row + .detail-facts-row { border-top: 2px solid rgba(255,255,255,.08); }
+
+.details-related .media-rail,
+.series-related .media-rail { margin: 0 0 64px; }
+.details-related .rail-track,
+.series-related .rail-track {
+  margin-top: -16px;
+  margin-bottom: -40px;
+  padding-top: 56px;
+  padding-bottom: 40px;
+  gap: clamp(26px, 2.084vw, 40px);
+}
+.details-related .rail-track:not(.wide-rail),
+.series-related .rail-track:not(.wide-rail) { grid-auto-columns: clamp(117px, 9.167vw, 176px); }

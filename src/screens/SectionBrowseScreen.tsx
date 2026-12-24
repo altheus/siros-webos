@@ -153,7 +153,7 @@ export function SectionBrowseScreen({ session, args, onOpen }: {
 
   if (unavailable) {
     return (
-      <main className="content-screen">
+      <main className="content-screen section-browse-screen">
         <div className="screen-title">
           <h1>{args.title}</h1>
         </div>
@@ -165,7 +165,7 @@ export function SectionBrowseScreen({ session, args, onOpen }: {
   if (loading && !items.length && !error) return <LoadingState label="Loading" />;
   if (error && !items.length) {
     return (
-      <main className="content-screen">
+      <main className="content-screen section-browse-screen">
         <div className="screen-title">
           <h1>{args.title}</h1>
         </div>
@@ -175,7 +175,7 @@ export function SectionBrowseScreen({ session, args, onOpen }: {
   }
 
   return (
-    <main className="content-screen">
+    <main className="content-screen section-browse-screen">
       <div className="screen-title">
         <h1>{args.title}</h1>
       </div>
