@@ -14,17 +14,19 @@ const MAX_PEOPLE = 30;
  * person's page would end playback. Nobody is said to be in the scene: Silo doesn't know who is.
  */
 export function CastRow({ session, item, seriesId }: { session: Session; item: SiloItem; seriesId?: string }) {
-  const [cast, setCast] = useState<DetailPerson[]>([]);
+  const [cast, setCast] = useState<DetailPerson[] | null>(null);
   useEffect(() => {
     let alive = true;
-    // Without an answer Info simply has no cast; the next time it opens asks again.
-    loadPlayerTitle(session, item, seriesId).then(title => { if (alive) setCast(title.cast.slice(0, MAX_PEOPLE)); }).catch(() => undefined);
+    // Without an answer Info shows no cast; the next time it opens asks again.
+    loadPlayerTitle(session, item, seriesId).then(title => { if (alive) setCast(title.cast.slice(0, MAX_PEOPLE)); }).catch(() => { if (alive) setCast([]); });
     return () => { alive = false; };
   }, [session, item, seriesId]);
-  if (!cast.length) return null;
+  // The row keeps its place, empty, while it is read and when there is no cast or the read failed:
+  // Info sits on the bottom of the screen, so the text above would drop when the space went.
+  if (!cast?.length) return <div className="player-cast" />;
   return (
     <div className="player-cast">
-      <div className="player-hud-eyebrow">Cast</div>
+      <div className="player-info-heading">Cast</div>
       <div className="detail-cast-track player-cast-track" data-slide="true"><div className="rail-strip">
         {cast.map((person, index) => (
           <div key={`${person.name}-${index}`} className="detail-cast-card" tabIndex={-1} data-tv-focusable="true" role="group" aria-label={person.role ? `${person.name} as ${person.role}` : person.name}>
@@ -60,10 +62,8 @@ export function moveInCast(key: string, repeat: boolean): boolean {
   if (at >= 0 && (key === "ArrowLeft" || key === "ArrowRight")) focus(cards[at + (key === "ArrowRight" ? 1 : -1)]);
   else if (at < 0 && key === "ArrowDown" && !repeat) {
     focus(cards.find(card => card.dataset.last) ?? cards[0]);
-    pane.scrollTop = pane.scrollHeight;
   } else if (key === "ArrowUp" && !repeat) {
     pane.focus({ preventScroll: true });
-    pane.scrollTop = 0;
   }
   return true;
 }

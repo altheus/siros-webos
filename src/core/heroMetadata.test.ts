@@ -48,17 +48,22 @@ describe("formats", () => {
 });
 
 describe("titleFacts", () => {
-  it("orders a movie as year, runtime, ratings, then Movie and two genres", () => {
+  it("orders a movie as year, runtime, ratings, then two genres as one token", () => {
     const facts = titleFacts(item({ ProductionYear: 2012, RuntimeMinutes: 109, ImdbRating: 7.2, Genres: ["Action", "Comedy", "Crime"] }));
     expect(facts.facts).toEqual(["2012", "1h 49m"]);
     expect(facts.ratings.map(rating => rating.name)).toEqual(["IMDb"]);
-    expect(facts.sources).toEqual(["Movie", "Action", "Comedy"]);
+    expect(facts.sources).toEqual(["Action, Comedy"]);
   });
 
-  it("gives a series its season count and TV Show", () => {
+  it("names the type only where asked, for a title the viewer hasn't opened", () => {
+    expect(titleFacts(item({ Genres: ["Action"] }), undefined, true).sources).toEqual(["Movie", "Action"]);
+    expect(titleFacts(item({ Type: "Series", Genres: ["Drama"] }), undefined, true).sources).toEqual(["TV Show", "Drama"]);
+  });
+
+  it("gives a series its season count and no type", () => {
     const facts = titleFacts(item({ Type: "Series", ProductionYear: 2019, RuntimeMinutes: 50, Genres: ["Drama"] }), 3);
     expect(facts.facts).toEqual(["2019", "3 Seasons"]);
-    expect(facts.sources).toEqual(["TV Show", "Drama"]);
+    expect(facts.sources).toEqual(["Drama"]);
   });
 
   it("gives an episode its air date, season and episode, and one genre", () => {
@@ -72,8 +77,13 @@ describe("titleFacts", () => {
 describe("seriesEpisodeFacts", () => {
   const ratings = [{ source: "imdb", name: "IMDb", display: "8.0" }];
 
-  it("shows the episode's date and runtime, the show's ratings, then season and episode", () => {
-    const facts = seriesEpisodeFacts(item({ Type: "Episode", AirDate: "2026-07-08", RuntimeMinutes: 52, ParentIndexNumber: 0, IndexNumber: 3 }), ratings);
+  it("shows the episode's own ratings, and none for an episode without (#512)", () => {
+    expect(seriesEpisodeFacts(item({ Type: "Episode", Ratings: ratings })).ratings).toEqual(ratings);
+    expect(seriesEpisodeFacts(item({ Type: "Episode" })).ratings).toEqual([]);
+  });
+
+  it("shows the episode's date and runtime, its ratings, then season and episode", () => {
+    const facts = seriesEpisodeFacts(item({ Type: "Episode", AirDate: "2026-07-08", RuntimeMinutes: 52, ParentIndexNumber: 0, IndexNumber: 3, Ratings: ratings }));
     expect(facts.facts).toHaveLength(2);
     expect(facts.ratings).toBe(ratings);
     expect(facts.sources).toEqual(["Specials", "Episode 3"]);
@@ -81,18 +91,18 @@ describe("seriesEpisodeFacts", () => {
   });
 
   it("leaves out the number of a date-labelled episode", () => {
-    const facts = seriesEpisodeFacts(item({ Type: "Episode", AirDate: "2026-07-08", EpisodeLabels: "air_date", ParentIndexNumber: 2026, IndexNumber: 296 }), []);
+    const facts = seriesEpisodeFacts(item({ Type: "Episode", AirDate: "2026-07-08", EpisodeLabels: "air_date", ParentIndexNumber: 2026, IndexNumber: 296 }));
     expect(facts.sources).toEqual(["Season 2026"]);
   });
 
   it("leaves out the range of a date-labelled multi-episode file", () => {
-    const facts = seriesEpisodeFacts(item({ Type: "Episode", AirDate: "2026-07-08", EpisodeLabels: "air_date", ParentIndexNumber: 2026, IndexNumber: 4, IndexNumberEnd: 5, SpannedEpisodes: [{ Id: "2", IndexNumber: 5, Name: "" }] }), []);
+    const facts = seriesEpisodeFacts(item({ Type: "Episode", AirDate: "2026-07-08", EpisodeLabels: "air_date", ParentIndexNumber: 2026, IndexNumber: 4, IndexNumberEnd: 5, SpannedEpisodes: [{ Id: "2", IndexNumber: 5, Name: "" }] }));
     expect(facts.sources).toEqual(["Season 2026"]);
     expect(facts.facts).toContain("2 episodes");
   });
 
   it("names a multi-episode file's range and count", () => {
-    const facts = seriesEpisodeFacts(item({ Type: "Episode", ParentIndexNumber: 1, IndexNumber: 4, IndexNumberEnd: 5, SpannedEpisodes: [{ Id: "2", IndexNumber: 5, Name: "" }] }), []);
+    const facts = seriesEpisodeFacts(item({ Type: "Episode", ParentIndexNumber: 1, IndexNumber: 4, IndexNumberEnd: 5, SpannedEpisodes: [{ Id: "2", IndexNumber: 5, Name: "" }] }));
     expect(facts.facts).toEqual(["2 episodes"]);
     expect(facts.sources).toEqual(["Season 1", "Episodes 4–5"]);
   });

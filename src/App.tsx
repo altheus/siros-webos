@@ -13,6 +13,7 @@ import { advanceShuffle, createShuffle, deleteShuffle, getCatalogItem, getEpisod
 import { logoutSession } from "./api/deviceLogin";
 import { serverRegistry } from "./core/serverRegistry";
 import { afterNoRecommendations } from "./core/libraryTab";
+import { savedProfileAvatar } from "./core/profileAvatars";
 import { ACCENT_CHANGED_EVENT, applyAccent, cachedAccent, profileAccentChoice, rememberAccent, resolveAccent } from "./core/accent";
 import { NAVIGATION_KEY, forgetAccountData } from "./core/accountData";
 import { outdateHomeRails, resumeHomeRails } from "./core/homeRailsCache";
@@ -44,7 +45,7 @@ import { RowReturn } from "./navigation/rowReturn";
 import { CardPlayStarting } from "./components/CardPlayStarting";
 import { firstEpisodeOfSeason, nextEpisodeAfter } from "./core/episodeNavigation";
 import { publishRailsChanged } from "./core/watchState";
-import { leftForOnDeck, onDeckStart } from "./core/onDeckPick";
+import { leftForOnDeck, onDeckReturn, onDeckStart } from "./core/onDeckPick";
 import { loadCardOverlays } from "./core/cardOverlayStore";
 import { connectEventsSocket } from "./api/events";
 import { configureRemoteControl, startRemoteControl, type BorrowedPlayback } from "./control/hub";
@@ -93,6 +94,7 @@ const WatchPartyScreen = lazyScreen(() => import("./screens/WatchPartyScreen"), 
 import type { PartyWatch } from "./screens/WatchPartyScreen";
 import type { PartyPlayback } from "./screens/playerWatchParty";
 import { applyTextAppearance } from "./core/textAppearance";
+import { SleepCarryScope } from "./core/sleepCarry";
 const PickForUsScreen = lazyScreen(() => import("./screens/PickForUsScreen"), "PickForUsScreen");
 const LibraryScreen = lazyScreen(() => import("./screens/LibraryScreen"), "LibraryScreen");
 const SectionBrowseScreen = lazyScreen(() => import("./screens/SectionBrowseScreen"), "SectionBrowseScreen");
@@ -1335,7 +1337,7 @@ export default function App() {
       ...session,
       profileId: profile.id,
       profileToken,
-      profileAvatar: profile.avatarUrl ?? profile.avatarEmoji,
+      profileAvatar: savedProfileAvatar(profile.avatarEmoji, profile.avatarUrl),
       profileMetadataLoaded: true,
       profileIsChild: profile.isChild,
       username: profile.name
@@ -1475,64 +1477,67 @@ export default function App() {
     };
     return (
       <>
-      <PlayerScreen
-        key={`${route.item.Id}:${route.remoteLaunch ?? 0}:${route.party?.revision ?? ""}`}
-        session={borrowed?.session ?? session}
-        item={route.item}
-        startPosition={route.startPosition}
-        resumeSaved={route.resumeSaved}
-        choices={route.choices}
-        party={route.party}
-        onPartySelection={room => {
-          // The room moved to another title or file: play it, or back to the lobby if it can't be read.
-          const back = route.back ?? { name: "main" as const };
-          if (!room.selectedContentId) { setRoute(back); return; }
-          getCatalogItem(session, room.selectedContentId, room.selectedLibraryId)
-            .then(item => openPartyPlayer({ item, room }, back))
-            .catch(() => setRoute(back));
-        }}
-        resolveNextEpisode={route.party ? undefined : () => resolveNextEpisode(route.item, borrowed?.session ?? session)}
-        autoAdvanceCount={route.autoAdvanceCount ?? 0}
-        shuffle={route.shuffleId ? { id: route.shuffleId, scopeLabel: route.shuffleScope, next: route.shuffleNext } : undefined}
-        onShuffleAdvance={(autoAdvanceCount) => {
-          publishWatchState(applyWatchedState(route.item, true));
-          void advanceShuffleRoute(route.shuffleId!, route.item, autoAdvanceCount);
-        }}
-        onPlayNext={(next, autoAdvanceCount) => {
-          if (route.shuffleId && session) void deleteShuffle(session, route.shuffleId).catch(() => undefined);
-          publishOwn(applyWatchedState(route.item, true));
-          const parentSeries = route.returnTo?.series ?? { Id: route.item.SeriesId ?? "", Name: route.item.SeriesName ?? "Series", Type: "Series" };
-          setRoute({ name: "player", item: next, startPosition: 0, autoAdvanceCount, returnTo: { ...route.returnTo, series: parentSeries, selectedEpisode: next }, back: route.back, borrowed });
-        }}
-        onPlayOnDeck={(pick, position, ended, exit) => {
-          if (route.shuffleId && session) void deleteShuffle(session, route.shuffleId).catch(() => undefined);
-          publishOwn(leftForOnDeck(route.item, position, ended));
-          settleAfterPlayer(route, exit.stopped);
-          setRoute({ name: "player", ...onDeckStart(pick), borrowed });
-        }}
-        onOpenTitle={(pick, position, ended, exit) => {
-          // A similar title after a film (#446), as from More Like This on that film's page: Back returns there.
-          const shown = leftForOnDeck(route.item, position, ended);
-          publishOwn(shown);
-          settleAfterPlayer(route, exit.stopped);
-          // Played from the film's own page: that page is the one to chain from, not a second copy of it.
-          const own = route.back?.name === "details" && route.back.item.Id === shown.Id ? route.back : undefined;
-          openSimilar(own ? { ...own, item: shown } : { name: "details", item: shown, back: route.back }, pick);
-        }}
-        onBack={(position, exit) => {
-          const shown = applyResumeState(route.item, position);
-          publishOwn(shown);
-          settleAfterPlayer(route, exit.stopped);
-          leavePlayer(route, shown, exit.landOn);
-          if (exit.notice) showAppNotice(exit.notice);
-        }}
-        onEnded={route.shuffleId ? () => void advanceShuffleRoute(route.shuffleId!, route.item) : (exit) => {
-          const shown = applyWatchedState(route.item, true);
-          publishOwn(shown);
-          settleAfterPlayer(route, exit.stopped);
-          leavePlayer(route, shown);
-        }}
-      />
+      {/* The sleep timer lasts as long as the player does, for one profile (#534). */}
+      <SleepCarryScope key={[(borrowed?.session ?? session).serverUrl, (borrowed?.session ?? session).userId, (borrowed?.session ?? session).profileId].join(" ")} launch={route.remoteLaunch}>
+        <PlayerScreen
+          key={`${route.item.Id}:${route.remoteLaunch ?? 0}:${route.party?.revision ?? ""}`}
+          session={borrowed?.session ?? session}
+          item={route.item}
+          startPosition={route.startPosition}
+          resumeSaved={route.resumeSaved}
+          choices={route.choices}
+          party={route.party}
+          onPartySelection={room => {
+            // The room moved to another title or file: play it, or back to the lobby if it can't be read.
+            const back = route.back ?? { name: "main" as const };
+            if (!room.selectedContentId) { setRoute(back); return; }
+            getCatalogItem(session, room.selectedContentId, room.selectedLibraryId)
+              .then(item => openPartyPlayer({ item, room }, back))
+              .catch(() => setRoute(back));
+          }}
+          resolveNextEpisode={route.party ? undefined : () => resolveNextEpisode(route.item, borrowed?.session ?? session)}
+          autoAdvanceCount={route.autoAdvanceCount ?? 0}
+          shuffle={route.shuffleId ? { id: route.shuffleId, scopeLabel: route.shuffleScope, next: route.shuffleNext } : undefined}
+          onShuffleAdvance={(autoAdvanceCount) => {
+            publishWatchState(applyWatchedState(route.item, true));
+            void advanceShuffleRoute(route.shuffleId!, route.item, autoAdvanceCount);
+          }}
+          onPlayNext={(next, autoAdvanceCount) => {
+            if (route.shuffleId && session) void deleteShuffle(session, route.shuffleId).catch(() => undefined);
+            publishOwn(applyWatchedState(route.item, true));
+            const parentSeries = route.returnTo?.series ?? { Id: route.item.SeriesId ?? "", Name: route.item.SeriesName ?? "Series", Type: "Series" };
+            setRoute({ name: "player", item: next, startPosition: 0, autoAdvanceCount, returnTo: { ...route.returnTo, series: parentSeries, selectedEpisode: next }, back: route.back, borrowed });
+          }}
+          onPlayOnDeck={(pick, position, ended, exit) => {
+            if (route.shuffleId && session) void deleteShuffle(session, route.shuffleId).catch(() => undefined);
+            publishOwn(leftForOnDeck(route.item, position, ended));
+            settleAfterPlayer(route, exit.stopped);
+            setRoute({ name: "player", ...onDeckStart(pick), ...onDeckReturn(route, pick), borrowed });
+          }}
+          onOpenTitle={(pick, position, ended, exit) => {
+            // A similar title after a film (#446), as from More Like This on that film's page: Back returns there.
+            const shown = leftForOnDeck(route.item, position, ended);
+            publishOwn(shown);
+            settleAfterPlayer(route, exit.stopped);
+            // Played from the film's own page: that page is the one to chain from, not a second copy of it.
+            const own = route.back?.name === "details" && route.back.item.Id === shown.Id ? route.back : undefined;
+            openSimilar(own ? { ...own, item: shown } : { name: "details", item: shown, back: route.back }, pick);
+          }}
+          onBack={(position, exit) => {
+            const shown = applyResumeState(route.item, position);
+            publishOwn(shown);
+            settleAfterPlayer(route, exit.stopped);
+            leavePlayer(route, shown, exit.landOn);
+            if (exit.notice) showAppNotice(exit.notice);
+          }}
+          onEnded={route.shuffleId ? () => void advanceShuffleRoute(route.shuffleId!, route.item) : (exit) => {
+            const shown = applyWatchedState(route.item, true);
+            publishOwn(shown);
+            settleAfterPlayer(route, exit.stopped);
+            leavePlayer(route, shown);
+          }}
+        />
+      </SleepCarryScope>
       <PhoneApproval />
       </>
     );

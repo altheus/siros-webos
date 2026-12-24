@@ -7,8 +7,9 @@ describe("a subtitle's name in the player's menu", () => {
     expect(subtitleName({ language: "aze", codec: "subrip" })).toBe("Azerbaijani");
     expect(subtitleName({ language: "xx", codec: "subrip" })).toBe("XX");
   });
-  it("is the track's own label where that says more about the language", () => {
-    expect(subtitleName({ language: "zho", label: "Chinese (Simplified)", codec: "subrip" })).toBe("Chinese (Simplified)");
+  it("is the track's own title only where the file gives no language", () => {
+    expect(subtitleName({ language: "zho", label: "Chinese (Simplified)", codec: "subrip" })).toBe("Chinese");
+    expect(subtitleName({ language: "zh-Hans", codec: "subrip" })).toBe("Chinese (Simplified)");
     expect(subtitleName({ language: "eng", label: "Director's commentary", codec: "subrip" })).toBe("English");
     expect(subtitleName({ label: "Signs", codec: "ass" })).toBe("Signs");
     expect(subtitleName({ label: "HDMV PGS subtitle", codec: "hdmv_pgs_subtitle" })).toBe("Unknown language");

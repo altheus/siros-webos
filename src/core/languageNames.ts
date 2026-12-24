@@ -31,17 +31,43 @@ export const languageOptions: Array<{ code: string; name: string }> = Object.ent
   .map(([code, name]) => ({ code, name }))
   .sort((a, b) => a.name.localeCompare(b.name));
 
+/** Regions and scripts Silo's language tags carry. `Intl.DisplayNames` needs Chrome 81, newer than webOS 6. */
+const REGIONS: Record<string, string> = {
+  "419": "Latin America", ar: "Argentina", at: "Austria", au: "Australia", be: "Belgium", br: "Brazil", ca: "Canada",
+  ch: "Switzerland", cl: "Chile", cn: "China", co: "Colombia", de: "Germany", es: "Spain", fr: "France", gb: "United Kingdom",
+  hk: "Hong Kong", ie: "Ireland", in: "India", it: "Italy", mx: "Mexico", nl: "Netherlands", nz: "New Zealand", pe: "Peru",
+  pt: "Portugal", tw: "Taiwan", us: "United States", za: "South Africa", hans: "Simplified", hant: "Traditional"
+};
+
+/** "pt-BR" or "zh_Hant" as its language and what follows it, lower case. */
+function tagParts(code?: string | null) {
+  const [primary, ...rest] = (code?.trim().toLowerCase() ?? "").split(/[-_]/);
+  return { primary, rest };
+}
+
+/** The two-letter language of a code or tag, without its region; null for one not in the list. */
+export function languageBase(code?: string | null): string | null {
+  const { primary } = tagParts(code);
+  if (primary in TWO_LETTER) return primary;
+  const name = THREE_LETTER[primary];
+  return name ? Object.entries(TWO_LETTER).find(([, value]) => value === name)?.[0] ?? null : null;
+}
+
+/** The names of a tag's region and script: ["Brazil"] for "pt-BR". A region not in the list keeps its code. */
+export function languageRegionNames(code?: string | null) {
+  return tagParts(code).rest.map(part => REGIONS[part] ?? (part.length === 2 || /^\d{3}$/.test(part) ? part.toUpperCase() : "")).filter(Boolean);
+}
+
+/** "Portuguese (Brazil)" for "pt-BR". An unknown language keeps its code. */
 export function languageDisplayName(code?: string | null) {
-  const lower = code?.trim().toLowerCase() ?? "";
-  if (!lower) return "Unknown";
-  return TWO_LETTER[lower] ?? THREE_LETTER[lower] ?? TRACK_ONLY[lower] ?? lower.toUpperCase();
+  const { primary } = tagParts(code);
+  if (!primary) return "Unknown";
+  const name = TWO_LETTER[primary] ?? THREE_LETTER[primary] ?? TRACK_ONLY[primary];
+  if (!name) return code!.trim().toUpperCase();
+  const regions = languageRegionNames(code);
+  return regions.length ? `${name} (${regions.join(", ")})` : name;
 }
 
 export function languageSearchCode(code?: string | null) {
-  const lower = code?.trim().toLowerCase() ?? "";
-  if (!lower) return "en";
-  if (lower in TWO_LETTER) return lower;
-  const name = THREE_LETTER[lower];
-  if (!name) return "en";
-  return Object.entries(TWO_LETTER).find(([, value]) => value === name)?.[0] ?? "en";
+  return languageBase(code) ?? "en";
 }

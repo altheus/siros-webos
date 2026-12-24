@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { SiloItem } from "../types";
-import { leftForOnDeck, onDeckStart, savedStart } from "./onDeckPick";
+import { leftForOnDeck, onDeckReturn, onDeckStart, savedStart } from "./onDeckPick";
 
 const TICKS = 10_000_000;
 const playing: SiloItem = { Id: "a9", Name: "Last", Type: "Episode", SeriesId: "a", SeriesName: "Series A", RunTimeTicks: 1800 * TICKS };
@@ -43,5 +43,55 @@ describe("a title picked from On Deck (#431)", () => {
   it("marks the title that was playing watched only when it had ended", () => {
     expect(leftForOnDeck(playing, 1770, false).UserData).toMatchObject({ Played: false, PlaybackPositionTicks: 1770 * TICKS });
     expect(leftForOnDeck(playing, 1800, true).UserData).toMatchObject({ Played: true, PlaybackPositionTicks: 0 });
+  });
+});
+
+describe("onDeckReturn", () => {
+  const series = { Id: "s", Name: "Show", Type: "Series" };
+  const ep = (id: string, seriesId = "s") => ({ Id: id, Name: id, Type: "Episode", SeriesId: seriesId, SeriesName: "Show" });
+  const film = (id: string) => ({ Id: id, Name: id, Type: "Movie" });
+  type Page = { name: string; item?: ReturnType<typeof film>; back?: Page; chainStart?: Page };
+  const main: Page = { name: "main" };
+
+  it("keeps the pages behind the series page for another of its episodes", () => {
+    const chainStart: Page = { name: "series" };
+    const left = { item: ep("e1"), returnTo: { series, selectedEpisode: ep("e1"), chainStart, back: main } };
+    expect(onDeckReturn(left, ep("e5")).returnTo).toEqual({ series, selectedEpisode: ep("e5"), chainStart, back: main });
+  });
+
+  it("puts the series page where the episode's own page was", () => {
+    const left = { item: ep("e1"), back: { name: "details", item: ep("e1"), back: main } as Page };
+    const kept = onDeckReturn(left, ep("e2"));
+    expect(kept.back).toBeUndefined();
+    expect(kept.returnTo?.back).toBe(main);
+    expect(kept.returnTo?.selectedEpisode.Id).toBe("e2");
+  });
+
+  it("keeps a page that isn't the episode's behind the series page", () => {
+    const pickPage: Page = { name: "pick", back: main };
+    expect(onDeckReturn({ item: ep("e1"), back: pickPage }, ep("e2")).returnTo?.back).toBe(pickPage);
+  });
+
+  it("returns the next film to the box set page", () => {
+    const boxSet: Page = { name: "boxset", back: main };
+    expect(onDeckReturn({ item: film("f1"), back: boxSet }, film("f2"))).toEqual({ back: boxSet });
+  });
+
+  it("gives the next film its own page with the pages behind the first film's", () => {
+    const boxSet: Page = { name: "boxset", back: main };
+    const left = { item: film("f1"), back: { name: "details", item: film("f1"), back: boxSet } as Page };
+    expect(onDeckReturn(left, film("f2")).back).toEqual({ name: "details", item: film("f2"), back: boxSet });
+  });
+
+  it("goes back to the chain's starting page when the pick is that film, not a copy over it (#497)", () => {
+    const start: Page = { name: "details", item: film("f2"), back: main };
+    const left = { item: film("f1"), back: { name: "details", item: film("f1"), chainStart: start } as Page };
+    expect(onDeckReturn(left, film("f2")).back).toBe(start);
+  });
+
+  it("keeps nothing for an unrelated title", () => {
+    const left = { item: ep("e1"), back: main, returnTo: { series, selectedEpisode: ep("e1"), back: main } };
+    expect(onDeckReturn(left, ep("x1", "other"))).toEqual({});
+    expect(onDeckReturn(left, film("f2"))).toEqual({});
   });
 });

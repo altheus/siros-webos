@@ -1,8 +1,8 @@
 /**
  * The facts row under a title's name on Details and Series (Android TV's TvDetailMetadata, which
  * mirrors tvOS's DetailHeroMetadata). The row reads: rating chips, then the facts (year or air
- * date, runtime or season count), then the external ratings, then the source tokens (type and
- * genres, or season and episode), each group joined by middle dots.
+ * date, runtime or season count), then the external ratings, then the source tokens (the
+ * genres, or season and episode), each group joined by middle dots. Hopper parts two genres with a comma (docs/DECISIONS.md).
  */
 import { calendarDay, formatAirDate, labelsByAirDate } from "./episodeLabel";
 import { episodeCount, rangeEnd } from "./episodeRange";
@@ -78,12 +78,16 @@ function episodeNumber(episode: Pick<SiloItem, "IndexNumber" | "EpisodeLabels" |
   return `Episode ${episode.IndexNumber}`;
 }
 
+/** The first `count` genres as one token, comma-separated, so the row's dots only part unlike things. */
 function genres(item: Pick<SiloItem, "Genres">, count: number) {
-  return (item.Genres ?? []).filter(genre => genre.trim()).slice(0, count);
+  return (item.Genres ?? []).filter(genre => genre.trim()).slice(0, count).join(", ");
 }
 
-/** A movie's, episode's or series' own page. A series gives its season count in place of a runtime. */
-export function titleFacts(item: SiloItem, seasonCount?: number): HeroFacts {
+/**
+ * A movie's, episode's or series' own page. A series gives its season count in place of a runtime.
+ * `nameType` adds "Movie" or "TV Show", for a screen that offers a title the viewer hasn't opened.
+ */
+export function titleFacts(item: SiloItem, seasonCount?: number, nameType = false): HeroFacts {
   const facts: string[] = [];
   if (item.Type === "Episode") {
     const date = abbreviatedDate(item.AirDate ?? item.ReleaseDate);
@@ -98,23 +102,21 @@ export function titleFacts(item: SiloItem, seasonCount?: number): HeroFacts {
     const runtime = runtimeText(item.RuntimeMinutes);
     if (runtime) facts.push(runtime);
   }
-  let sources: string[];
-  if (item.Type === "Episode") {
-    sources = [[seasonLabel(item.ParentIndexNumber), episodeNumber(item)].filter(Boolean).join(" · "), ...genres(item, 1)].filter(Boolean);
-  } else if (item.Type === "Series") {
-    sources = ["TV Show", ...genres(item, 2)];
-  } else {
-    sources = [item.Type === "Movie" ? "Movie" : item.Type ?? "", ...genres(item, 2)].filter(Boolean);
-  }
+  // A title's own page says no "Movie" or "TV Show": the viewer opened it and knows (docs/DECISIONS.md).
+  const type = !nameType ? "" : item.Type === "Series" ? "TV Show" : item.Type === "Movie" ? "Movie" : "";
+  const sources = (item.Type === "Episode"
+    ? [[seasonLabel(item.ParentIndexNumber), episodeNumber(item)].filter(Boolean).join(" · "), genres(item, 1)]
+    : [type, genres(item, 2)]).filter(Boolean);
   return { facts, ratings: titleRatings(item), sources };
 }
 
 /**
  * The Series page with an episode focused (Android's seriesEpisodeFactsLine and
  * seriesEpisodeSourceTokens): the episode's air date and runtime, how many episodes a
- * multi-episode file plays, the show's ratings, then its season and episode.
+ * multi-episode file plays, its own ratings (none when it has none: the show's would read as its
+ * score, #512, silo-android #1363), then its season and episode. The season's episode list sends them.
  */
-export function seriesEpisodeFacts(episode: SiloItem, showRatings: DisplayRating[]): HeroFacts {
+export function seriesEpisodeFacts(episode: SiloItem): HeroFacts {
   const facts = [abbreviatedDate(episode.AirDate ?? episode.ReleaseDate), runtimeText(episode.RuntimeMinutes)].filter(Boolean);
   const count = episodeCount(episode);
   if (count && count > 1) facts.push(`${count} episodes`);
@@ -125,5 +127,5 @@ export function seriesEpisodeFacts(episode: SiloItem, showRatings: DisplayRating
     labelsByAirDate(episode.EpisodeLabels) && calendarDay(episode.AirDate) ? ""
       : end != null ? `Episodes ${episode.IndexNumber}–${end}` : episodeNumber(episode)
   ].filter(Boolean);
-  return { facts, ratings: showRatings, sources, keepSources: true };
+  return { facts, ratings: titleRatings(episode), sources, keepSources: true };
 }

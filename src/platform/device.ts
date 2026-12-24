@@ -13,7 +13,7 @@ export function getDeviceId(): string {
 }
 
 /** The Hopper this Siros is built from, shown in Settings, where about 35 characters fit. Change it with every merge from Hopper. */
-export const HOPPER_BASE = "Hopper 1.4.0+ (24 December 2026)";
+export const HOPPER_BASE = "Hopper 1.5.0 RC 2";
 
 export const clientIdentity = {
   client: "Siros for webOS",

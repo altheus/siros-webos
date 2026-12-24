@@ -1,12 +1,13 @@
 import { deviceCaptioningAppearance, getSubtitleMatchesDevice } from "../platform/captions";
 import { interruptThemeMusic } from "../core/themeMusic";
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useRef, useContext, useState, useSyncExternalStore } from "react";
 import { connectionStatus, holdConnectionDialog, NetworkError, onceReachable, reportNetworkFailure, subscribeConnection } from "../api/connection";
 import type Hls from "hls.js";
 import { answeredWith, PlainError } from "../api/errors";
 import { pinFocusedRailItem } from "../navigation/spatial";
 import { noteCadence, notePlan, notePlaybackEvent } from "../core/playbackSummary";
 import { frameRateLabel, nextCadence, NO_CADENCE, type Cadence } from "../core/frameRate";
+import { accountHeaders, mediaElementUrl, mediaHeaders } from "../api/credentials";
 import { playerBack } from "../core/playerBack";
 import { nextSeekStep, type SeekStep } from "../core/seekLanding";
 import { decideSeek, mountedFileRange, mountedStreamRange } from "../core/seekPolicy";
@@ -47,7 +48,7 @@ import { refreshSoundOutput, soundOutput } from "../platform/soundOutput";
 import { BUFFERING_COPY, usePlayerBufferingQuality } from "./playerBufferingQuality";
 import { bufferingQualityModeFrom, DEFAULT_BUFFERING_QUALITY_MODE, PROMPT_SECONDS, type BufferingQualityReplan } from "../core/bufferingQuality";
 import { NerdStats } from "../components/player/NerdStats";
-import { AudioHandlingRow, DeliveredLine, DeliveredRows, DeliveryReasons } from "../components/player/DeliveredLine";
+import { AudioHandlingRow, DeliveredLine, DeliveredRows, DeliveryReasons, InfoRow, PlaybackRow } from "../components/player/DeliveredLine";
 import { PauseScreen, usePauseScreen } from "../components/player/PauseScreen";
 import { CastRow, moveInCast } from "../components/player/CastRow";
 import { StartArtwork } from "../components/player/StartArtwork";
@@ -63,12 +64,14 @@ import { FilmEnding, FilmEndingOffer } from "../components/player/FilmEnding";
 import { useFilmEnding } from "../components/player/useFilmEnding";
 import { useSkipBackSubtitles } from "../components/player/useSkipBackSubtitles";
 import { SubtitleSearchDialog } from "../components/SubtitleSearchDialog";
-import { languageDisplayName, languageSearchCode } from "../core/languageNames";
+import { languageSearchCode } from "../core/languageNames";
+import { subtitleTitleText, trackLanguageName } from "../core/trackNames";
 import { AiTranslateDialog, type AiSource } from "../components/AiTranslateDialog";
 import { createAiTranslateStore, type AiTranslateStore } from "../core/aiTranslateJob";
 import { getAiStatus, getSubtitleProviderStatus, SUBTITLE_PROVIDER_STATUS_TIMEOUT_MS, subtitleSearchAvailableAfter, type AiStatus } from "../api/subtitles";
-import { registerRemotePlayer, type RemotePlayer } from "../control/hub";
+import { registerRemotePlayer, remoteStateChanged, type RemotePlayer } from "../control/hub";
 import { nextUpBack } from "../core/playerSettings";
+import { SleepCarryContext, type SleepCarry } from "../core/sleepCarry";
 import { markerRanges, rangeKey, upNextStart } from "../core/markerTimeline";
 import { forgetLeftRanges, SKIP_PROMPT_SECONDS, skipOfferAt } from "../core/skipPill";
 import { controlsHideMs, pillSeconds } from "../core/listeningTime";
@@ -102,12 +105,6 @@ function rangesOf(ranges: TimeRanges) {
 /** How often a skip still on its way is checked (see checkSkip). */
 const SKIP_CHECK_MS = 250;
 
-/** `url` with one query parameter added (or replaced). */
-function withQueryParam(url: string, name: string, value: string) {
-  const parsed = new URL(url, window.location.href);
-  parsed.searchParams.set(name, value);
-  return parsed.toString();
-}
 // Seek grammar mirrors the Android TV player exactly (TvSeekRateLadder):
 // a signed 1x..32x ladder, a 100 ms tick carrying 2.0s of content per tick
 // per rate unit, and a hidden-controls hold that ramps 1 -> 2 -> 4 -> 8.
@@ -169,13 +166,19 @@ function trickplayTileAt(trickplay: Trickplay, seconds: number) {
 }
 
 export function subtitleName(track: Pick<SubtitleInventory, "language" | "label" | "codec">) {
-  const language = track.language?.trim() ? languageDisplayName(track.language) : undefined;
-  const label = track.label?.trim();
-  const plain = (value: string) => value.toLowerCase().replace(/[_ -]/g, "");
-  const codecLike = label && track.codec && plain(label) === plain(track.codec);
-  // A label that says more about the same language ("Chinese (Simplified)") tells two tracks apart.
-  if (language && label && label.toLowerCase().startsWith(`${language.toLowerCase()} `)) return label;
-  return language ?? (!codecLike ? label : undefined) ?? "Unknown language";
+  const genericLabel = track.label?.trim();
+  return trackLanguageName(track.language) ?? subtitleTitleText({ title: genericLabel, codec: track.codec }) ?? "Unknown language";
+}
+
+/** The track's own title where it says more than the language (silo-android#1421). */
+function subtitleTitle(track: SubtitleInventory) {
+  const title = subtitleTitleText({ title: track.label, language: track.language, codec: track.codec, forced: track.forced, hearingImpaired: track.hearing_impaired });
+  return title === subtitleName(track) ? undefined : title;
+}
+
+/** Language and title on one line, for menus and lines with no second one: "Spanish · Signs & Songs". */
+function subtitleFullName(track: SubtitleInventory) {
+  return [subtitleName(track), subtitleTitle(track)].filter(Boolean).join(" · ");
 }
 
 /** A subtitle format by the name people know, as the official apps have it. */
@@ -324,7 +327,8 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
   const replanning = useRef(false);
   useEffect(() => registerRemotePlayer(item.Id, {
     snapshot: () => remoteRef.current!.snapshot(),
-    command: command => remoteRef.current!.command(command)
+    command: command => remoteRef.current!.command(command),
+    finished: () => filmEndingRef.current.hasEnded()
   }, session), [item.Id]);
   /** The source position a plan was asked to start at, until its stream first plays. */
   const startingAt = useRef<number | null>(null);
@@ -405,7 +409,12 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
   const [nerdStats, setNerdStats] = useState(false);
   const [aspectMode, setAspectMode] = useState<"Fit" | "Zoom" | "Stretch">("Fit");
   const aspectLabel = (mode: "Fit" | "Zoom" | "Stretch") => mode === "Fit" ? "Letterbox" : mode === "Zoom" ? "Zoom (crop)" : "Stretch";
-  const [sleepDeadline, setSleepDeadline] = useState<number | null>(null);
+  // Held above this player where App draws it (#534): the next title mounts a new one.
+  const sharedSleep = useContext(SleepCarryContext);
+  const ownSleep = useRef<SleepCarry>({ deadline: null });
+  const sleepCarry = sharedSleep ?? ownSleep.current;
+  const [sleepDeadline, setSleepDeadline] = useState<number | null>(sleepCarry.deadline);
+  const changeSleepTimer = (deadline: number | null) => { sleepCarry.deadline = deadline; setSleepDeadline(deadline); };
   const [sleepRemaining, setSleepRemaining] = useState<number | null>(null);
   const [playerStats, setPlayerStats] = useState<{ totalFrames?: number; droppedFrames?: number; resolution?: string; decodedFps?: number }>({});
   // The view inside the open menu: the menu's own list, or (from Playback) Chapters, Info or Stats.
@@ -512,7 +521,12 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
       if (remaining === 0) {
         // In a party a local pause would split this TV from the room: leave the player instead.
         if (partyRef.current) exitPlayer();
-        else pauseVideo();
+        else {
+          pauseVideo();
+          // The pause holds a card that follows the video, but not one counting on its own clock.
+          slept.current = true;
+          setUpNextCountdown(null);
+        }
         setSleepDeadline(null);
       }
     };
@@ -615,8 +629,6 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
   /** The title reached its credits or end (Up Next was offered by itself, not opened by hand). */
   const reachedEnd = useRef(false);
   const [upNextCard, setUpNextCard] = useState<{ videoEnded: boolean } | null>(null);
-  // A skip pill or Up Next outranks the buffering pill, which waits behind them.
-  useEffect(() => { bufferQuality.controller.setOtherPillVisible(pill != null || upNextCard != null); }, [bufferQuality.controller, pill != null, upNextCard != null]);
   // The buffering pill takes focus once when it appears, unless a menu or a scrub has it.
   useEffect(() => {
     if (bufferingPillKind === "hidden") return;
@@ -682,9 +694,18 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
   });
   const filmEndingRef = useRef(filmEnding);
   filmEndingRef.current = filmEnding;
+  // A skip pill, Up Next or the page after a film outranks the buffering pill, which waits behind them.
+  useEffect(() => { bufferQuality.controller.setOtherPillVisible(pill != null || upNextCard != null || filmEnding.page != null); }, [bufferQuality.controller, pill != null, upNextCard != null, filmEnding.page != null]);
   const upNextHandled = useRef(false);
   const upNextPendingEnd = useRef<boolean | null>(null);
   const upNextStartedAtEnd = useRef(false);
+  /** The sleep timer ran out and nothing has played since: Up Next counts nothing down (#525). */
+  const slept = useRef(false);
+  /** Something was played on purpose: the timer that ran out is done with, here and for what follows. */
+  const wakeFromSleep = () => {
+    slept.current = false;
+    if (sleepCarry.deadline != null && sleepCarry.deadline <= Date.now()) sleepCarry.deadline = null;
+  };
   const upNextWall = useRef(NEXT_UP_COUNTDOWN_SECONDS);
   const previousPosition = useRef(0);
   const [playerSettingsLoaded, setPlayerSettingsLoaded] = useState(false);
@@ -821,6 +842,10 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     if (partyRef.current) {
       const room = currentParty()?.room;
       pausedBeforeStart.current = !(room?.playbackState === "playing" && !room.isPaused);
+    } else if (slept.current) {
+      // The sleep timer ran out before this stream was ready: it doesn't play by itself (#534).
+      pausedBeforeStart.current = true;
+      setPlaying(false);
     }
     tvHlsPlayer.current = false;
     seekStep.current = null;
@@ -853,13 +878,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
       if (qualityFromSettings.current) setPassingError("This isn't the original file: Silo had to convert it.");
     }
     const streamUrl = playbackUrl(session, next.plan.stream.url);
-    const sidecarHeaders = {
-      Authorization: `Bearer ${session.accessToken}`,
-      ...(session.profileId ? { "X-Profile-Id": session.profileId } : {}),
-      ...(session.profileToken ? { "X-Profile-Token": session.profileToken } : {}),
-      ...(next.plan.stream.headers ?? {})
-    };
-    void attachSidecarSubtitle(video, next.plan, session, sidecarHeaders, sidecarTrack.current, subtitleDelayRef.current).then(track => { sidecarTrack.current = track; skipBackSubtitles.stepAside(); }).catch(() => undefined);
+    void attachSidecarSubtitle(video, next.plan, session, sidecarTrack.current, subtitleDelayRef.current).then(track => { sidecarTrack.current = track; skipBackSubtitles.stepAside(); }).catch(() => undefined);
     hlsRef.current?.destroy();
     hlsRef.current = null;
     console.info("[Hopper] installing playback-v3 plan", {
@@ -935,12 +954,8 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     const isHls = next.plan.stream.protocol.toLowerCase() === "hls" || /mpegurl/i.test(next.plan.stream.mime_type ?? "") || /\.m3u8(?:\?|$)/i.test(streamUrl);
     const nativeHls = video.canPlayType("application/vnd.apple.mpegurl") !== "";
     if (isHls) {
-      const headers: Record<string, string> = {
-        Authorization: `Bearer ${session.accessToken}`,
-        ...(session.profileId ? { "X-Profile-Id": session.profileId } : {}),
-        ...(session.profileToken ? { "X-Profile-Token": session.profileToken } : {}),
-        ...(next.plan.stream.headers ?? {})
-      };
+      // The sign-in as the stream started with it; each request takes it only on the server's own origin.
+      const account = accountHeaders(session);
       // The TV's own HLS player first (#352, platform/nativeHls); hls.js if it fails.
       if (tvPlaysHls(video, Boolean(next.plan.subtitle.hls_rendition))) {
         tvHlsPlayer.current = true;
@@ -1001,7 +1016,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
             // Opening here lets the segment URL get its token back; hls.js skips its own open.
             if (!xhr.readyState) xhr.open("GET", /\.m3u8(?:\?|$)/i.test(url) ? url : withPlaylistToken(url, segmentToken), true);
             if (!/\.m3u8(?:\?|$)/i.test(url)) bufferQuality.trackMediaRequest(xhr);
-            Object.entries(headers).forEach(([name, value]) => xhr.setRequestHeader(name, value));
+            Object.entries(mediaHeaders(session, url, next.plan.stream.headers, account)).forEach(([name, value]) => xhr.setRequestHeader(name, value));
           }
         });
         hlsRef.current = hls;
@@ -1036,8 +1051,8 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     } else {
       // Direct play, and the progressive MP4 Silo makes of an audio-only file (#280): the TV's player
       // fetches the file itself and cannot send headers, so the access token goes in the server's
-      // `token` parameter (see allowDirectPlay).
-      video.src = session.accessToken ? withQueryParam(streamUrl, "token", session.accessToken) : streamUrl;
+      // `token` parameter (see allowDirectPlay). A delivery node's address carries its own token.
+      video.src = mediaElementUrl(session, streamUrl);
       video.load();
       awaitStart();
       // A TV that can't play DTS, TrueHD or Dolby Vision Profile 7 may neither start nor report an error.
@@ -1113,27 +1128,52 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
 
   const advanceToNext = useCallback((nextCount: number) => {
     if (!upNext) return;
+    // A countdown never gets here once the timer has run out, so this is a press.
+    if (slept.current) wakeFromSleep();
     setUpNextCountdown(null);
     closePlayback(false);
     if (shuffle) onShuffleAdvance?.(nextCount);
     else onPlayNext?.(upNext, nextCount);
   }, [upNext, closePlayback, onPlayNext, onShuffleAdvance, shuffle != null]);
 
+  const stopAutoSeek = useCallback(() => {
+    if (autoSeekLoop.current) window.clearInterval(autoSeekLoop.current);
+    autoSeekLoop.current = undefined;
+    setAutoSeekRate(0);
+  }, []);
+
+  const cancelScrub = useCallback(() => {
+    stopAutoSeek();
+    pendingTapDirection.current = 0;
+    setScrubPreview(null);
+  }, [stopAutoSeek]);
+
+  const stopCleanSeek = useCallback(() => {
+    if (cleanSeekLoop.current) window.clearInterval(cleanSeekLoop.current);
+    if (cleanSeekRamp.current) window.clearTimeout(cleanSeekRamp.current);
+    if (cleanSeekHold.current) window.clearTimeout(cleanSeekHold.current);
+    cleanSeekLoop.current = cleanSeekRamp.current = cleanSeekHold.current = undefined;
+    pendingCleanPress.current = null;
+    setCleanSeek(null);
+  }, []);
+
   const commitApproachingEnd = useCallback((videoEnded: boolean) => {
+    cancelScrub();
+    stopCleanSeek();
     upNextHandled.current = true;
     upNextPendingEnd.current = null;
     const threshold = localPassOutThreshold();
     const gated = threshold > 0 && advanceCount.current >= threshold;
     // With Next Up off, the card opened from the Next Up button counts nothing down: Play Next Up only.
     // Nor while Audio Guidance is reading the card (#459).
-    const counting = nextUpEnabled && autoPlayNext && !gated && !audioGuidanceOn();
+    const counting = nextUpEnabled && autoPlayNext && !gated && !slept.current && !audioGuidanceOn();
     const initial = !counting ? null : videoEnded ? NEXT_UP_COUNTDOWN_SECONDS : Math.ceil(Math.max(0, ui.current.duration - ui.current.position));
     upNextStartedAtEnd.current = videoEnded;
     upNextWall.current = NEXT_UP_COUNTDOWN_SECONDS;
     setUpNextCard({ videoEnded });
     setUpNextCountdown(initial == null ? null : { seconds: initial, total: Math.max(initial, 1) });
     setHud(false);
-  }, [autoPlayNext, nextUpEnabled]);
+  }, [autoPlayNext, nextUpEnabled, cancelScrub, stopCleanSeek]);
 
   const onApproachingEnd = useCallback((videoEnded: boolean) => {
     reachedEnd.current = true;
@@ -1159,6 +1199,11 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
       playBookPart.current(current.index + 1);
       return;
     }
+    // A seek still running has nowhere left to go, and the controls it held up go too. A held
+    // arrow that has not started one yet is dropped with it.
+    if (ui.current.autoSeekRate !== 0 || ui.current.cleanSeek) setHud(false);
+    cancelScrub();
+    stopCleanSeek();
     if (shuffle || (nextUpEnabled && resolveNextEpisode && item.Type === "Episode")) {
       onApproachingEnd(true);
       return;
@@ -1166,8 +1211,9 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     // Closed here, not when the page is left: the position is saved, and the server's session doesn't wait on it.
     const stopped = closePlayback(false);
     const leave = () => onEnded?.({ stopped });
-    if (!filmEndingRef.current.filmEnded(stopped, leave)) leave();
-  }, [resolveNextEpisode, item.Type, onApproachingEnd, closePlayback, onEnded, nextUpEnabled]);
+    if (filmEndingRef.current.filmEnded(stopped, leave)) remoteStateChanged();
+    else leave();
+  }, [resolveNextEpisode, item.Type, onApproachingEnd, closePlayback, onEnded, nextUpEnabled, cancelScrub, stopCleanSeek]);
 
   const keepWatching = useCallback(() => {
     upNextHandled.current = true;
@@ -1548,10 +1594,22 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     if (ui.current.panel || failedRef.current) return; // hold the chrome steady while a panel is open
     setHud(true);
     if (hideTimer.current) window.clearTimeout(hideTimer.current);
-    hideTimer.current = window.setTimeout(() => { hideTimer.current = undefined; setHud(false); }, controlsHideMs(audioGuidanceOn()));
+    hideTimer.current = window.setTimeout(() => {
+      hideTimer.current = undefined;
+      // A seek running along the bar needs the bar on screen; its end arms the timer again.
+      if (ui.current.autoSeekRate === 0) setHud(false);
+    }, controlsHideMs(audioGuidanceOn()));
     if (focus === "transport") transportRef.current?.querySelector<HTMLElement>("button.primary")?.focus();
     if (focus === "scrubber") scrubberRef.current?.focus();
   }, []);
+
+  const autoSeeking = autoSeekRate !== 0;
+  const wasAutoSeeking = useRef(false);
+  useEffect(() => {
+    // Not under Up Next or the page a film ends on, which may still be on its way.
+    if (wasAutoSeeking.current && !autoSeeking && !ui.current.upNextOpen && !filmEndingRef.current.hasEnded()) revealHud();
+    wasAutoSeeking.current = autoSeeking;
+  }, [autoSeeking, revealHud]);
 
   /** Back hides the controls (#437). Focus stays where it was, as when they hide by themselves. */
   const hideHud = useCallback(() => {
@@ -1609,7 +1667,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     audioLanguage: () => currentAudioTrack(playingFile?.audio_tracks ?? [], Number(stateRef.current?.plan.selected_tracks.audio?.id.match(/audio:(\d+)$/)?.[1]), playingFile?.effective_audio_track_index)?.language,
     profileLanguage: () => detail ? profileSubtitleLanguage(session, detail) : null,
     delayMs: () => subtitleDelayRef.current
-  }, plan, hud && cueAppearance?.position !== "top");
+  }, plan, (hud || cleanSeek != null) && cueAppearance?.position !== "top");
 
   /** Seek the negotiated stream to a source-timeline position (re-anchors when the server demands it). */
   /** `onFailed`: the server refused a re-anchoring seek, so the video stayed where it was. */
@@ -1779,27 +1837,21 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     void replan("quality_change", offer.label, tracks?.audio, tracks?.subtitle).then(changed => { if (!changed) setQualityOfferDismissed(false); });
   }
 
-  /** A seek the viewer asked for: in a party, a request to the room; otherwise done here. */
+  /**
+   * A seek the viewer asked for: in a party, a request to the room; otherwise done here. It ends any
+   * scan still running, which would take a later OK or release back to where it had got to. The
+   * automatic skips call seekToPosition, so they leave a viewer's scan alone.
+   */
   const userSeek = useCallback((target: number, onFailed?: () => void, intent: "seek" | "skip-intro" | "skip-recap" = "seek") => {
+    cancelScrub();
+    stopCleanSeek();
     const binding = partyPlayback.binding.current;
     if (partyRef.current) {
       binding?.requestSeek(target, intent);
       return;
     }
     seekToPosition(target, onFailed);
-  }, [seekToPosition]);
-
-  const stopAutoSeek = useCallback(() => {
-    if (autoSeekLoop.current) window.clearInterval(autoSeekLoop.current);
-    autoSeekLoop.current = undefined;
-    setAutoSeekRate(0);
-  }, []);
-
-  const cancelScrub = useCallback(() => {
-    stopAutoSeek();
-    pendingTapDirection.current = 0;
-    setScrubPreview(null);
-  }, [stopAutoSeek]);
+  }, [seekToPosition, cancelScrub, stopCleanSeek]);
 
   const commitScrub = useCallback(() => {
     const target = ui.current.scrubPreview;
@@ -1827,15 +1879,6 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
       setScrubPreview(preview);
     }, TICK_MS);
   }
-
-  const stopCleanSeek = useCallback(() => {
-    if (cleanSeekLoop.current) window.clearInterval(cleanSeekLoop.current);
-    if (cleanSeekRamp.current) window.clearTimeout(cleanSeekRamp.current);
-    if (cleanSeekHold.current) window.clearTimeout(cleanSeekHold.current);
-    cleanSeekLoop.current = cleanSeekRamp.current = cleanSeekHold.current = undefined;
-    pendingCleanPress.current = null;
-    setCleanSeek(null);
-  }, []);
 
   /** Begin the hidden-controls hold session at 1x, ramping 1 -> 2 -> 4 -> 8 on a 1.2s beat. */
   function beginCleanSeek(direction: number) {
@@ -1878,6 +1921,8 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
   /** A quick skip: seek by the interval and surface the delta chip for 1.2s. */
   const performRelativeSeek = useCallback((deltaSeconds: number, reveal: boolean) => {
     noteViewerActivity();
+    cancelScrub();
+    stopCleanSeek();
     // In a party a skip builds on the last skip the room hasn't answered yet, not on the old position.
     const binding = partyRef.current ? partyPlayback.binding.current : null;
     const origin = binding ? binding.relativeSeekOrigin(sourcePosition()) : sourcePosition();
@@ -1893,7 +1938,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     // skips again (Android TV: TvIdleOverlayFocusTarget.Scrubber). Without it the next press
     // moved along the buttons instead.
     if (reveal) revealHud(ui.current.hud ? undefined : "scrubber");
-  }, [revealHud, seekToPosition]);
+  }, [revealHud, seekToPosition, cancelScrub, stopCleanSeek]);
 
   // A pill's countdown creeps only while playback runs; a pause holds the fill where it is
   // (Android freezes the timer while paused), and so does Up Next covering the pill. A rebuffer
@@ -2250,9 +2295,8 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     if (!plan || !video) return;
     const chosen = secondarySubtitleId && secondarySubtitleChoices(plan).some(track => track.track_id === secondarySubtitleId) ? secondarySubtitleId : null;
     if (secondarySubtitleId && !chosen) { setSecondarySubtitleId(null); return; }
-    const headers = { Authorization: `Bearer ${session.accessToken}`, ...(session.profileId ? { "X-Profile-Id": session.profileId } : {}), ...(session.profileToken ? { "X-Profile-Token": session.profileToken } : {}), ...(plan.stream.headers ?? {}) };
     setSecondaryFailed(false);
-    void attachSecondarySubtitle(video, plan, session, headers, secondaryTrack.current, chosen, subtitleDelayRef.current)
+    void attachSecondarySubtitle(video, plan, session, secondaryTrack.current, chosen, subtitleDelayRef.current)
       .then(track => {
         if (load !== secondaryLoad.current) { if (track) track.mode = "disabled"; return; }
         secondaryTrack.current = track;
@@ -2265,8 +2309,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     const active = stateRef.current;
     const video = videoRef.current;
     if (!active || !video || active.plan.subtitle.inventory.find(track => track.track_id === active.plan.selected_tracks.subtitle?.id)?.sync_key !== key) return;
-    const headers = { Authorization: `Bearer ${session.accessToken}`, ...(session.profileId ? { "X-Profile-Id": session.profileId } : {}), ...(session.profileToken ? { "X-Profile-Token": session.profileToken } : {}), ...(active.plan.stream.headers ?? {}) };
-    void attachSidecarSubtitle(video, active.plan, session, headers, sidecarTrack.current, subtitleDelayRef.current).then(track => { sidecarTrack.current = track; skipBackSubtitles.stepAside(); }).catch(() => undefined);
+    void attachSidecarSubtitle(video, active.plan, session, sidecarTrack.current, subtitleDelayRef.current).then(track => { sidecarTrack.current = track; skipBackSubtitles.stepAside(); }).catch(() => undefined);
   };
   useEffect(() => {
     if (aiFileId == null) return;
@@ -2331,6 +2374,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     const video = videoRef.current;
     if (!video || filmEndingRef.current.hasEnded()) return;
     // The latest request wins, including over a pause carried into an hls.js restart.
+    if (slept.current) wakeFromSleep();
     pausedBeforeStart.current = false;
     if (awaitingStart.current) {
       if (tvHlsPlayer.current) bufferQuality.noteStarting(true);
@@ -2524,6 +2568,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
 
   /** On Deck (#431), the next film in a box set (#446), another episode (#454): leaves this title as Back does, its position saved, and starts the pick on its own. */
   function playOnDeck(pick: SiloItem) {
+    if (slept.current) wakeFromSleep();
     const ended = upNextCard?.videoEnded === true || filmEnding.page === "ended";
     setUpNextCard(null);
     const position = savedPosition();
@@ -3005,6 +3050,12 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
           else leaveWhenHidden.current();
           return;
         }
+        // The Stop key leaves, from the Up Next card or the page a film ends on.
+        if (lgMediaKey(event) === "stop") {
+          event.preventDefault(); event.stopPropagation();
+          if (!event.repeat) leaveWhenHidden.current();
+          return;
+        }
         if (["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(event.key)) {
           event.preventDefault(); event.stopPropagation();
           if (event.repeat) return;
@@ -3137,7 +3188,6 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
       if (mediaKey === "rewind") {
         event.preventDefault(); event.stopPropagation();
         if (!event.repeat) {
-          stopCleanSeek();
           performRelativeSeek(-skipRef.current.back, true);
         }
         return;
@@ -3145,7 +3195,6 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
       if (mediaKey === "forward") {
         event.preventDefault(); event.stopPropagation();
         if (!event.repeat) {
-          stopCleanSeek();
           performRelativeSeek(skipRef.current.forward, true);
         }
         return;
@@ -3219,7 +3268,9 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
 
       if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
         const direction = event.key === "ArrowLeft" ? -1 : 1;
-        if (!snapshot.hud) {
+        // An arrow still held from hidden controls stays a hidden-controls press, even if the pointer
+        // has brought them up since: its repeats must not start a second scan on the timeline.
+        if (!snapshot.hud || pendingCleanPress.current) {
           // Clean playback: tap = quick skip, hold = preview session.
           event.preventDefault(); event.stopPropagation();
           if (event.repeat) return;
@@ -3366,15 +3417,23 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
 
       if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
         const direction = event.key === "ArrowLeft" ? -1 : 1;
-        if (!snapshot.hud && !snapshot.panel) {
+        // Decided by the press, not by whether the controls are hidden now: a pointer move during
+        // it brings them up, and the release still has to land it.
+        const press = pendingCleanPress.current;
+        if (press && !snapshot.panel) {
           event.preventDefault(); event.stopPropagation();
-          const press = pendingCleanPress.current;
-          if (!press || press.direction !== direction) return;
+          if (press.direction !== direction) return;
           const held = press.becameHold || snapshot.cleanSeek != null;
           pendingCleanPress.current = null;
           if (cleanSeekHold.current) window.clearTimeout(cleanSeekHold.current);
           if (held) commitCleanSeek();
           else performRelativeSeek(direction < 0 ? -skipRef.current.back : skipRef.current.forward, true);
+          return;
+        }
+        // A menu opened during the press takes over from it.
+        if (press) stopCleanSeek();
+        if (!snapshot.hud && !snapshot.panel) {
+          event.preventDefault(); event.stopPropagation();
           return;
         }
         if (document.activeElement === scrubberRef.current) {
@@ -3483,18 +3542,23 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
   const subtitleRange = subtitleRangeForPlan(plan, { known: displayHdrEvidence() === "exact", hdr: displaySupportsHdr(), dolbyVision: detectedDolbyVisionProfiles().length > 0 });
   const brightnessPercent = subtitleMatchesDevice ? 100 : brightness.value[subtitleRange];
   const subtitleCss = cueAppearance ? subtitleCueCss(cueAppearance, brightnessPercent) : "";
-  const labelSeconds = scrubPreview ?? position;
+  const labelSeconds = cleanSeek?.preview ?? scrubPreview ?? position;
   const remaining = Math.max(0, duration - labelSeconds);
   const endsAt = remaining > 0 ? new Date(Date.now() + remaining * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) : null;
   const playedFraction = duration > 0 ? Math.max(0, Math.min(1, labelSeconds / duration)) : 0;
   const bufferedFraction = duration > 0 ? Math.max(0, Math.min(1, (position + bufferedAhead) / duration)) : 0;
   const selectedSubtitle = plan?.selected_tracks.subtitle;
   const activeSubtitle = selectedSubtitle ? subtitles.find(track => track.track_id === selectedSubtitle.id) : null;
-  const subtitleValue = activeSubtitle ? subtitleName(activeSubtitle) : "Off";
+  const subtitleValue = activeSubtitle ? subtitleFullName(activeSubtitle) : "Off";
   const secondaryChoices = plan ? secondarySubtitleChoices(plan) : [];
   const secondarySubtitle = secondaryChoices.find(track => track.track_id === secondarySubtitleId);
   const previewCard = tileBackground(320, 180);
-  const holdCard = cleanSeek ? tileBackground(480, 270) : null;
+  // A hold-seek with the controls hidden shows the timeline alone, where it sits with them up. The
+  // mark stays until they are next shown, so the title and buttons don't flash in as it fades out.
+  const timelineOnly = useRef(false);
+  if (hud) timelineOnly.current = false;
+  else if (cleanSeek) timelineOnly.current = true;
+  const scanRate = cleanSeek ? cleanSeek.rate : autoSeekRate !== 0 ? autoSeekRate : null;
   const pillFill = pill?.secondsRemaining != null ? 1 - pill.secondsRemaining / SKIP_PROMPT_SECONDS : null;
 
   // Segmented track: chapter starts become 2px gaps (dropped when a title has
@@ -3526,7 +3590,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
         error: error || undefined,
         audioTracks: audioTracks.map((track, i) => ({ trackId: track.index ?? i, title: audioTrackDescription(track, i) })),
         selectedAudioTrackId: selectedAudioTrack ? selectedAudioTrack.index ?? audioTracks.indexOf(selectedAudioTrack) : undefined,
-        subtitleTracks: subtitles.map(track => ({ trackId: track.combined_index, title: subtitleName(track), detail: subtitleDetail(track) })),
+        subtitleTracks: subtitles.map(track => ({ trackId: track.combined_index, title: subtitleName(track), detail: [subtitleTitle(track), subtitleDetail(track)].filter(Boolean).join(" · ") })),
         selectedSubtitleTrackId: activeSubtitle?.combined_index,
         qualityOptions: qualities.length ? [{ id: "auto", label: "Auto" }, ...qualities.map(quality => ({ id: quality.label, label: quality.label }))] : [],
         activeQualityId: qualityRef.current,
@@ -3540,7 +3604,6 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     command: (command) => {
       const video = videoRef.current;
       const refused = (message: string) => ({ ok: false as const, code: "command_failed", message });
-      if (filmEnding.hasEnded() && command.name !== "stop") return refused("The film has ended.");
       const switching = command.name === "select_audio_track" || command.name === "select_subtitle_track" || command.name === "set_quality";
       if (switching && (replanning.current || askingMainServer())) return refused("The TV is still switching. Try again in a moment.");
       if (failure != null && command.name !== "stop" && command.name !== "play_next") {
@@ -3613,16 +3676,19 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
   pauseShownRef.current = pauseShown;
   // Hidden until the profile's settings are in: an overview that shows and then goes has been read.
   const overviewHidden = item.Type === "Episode" && (!playerSettingsLoaded || (hideUnwatchedOverview && isUnwatchedEpisode(item)));
+  // Info lies over the bottom of the picture (#453), so the controls and subtitles step out of its way.
+  const infoOpen = panel != null && hudTab === "Info";
+  const infoFacts = [episodeCode, item.ProductionYear ? String(item.ProductionYear) : "", duration > 0 ? runtimeLabel(duration) : ""].filter(Boolean).join("  ·  ");
 
   // Where the open menu sits, as in the official TV apps: beside the buttons that open it, Stats wider,
-  // rows of pictures across the screen, and Info at the top in place of the controls.
+  // rows of pictures across the screen, and Info along the bottom in place of the controls.
   const menuPlace = !panel || panel === "chapters" ? null
     : hudTab === "Info" ? "info"
     : hudTab === "Stats" ? "stats"
     : hudTab === "Episodes" || (hudTab === "Chapters" && chapterPictures) ? "pictures"
     : "menu";
 
-  return <main className={subtitleRange === "sdr" ? "player-shell" : "player-shell player-hdr"} data-pause-screen={pauseShown || undefined} onMouseMove={event => notePointerMove(event.clientX, event.clientY)}>
+  return <main className={subtitleRange === "sdr" ? "player-shell" : "player-shell player-hdr"} data-pause-screen={pauseShown || undefined} data-info={infoOpen || undefined} onMouseMove={event => notePointerMove(event.clientX, event.clientY)}>
     {subtitleCss ? <style>{subtitleCss}</style> : null}
     {party && !partyLobby && (partyPlayback.lines.length || partyPlayback.notice) ? (
       <div className="party-player-status" aria-live="off">
@@ -3634,7 +3700,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
       // Focus stays where it was: a press on the picture would drop it.
       onMouseDown={event => event.preventDefault()}
       onClick={clickPicture}
-      onPlay={() => { setPlaying(true); revealHudForMedia(); }}
+      onPlay={() => { wakeFromSleep(); setPlaying(true); revealHudForMedia(); }}
       onPause={() => { setPlaying(false); setPausedHere(!partyRef.current || performance.now() - partyPauseAsked.current < PARTY_PAUSE_ANSWER_MS); revealHudForMedia(); }}
       onLoadStart={() => setBuffering(true)}
       onWaiting={() => setBuffering(true)}
@@ -3686,7 +3752,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
       overview={overviewHidden ? undefined : detail?.overview || item.Overview} position={position} duration={duration} />
 
     {audioOnly ? null : <NerdStats shown={nerdStats && !pauseShown && !upNextCard && menuPlace !== "info"} plan={plan} file={playingFile} audio={selectedAudioTrack} subtitles={activeSubtitle ? [subtitleValue, subtitleDetail(activeSubtitle)].filter(Boolean).join(" · ") : "Off"} videoRef={videoRef} />}
-    <div className={`player-chrome ${hud && (started || startTouched || audioOnly) ? "visible" : ""}`} data-raised={panel === "chapters"} data-menu={menuPlace ?? undefined}>
+    <div className={`player-chrome ${cleanSeek || (hud && (started || startTouched || audioOnly)) ? "visible" : ""}`} data-timeline-only={timelineOnly.current || undefined} data-raised={panel === "chapters"} data-menu={menuPlace ?? undefined} data-info={infoOpen || undefined}>
       <div className="player-scrim" />
       {sleepRemaining != null ? <div className="player-sleep-chip" aria-label={`Sleep timer ${formatClock(sleepRemaining)}`}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.2A8 8 0 1 1 9.8 4a6.3 6.3 0 0 0 10.2 10.2z" fill="currentColor" /></svg><span>{formatClock(sleepRemaining)}</span></div> : null}
       <div className="player-overlay-block">
@@ -3696,21 +3762,24 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
           {audioOnly ? null : <DeliveredLine plan={plan} />}
         </div>
 
-        <div ref={scrubberRef} className="player-scrubber" tabIndex={-1} data-active={scrubberFocused || scrubPreview != null} data-focused={scrubberFocused}
+        <div ref={scrubberRef} className="player-scrubber" tabIndex={-1} data-active={scrubberFocused || scrubPreview != null || timelineOnly.current} data-focused={scrubberFocused || timelineOnly.current}
           role="slider" aria-label="Playback position" aria-valuemin={0} aria-valuemax={Math.round(duration)} aria-valuenow={Math.round(labelSeconds)} aria-valuetext={`${formatClock(labelSeconds)} of ${formatClock(duration)}`}
           onFocus={() => setScrubberFocused(true)} onBlur={() => setScrubberFocused(false)}>
-          {previewSeconds != null && (previewCard || autoSeekRate !== 0) ? <div className="scrub-preview-stack" data-fast={autoSeekRate !== 0} style={{ left: `clamp(168px, ${playedFraction * 100}%, calc(100% - 168px))` }}>
+          {tileSeconds != null && (previewCard || scanRate != null) ? <div className="scrub-preview-stack" data-fast={scanRate != null} style={{ left: `clamp(168px, ${playedFraction * 100}%, calc(100% - 168px))` }}>
             {previewCard ? <div className="scrub-preview-card">
               <div className="trickplay-frame" style={previewCard} />
-              <span className="scrub-preview-time">{formatClock(previewSeconds)}</span>
+              <span className="scrub-preview-time">{formatClock(tileSeconds)}</span>
             </div> : null}
-            {autoSeekRate !== 0 ? <div className="auto-seek-chip"><svg viewBox="0 0 24 24" aria-hidden="true"><SkipArc forward={autoSeekRate > 0} strokeWidth={2.4} /></svg>{Math.abs(autoSeekRate)}x</div> : null}
+            {scanRate === 0 ? <div className="auto-seek-chip">Paused</div> : scanRate != null ? <div className="auto-seek-chip"><svg viewBox="0 0 24 24" aria-hidden="true"><SkipArc forward={scanRate > 0} strokeWidth={2.4} /></svg>{Math.abs(scanRate)}x</div> : null}
           </div> : null}
           {skipFeedback && !cleanSeek && !panel && !upNextCard && hud ? <div className="skip-feedback-docked" data-raised={previewSeconds != null && previewCard != null} data-nonce={skipFeedback.nonce}><div className="skip-feedback-chip"><strong>{skipFeedback.delta < 0 ? `−${-skipFeedback.delta}s` : `+${skipFeedback.delta}s`}</strong><span>{formatClock(skipFeedback.target)}</span></div></div> : null}
           <div ref={timelineRef} className="scrub-bar"
             onClick={event => {
               // Pointer: a click on the bar seeks there.
               const rect = event.currentTarget.getBoundingClientRect();
+              // A scan ends on this click even while the length is unknown and there is nowhere to seek.
+              cancelScrub();
+              stopCleanSeek();
               if (duration > 0 && rect.width > 0) userSeek(clampSeek(((event.clientX - rect.left) / rect.width) * duration, duration));
             }}>
             {segments.map(([start, end], index) => {
@@ -3730,7 +3799,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
                 <b className="scrub-fill" style={{ width: `${local(playedFraction) * 100}%` }} />
               </div>;
             })}
-            <b className="scrub-puck" style={{ left: `${playedFraction * 100}%`, opacity: scrubberFocused || scrubPreview != null ? 1 : 0 }} />
+            <b className="scrub-puck" style={{ left: `${playedFraction * 100}%`, opacity: scrubberFocused || scrubPreview != null || timelineOnly.current ? 1 : 0 }} />
           </div>
           <div className="scrub-clocks">
             <span>{formatClock(labelSeconds)}</span>
@@ -3758,8 +3827,8 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     </div>
 
     {/* Outside .player-chrome, which is invisible while the controls are hidden. The skip pill shows in
-        both states (Android's TvIntroAutoSkipBanner), and the hold-seek preview and skip chip exist only
-        while the controls are hidden (#67). */}
+        both states (Android's TvIntroAutoSkipBanner), and the skip chip here exists only while the
+        controls are hidden (#67). */}
     {/* Watch Party quality offer (Android TV): bottom left, clear of the skip pill. */}
     {qualityOfferVisible && offeredQuality ? <div className="party-quality-offer" role="status" onClick={takeQualityOffer}>{lowerQualityOfferText(offeredQuality.preserves_source ? "Original" : offeredQuality.label)}</div> : null}
     {/* Buffering quality (Android TvPlayerNoticeOverlay): top left, a notice over the pill. */}
@@ -3776,19 +3845,12 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
         </div>
       </div> : null}
     </div> : null}
-    {pill && !panel && !upNextCard && !partyLobby && (pill.secondsRemaining != null || hud) ? <div className="skip-pill" data-controls={hud}>
+    {pill && !panel && !upNextCard && !filmEnding.page && !partyLobby && (pill.secondsRemaining != null || hud) ? <div className="skip-pill" data-controls={hud || cleanSeek != null}>
       {pill.undo ? <small className="skip-pill-caption">Intro skipped</small> : null}
       <div ref={pillRef} className="skip-pill-capsule" tabIndex={-1} role="button" onClick={selectPill} data-prompt={pill.kind}>
         {pillFill != null ? <b className="skip-pill-fill" style={{ width: `${Math.max(0, Math.min(1, pillFill)) * 100}%` }} /> : null}
         <span>{pill.label}</span>
       </div>
-    </div> : null}
-
-    {cleanSeek ? <div className="hold-seek-indicator">
-      <div className="hold-seek-frame" style={holdCard ?? undefined} />
-      <div className="hold-seek-chip"><strong>{cleanSeek.rate === 0 ? "Paused" : `${cleanSeek.rate < 0 ? "-" : ""}${Math.abs(cleanSeek.rate)}×`}</strong><span>{formatClock(cleanSeek.preview)}</span></div>
-      {duration > 0 ? <div className="hold-seek-track"><b style={{ width: `${Math.max(0, Math.min(1, cleanSeek.preview / duration)) * 100}%` }} /></div> : null}
-      <div className="hold-seek-hint">← → speed · ◉ play · ↩ cancel</div>
     </div> : null}
 
     {skipFeedback && !cleanSeek && !panel && !upNextCard && !hud ? <div className="skip-feedback" data-nonce={skipFeedback.nonce} data-controls={hud}>
@@ -3851,26 +3913,28 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
 
     {subtitleSearch ? <SubtitleSearchDialog session={session} mediaFileId={subtitleSearch.fileId} defaultLanguage={subtitleSearch.language} onClose={closeSubtitleSearch} onDownloaded={refreshAfterSubtitleDownload} /> : null}
     {aiDialog && aiStatus && aiStore.current ? <AiTranslateDialog store={aiStore.current.store} status={aiStatus} defaultTargetLanguage={aiDialog.language} onClose={closeAiTranslate}
-      subtitleSources={subtitles.filter(track => !/pgs|hdmv|dvd|vobsub|dvb/i.test(track.codec ?? "")).map((track): AiSource => ({ label: `${subtitleName(track)}${track.codec ? ` ${track.codec.toUpperCase()}` : ""}${track.source === "external" ? " (External)" : ""}`, index: track.combined_index, language: track.language ?? "" }))}
+      subtitleSources={subtitles.filter(track => !/pgs|hdmv|dvd|vobsub|dvb/i.test(track.codec ?? "")).map((track): AiSource => ({ label: `${subtitleFullName(track)}${track.codec ? ` ${track.codec.toUpperCase()}` : ""}${track.source === "external" ? " (External)" : ""}`, index: track.combined_index, language: track.language ?? "" }))}
       audioSources={audioTracks.map((track, i): AiSource => ({ label: audioTrackDescription(track, i), index: track.index ?? i, language: track.language ?? "" }))} /> : null}
     <ChapterRow open={panel === "chapters"}>{chapterStrip}</ChapterRow>
-    {panel && panel !== "chapters" ? <section className="player-options" data-place={menuPlace ?? undefined} data-picking={hudPicker != null || undefined} data-modal="true" aria-label={panel === "audio" ? "Audio" : panel === "subtitles" ? "Subtitles" : panel === "info" ? "Info" : "Playback"}>
-      <div className="player-hud-card" data-hud-pane={hudTab} tabIndex={-1}>
-        {hudTab === "Info" ? <><div className="player-hud-columns">
-          <div><div className="player-hud-eyebrow">Title</div>
-            {seriesLine ? <small className="player-hud-episode">{seriesLine}</small> : null}
-            <h2>{detail?.title ?? item.Name}</h2>
-            {episodeCode ? <p className="player-hud-code">{episodeCode}</p> : null}
-            {item.ProductionYear || duration > 0 ? <p>{[item.ProductionYear ? String(item.ProductionYear) : "", duration > 0 ? runtimeLabel(duration) : ""].filter(Boolean).join("  ·  ")}</p> : null}
-            {!overviewHidden && (detail?.overview || item.Overview) ? <p className="player-hud-overview">{detail?.overview || item.Overview}</p> : null}
+    {panel && panel !== "chapters" ? <section className={infoOpen ? "player-options is-info" : "player-options"} data-place={menuPlace ?? undefined} data-picking={hudPicker != null || undefined} data-modal="true" aria-label={panel === "audio" ? "Audio" : panel === "subtitles" ? "Subtitles" : panel === "info" ? "Info" : "Playback"}>
+      <div className={hudTab === "Info" ? "player-info-sheet" : "player-hud-card"} data-hud-pane={hudTab} tabIndex={-1}>
+        {hudTab === "Info" ? <>
+          <div className="player-info-columns">
+            <div className="player-info-title">
+              {seriesLine ? <div className="player-eyebrow">{seriesLine}</div> : null}
+              <h2>{detail?.title ?? item.Name}</h2>
+              {infoFacts ? <p className="player-info-facts">{infoFacts}</p> : null}
+              {!overviewHidden && (detail?.overview || item.Overview) ? <p className="player-info-overview">{detail?.overview || item.Overview}</p> : null}
+            </div>
+            <div className="player-info-playing"><div className="player-info-heading">Now Playing</div>
+              <DeliveredRows plan={plan} audioName={selectedAudioTrack ? audioTrackName(selectedAudioTrack, audioTracks.indexOf(selectedAudioTrack)) : ""} />
+              <InfoRow label="Subtitles" value={subtitleValue} />
+              <PlaybackRow plan={plan} />
+              <InfoRow label="Chapter" value={currentChapterTitle ?? ""} />
+            </div>
           </div>
-          <div><div className="player-hud-eyebrow">Now Playing</div>
-            <DeliveredRows plan={plan} audioName={selectedAudioTrack ? audioTrackName(selectedAudioTrack, audioTracks.indexOf(selectedAudioTrack)) : ""} />
-            <div className="player-hud-readonly"><span>Subtitles</span><strong>{subtitleValue}</strong></div>
-            {plan ? <div className="player-hud-readonly"><span>Playback</span><strong>{isDirectPlay(plan) ? "Direct play" : plan.delivery ? plan.delivery.replace(/_/g, " ") : "—"}</strong></div> : null}
-            {currentChapterTitle ? <div className="player-hud-readonly"><span>Chapter</span><strong>{currentChapterTitle}</strong></div> : null}
-          </div>
-        </div><CastRow session={session} item={item} seriesId={item.SeriesId ?? detail?.series_id} /></> : null}
+          <CastRow session={session} item={item} seriesId={item.SeriesId ?? detail?.series_id} />
+        </> : null}
         {hudTab === "Stats" ? <div className="player-hud-columns">
           <div><div className="player-hud-eyebrow">Delivery</div>
             <div className="player-hud-readonly"><span>Route</span><strong>{plan?.delivery || "—"}</strong></div>
@@ -3901,8 +3965,8 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
           <div><div className="player-hud-eyebrow">Playback</div>
             {item.Type === "Episode" && nextUpEnabled ? <button data-tv-focusable="true" data-hud-row="auto-play" className="option-row" onClick={toggleAutoPlayNext}><span>Auto-play next episode</span><small>{autoPlayNext ? "On" : "Off"}</small></button> : null}
             <button data-tv-focusable="true" data-hud-row="sleep-timer" className="option-row" onClick={() => presentHudPicker("Sleep timer", [...(sleepDeadline != null ? [{ label: "Cancel timer", value: "cancel" }] : []), { label: "Off", value: "off" }, ...[15, 30, 45, 60, 90].map(minutes => ({ label: minutes >= 60 ? `${Math.floor(minutes / 60)}h${minutes % 60 ? ` ${minutes % 60}m` : ""}` : `${minutes}m`, value: String(minutes) }))], sleepDeadline != null ? "cancel" : "off", "sleep-timer", value => {
-              if (value === "cancel" || value === "off") setSleepDeadline(null);
-              else { const minutes = Number(value); if ([15, 30, 45, 60, 90].includes(minutes)) setSleepDeadline(Date.now() + minutes * 60_000); }
+              if (value === "cancel" || value === "off") changeSleepTimer(null);
+              else { const minutes = Number(value); if ([15, 30, 45, 60, 90].includes(minutes)) changeSleepTimer(Date.now() + minutes * 60_000); }
             })}><span>Sleep timer</span><small>{sleepRemaining == null ? "Off" : `Sleeping in ${Math.floor(sleepRemaining / 60)}m ${sleepRemaining % 60}s`}</small></button>
             {plan ? <button data-tv-focusable="true" data-hud-row="stats" className="option-row" onClick={() => openPlaybackView("Stats")}><span>Stats</span></button> : null}
           </div>
@@ -3911,7 +3975,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
           {audioTracks.map((track, i) => { const current = track === selectedAudioTrack; return <button key={`${track.index ?? i}`} data-tv-focusable="true" data-audio-current={current ? "" : undefined} className={`option-row ${current ? "selected" : ""}`} onClick={() => { closePanel(); if (!current) selectAudio(track, track.index ?? i); }}><OptionCheck on={current} /><span>{audioTrackDescription(track, i)}</span></button>; })}
           {audioDelaySupported() ? <button data-tv-focusable="true" data-hud-row="audio-delay" className="option-row" onClick={() => presentHudPicker("Audio delay", delayChoices(0, 1000, 50), String(audioDelayMs), "audio-delay", value => changeAudioDelay(Number(value)))}><span>Delay (PCM only)</span><small>{delayLabel(audioDelayMs)}</small></button> : null}
         </div> : null}
-        {hudTab === "Subtitles" ? <div className="player-hud-list"><div className="player-hud-eyebrow">Subtitles</div>{!styleView ? <><button data-tv-focusable="true" data-hud-row={!activeSubtitle ? "subtitle-track" : undefined} data-subtitle-row="off" className={`option-row${!activeSubtitle ? " selected" : ""}`} aria-label={!activeSubtitle ? "Off, current" : undefined} onClick={() => selectSubtitle()}><OptionCheck on={!activeSubtitle} /><span>Off</span></button>{subtitles.map(track => { const unplayable = subtitleUnplayable(track); return <button data-tv-focusable="true" data-hud-row={activeSubtitle?.track_id === track.track_id ? "subtitle-track" : undefined} data-subtitle-row={track.track_id} className={`option-row${activeSubtitle?.track_id === track.track_id ? " selected" : ""}`} aria-label={activeSubtitle?.track_id === track.track_id ? `${[subtitleName(track), subtitleDetail(track)].filter(Boolean).join(" · ")}, current` : undefined} key={track.track_id} disabled={unplayable && activeSubtitle?.track_id !== track.track_id} onClick={() => { if (!unplayable) selectSubtitle(track); }}><OptionCheck on={activeSubtitle?.track_id === track.track_id} /><span>{subtitleName(track)}</span><small>{unplayable ? "Unsupported format" : subtitleDetail(track)}</small></button>; })}{secondaryChoices.length ? <><div className="player-hud-eyebrow">Secondary</div><button data-tv-focusable="true" data-hud-row="subtitle-secondary" className="option-row" onClick={() => presentHudPicker("Secondary subtitles", [{ label: "Off", value: "" }, ...secondaryChoices.map(track => ({ label: subtitleName(track), value: track.track_id }))], secondarySubtitle?.track_id ?? "", "subtitle-secondary", value => setSecondarySubtitleId(value || null))}><span>Secondary subtitles</span><small>{secondarySubtitle ? (secondaryFailed ? `${subtitleName(secondarySubtitle)} · Couldn't load` : subtitleName(secondarySubtitle)) : "Off"}</small></button></> : null}{aiFileId != null && (subtitleSearchAvailable === true || (aiStatus && (aiStatus.enabled || aiStatus.transcribe_enabled))) ? <><div className="player-hud-eyebrow">Options</div>{subtitleSearchAvailable === true ? <button data-tv-focusable="true" data-hud-row="subtitle-search" className="option-row" onClick={() => void openSubtitleSearch()}><span>Search online</span></button> : null}{aiStatus && (aiStatus.enabled || aiStatus.transcribe_enabled) ? <button data-tv-focusable="true" data-hud-row="subtitle-ai" className="option-row" onClick={() => void openAiTranslate()}><span>Translate with AI</span></button> : null}</> : null}<div className="player-hud-eyebrow">Timing</div><button data-tv-focusable="true" data-timing-entry className="option-row" disabled={!hasSidecarSubtitle && !timingActions} onClick={() => { setStyleView("timing"); requestAnimationFrame(() => document.querySelector<HTMLElement>("[data-timing-first]")?.focus()); }}><span>Timing</span><small>{timingActions && (timingActions.busy || timingActions.inProgress) ? "Working..." : hasSidecarSubtitle ? delaySecondsLabel(subtitleDelayMs) : timingActions ? timingValue(timingActions) : "Unavailable"}</small></button>{appearance || (brightness.known && !subtitleMatchesDevice) ? <div className="player-hud-eyebrow">Style</div> : null}{appearance ? <button data-tv-focusable="true" data-style-entry className="option-row" onClick={() => openStyleView("list")}><span>Appearance</span><small>{subtitleChoiceLabel("fontSize", appearance.fontSize)} · {subtitleChoiceLabel("position", appearance.position)}</small></button> : null}{brightness.known && !subtitleMatchesDevice ? <button data-tv-focusable="true" data-hud-row="subtitle-brightness" className="option-row" onClick={() => presentHudPicker(`${SUBTITLE_RANGE_LABELS[subtitleRange]} Brightness`, brightnessChoices(brightnessPercent).map(value => ({ label: `${value}%`, value: String(value) })), String(brightnessPercent), "subtitle-brightness", value => changeBrightness(subtitleRange, Number(value)))}><span>{SUBTITLE_RANGE_LABELS[subtitleRange]} Brightness</span><small>{brightnessPercent}%</small></button> : null}</> : styleView === "timing" ? <><div className="player-hud-eyebrow">Timing</div><button data-tv-focusable="true" data-timing-first={hasSidecarSubtitle ? "" : undefined} data-hud-row="subtitle-delay" className="option-row" disabled={!hasSidecarSubtitle} onClick={() => presentHudPicker("Subtitle delay", delayChoices(-2000, 2000, 100), String(subtitleDelayMs), "subtitle-delay", value => changeSubtitleDelay(Number(value)))}><span>Delay</span><small>{hasSidecarSubtitle ? delayLabel(subtitleDelayMs) : "Unavailable for burned-in subtitles"}</small></button>{timingActions ? <>
+        {hudTab === "Subtitles" ? <div className="player-hud-list"><div className="player-hud-eyebrow">Subtitles</div>{!styleView ? <><button data-tv-focusable="true" data-hud-row={!activeSubtitle ? "subtitle-track" : undefined} data-subtitle-row="off" className={`option-row${!activeSubtitle ? " selected" : ""}`} aria-label={!activeSubtitle ? "Off, current" : undefined} onClick={() => selectSubtitle()}><OptionCheck on={!activeSubtitle} /><span>Off</span></button>{subtitles.map(track => { const unplayable = subtitleUnplayable(track); return <button data-tv-focusable="true" data-hud-row={activeSubtitle?.track_id === track.track_id ? "subtitle-track" : undefined} data-subtitle-row={track.track_id} className={`option-row${activeSubtitle?.track_id === track.track_id ? " selected" : ""}`} aria-label={activeSubtitle?.track_id === track.track_id ? `${[subtitleFullName(track), subtitleDetail(track)].filter(Boolean).join(" · ")}, current` : undefined} key={track.track_id} disabled={unplayable && activeSubtitle?.track_id !== track.track_id} onClick={() => { if (!unplayable) selectSubtitle(track); }}><OptionCheck on={activeSubtitle?.track_id === track.track_id} />{subtitleTitle(track) ? <span className="option-row-name">{subtitleName(track)}<small>{subtitleTitle(track)}</small></span> : <span>{subtitleName(track)}</span>}<small>{unplayable ? "Unsupported format" : subtitleDetail(track)}</small></button>; })}{secondaryChoices.length ? <><div className="player-hud-eyebrow">Secondary</div><button data-tv-focusable="true" data-hud-row="subtitle-secondary" className="option-row" onClick={() => presentHudPicker("Secondary subtitles", [{ label: "Off", value: "" }, ...secondaryChoices.map(track => ({ label: subtitleFullName(track), value: track.track_id }))], secondarySubtitle?.track_id ?? "", "subtitle-secondary", value => setSecondarySubtitleId(value || null))}><span>Secondary subtitles</span><small>{secondarySubtitle ? (secondaryFailed ? `${subtitleFullName(secondarySubtitle)} · Couldn't load` : subtitleFullName(secondarySubtitle)) : "Off"}</small></button></> : null}{aiFileId != null && (subtitleSearchAvailable === true || (aiStatus && (aiStatus.enabled || aiStatus.transcribe_enabled))) ? <><div className="player-hud-eyebrow">Options</div>{subtitleSearchAvailable === true ? <button data-tv-focusable="true" data-hud-row="subtitle-search" className="option-row" onClick={() => void openSubtitleSearch()}><span>Search online</span></button> : null}{aiStatus && (aiStatus.enabled || aiStatus.transcribe_enabled) ? <button data-tv-focusable="true" data-hud-row="subtitle-ai" className="option-row" onClick={() => void openAiTranslate()}><span>Translate with AI</span></button> : null}</> : null}<div className="player-hud-eyebrow">Timing</div><button data-tv-focusable="true" data-timing-entry className="option-row" disabled={!hasSidecarSubtitle && !timingActions} onClick={() => { setStyleView("timing"); requestAnimationFrame(() => document.querySelector<HTMLElement>("[data-timing-first]")?.focus()); }}><span>Timing</span><small>{timingActions && (timingActions.busy || timingActions.inProgress) ? "Working..." : hasSidecarSubtitle ? delaySecondsLabel(subtitleDelayMs) : timingActions ? timingValue(timingActions) : "Unavailable"}</small></button>{appearance || (brightness.known && !subtitleMatchesDevice) ? <div className="player-hud-eyebrow">Style</div> : null}{appearance ? <button data-tv-focusable="true" data-style-entry className="option-row" onClick={() => openStyleView("list")}><span>Appearance</span><small>{subtitleChoiceLabel("fontSize", appearance.fontSize)} · {subtitleChoiceLabel("position", appearance.position)}</small></button> : null}{brightness.known && !subtitleMatchesDevice ? <button data-tv-focusable="true" data-hud-row="subtitle-brightness" className="option-row" onClick={() => presentHudPicker(`${SUBTITLE_RANGE_LABELS[subtitleRange]} Brightness`, brightnessChoices(brightnessPercent).map(value => ({ label: `${value}%`, value: String(value) })), String(brightnessPercent), "subtitle-brightness", value => changeBrightness(subtitleRange, Number(value)))}><span>{SUBTITLE_RANGE_LABELS[subtitleRange]} Brightness</span><small>{brightnessPercent}%</small></button> : null}</> : styleView === "timing" ? <><div className="player-hud-eyebrow">Timing</div><button data-tv-focusable="true" data-timing-first={hasSidecarSubtitle ? "" : undefined} data-hud-row="subtitle-delay" className="option-row" disabled={!hasSidecarSubtitle} onClick={() => presentHudPicker("Subtitle delay", delayChoices(-2000, 2000, 100), String(subtitleDelayMs), "subtitle-delay", value => changeSubtitleDelay(Number(value)))}><span>Delay</span><small>{hasSidecarSubtitle ? delayLabel(subtitleDelayMs) : "Unavailable for burned-in subtitles"}</small></button>{timingActions ? <>
           <button data-tv-focusable="true" data-timing-first={hasSidecarSubtitle ? undefined : ""} data-hud-row="subtitle-sync" className="option-row" onClick={() => { if (!timingActions.forbidden && !timingActions.busy && !timingActions.inProgress && timingActions.canSync) void syncStore.current?.requestSync(timingActions.key); }}><span>Sync to audio</span><small>{timingValue(timingActions)}</small></button>
           {timingActions.canReset ? <button data-tv-focusable="true" data-hud-row="subtitle-reset" className="option-row" onClick={() => { if (!timingActions.forbidden && !timingActions.busy && !timingActions.inProgress) void syncStore.current?.resetTiming(timingActions.key); }}><span>Reset timing</span></button> : null}
           {timingActions.inProgress && timingActions.percent != null ? <div className="player-hud-sync"><div className="ai-translate-bar"><div style={{ width: `${timingActions.percent}%` }} /></div>{timingActions.phaseLabel ? <p className="player-hud-note">{timingActions.phaseLabel}</p> : null}</div> : null}

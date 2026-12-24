@@ -283,7 +283,7 @@ export function PickForUsScreen({ session, onPlay, onOpen, onLeave }: Props) {
   const answers = current?.answers ?? visit.answers;
   const lengthLabel = answers.length === "any" ? "" : PICK_LENGTHS.find(length => length.id === answers.length)?.label ?? "";
   // On a child's profile, the certificate and the length only (#450).
-  const facts = item ? childsApp(session) ? childFacts(item) : titleFacts(item) : null;
+  const facts = item ? childsApp(session) ? childFacts(item) : titleFacts(item, undefined, true) : null;
   const reason = current?.personal ? `Close to what ${session.username || "this profile"} likes` : "";
   const entry = (button: PickButton) => visit.button === button ? "" : undefined;
   const logo = item ? mediaLogoUrl(session, item) : "";

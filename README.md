@@ -172,7 +172,7 @@ Siros has its own app ID (`io.github.altheus.siros`), so it installs beside Hopp
 
 ## Branches
 
-- `siros` is this app: Hopper as of 24 December 2026, between its 1.4.0 and 1.5.0 releases, plus the changes above.
+- `siros` is this app: Hopper 1.5.0 RC 2 plus the changes above.
 - `next` is where changes are put together first.
 - `main` is Hopper's `main`, unchanged, for pulling in updates.
 
