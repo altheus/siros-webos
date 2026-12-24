@@ -48,17 +48,22 @@ describe("formats", () => {
 });
 
 describe("titleFacts", () => {
-  it("orders a movie as year, runtime, ratings, then Movie and two genres", () => {
+  it("orders a movie as year, runtime, ratings, then two genres as one token", () => {
     const facts = titleFacts(item({ ProductionYear: 2012, RuntimeMinutes: 109, ImdbRating: 7.2, Genres: ["Action", "Comedy", "Crime"] }));
     expect(facts.facts).toEqual(["2012", "1h 49m"]);
     expect(facts.ratings.map(rating => rating.name)).toEqual(["IMDb"]);
-    expect(facts.sources).toEqual(["Movie", "Action", "Comedy"]);
+    expect(facts.sources).toEqual(["Action, Comedy"]);
   });
 
-  it("gives a series its season count and TV Show", () => {
+  it("names the type only where asked, for a title the viewer hasn't opened", () => {
+    expect(titleFacts(item({ Genres: ["Action"] }), undefined, true).sources).toEqual(["Movie", "Action"]);
+    expect(titleFacts(item({ Type: "Series", Genres: ["Drama"] }), undefined, true).sources).toEqual(["TV Show", "Drama"]);
+  });
+
+  it("gives a series its season count and no type", () => {
     const facts = titleFacts(item({ Type: "Series", ProductionYear: 2019, RuntimeMinutes: 50, Genres: ["Drama"] }), 3);
     expect(facts.facts).toEqual(["2019", "3 Seasons"]);
-    expect(facts.sources).toEqual(["TV Show", "Drama"]);
+    expect(facts.sources).toEqual(["Drama"]);
   });
 
   it("gives an episode its air date, season and episode, and one genre", () => {
