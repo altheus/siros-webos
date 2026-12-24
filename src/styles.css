@@ -1611,13 +1611,14 @@ textarea:hover:not(:focus) {
   border-radius: 20px;
   background: rgba(0,0,0,.72);
   color: #EDEDED;
-  font-size: 24px;
-  line-height: 34px;
+  font-size: 22px;
+  line-height: 30px;
   font-weight: 500;
   font-variant-numeric: tabular-nums;
   pointer-events: none;
 }
-.nerd-stats > div { display: flex; }
+.nerd-stats-group + .nerd-stats-group { margin-top: 12px; }
+.nerd-stats-group > div { display: flex; }
 .nerd-stats dt { flex: 0 0 132px; color: rgba(237,237,237,.66); }
 .nerd-stats dd { margin: 0; white-space: nowrap; }
 

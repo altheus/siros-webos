@@ -3562,7 +3562,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
       name={seriesLine || (detail?.title ?? item.Name)} episodeLine={titleLine}
       overview={overviewHidden ? undefined : detail?.overview || item.Overview} position={position} duration={duration} />
 
-    {audioOnly ? null : <NerdStats shown={nerdStats && !pauseShown && !upNextCard && menuPlace !== "info"} session={session} plan={plan} file={playingFile} videoRef={videoRef} />}
+    {audioOnly ? null : <NerdStats shown={nerdStats && !pauseShown && !upNextCard && menuPlace !== "info"} session={session} plan={plan} file={playingFile} audio={selectedAudioTrack} subtitles={activeSubtitle ? [subtitleValue, subtitleDetail(activeSubtitle)].filter(Boolean).join(" · ") : "Off"} videoRef={videoRef} />}
     <div className={`player-chrome ${hud && (started || startTouched || audioOnly) ? "visible" : ""}`} data-raised={panel === "chapters"} data-menu={menuPlace ?? undefined}>
       <div className="player-scrim" />
       {sleepRemaining != null ? <div className="player-sleep-chip" aria-label={`Sleep timer ${formatClock(sleepRemaining)}`}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.2A8 8 0 1 1 9.8 4a6.3 6.3 0 0 0 10.2 10.2z" fill="currentColor" /></svg><span>{formatClock(sleepRemaining)}</span></div> : null}

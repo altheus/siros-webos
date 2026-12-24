@@ -1,8 +1,7 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
-import { fromDeliveryNode, isDirectPlay, type FileVersion, type PlaybackPlan } from "../../api/playback";
+import { fromDeliveryNode, isDirectPlay, type AudioTrack, type FileVersion, type PlaybackPlan } from "../../api/playback";
 import { audioHandling, deliveredParts } from "../../core/deliveredFormat";
-import { frameRateLabel } from "../../core/frameRate";
-import { ArrivalRate, bitrateLabel, fileSizeLabel, StallCounter, stallsLabel } from "../../core/nerdStats";
+import { ArrivalRate, audioFormat, audioSamples, bitrateLabel, colourFormat, dynamicRange, fileSizeLabel, pictureSize, StallCounter, stallsLabel, videoFormat } from "../../core/nerdStats";
 import { refreshSoundOutput, soundOutput } from "../../platform/soundOutput";
 import type { Session } from "../../types";
 
@@ -19,7 +18,7 @@ function bufferEnd(video: HTMLVideoElement): number | null {
  * no focus and asks the server for nothing. Stalls are counted from the start of the title, open or not;
  * everything else is read once a second, and only while the panel shows.
  */
-export function NerdStats({ shown, session, plan, file, videoRef }: { shown: boolean; session: Session; plan: PlaybackPlan | undefined; file: FileVersion | undefined; videoRef: RefObject<HTMLVideoElement | null> }) {
+export function NerdStats({ shown, session, plan, file, audio, subtitles, videoRef }: { shown: boolean; session: Session; plan: PlaybackPlan | undefined; file: FileVersion | undefined; audio: AudioTrack | undefined; subtitles: string; videoRef: RefObject<HTMLVideoElement | null> }) {
   const stalls = useRef(new StallCounter()).current;
   const arrival = useRef(new ArrivalRate()).current;
   const [live, setLive] = useState<{ ahead: number | null; kbps: number | null; stalls: string; dropped?: number; sound: string }>();
@@ -69,22 +68,41 @@ export function NerdStats({ shown, session, plan, file, videoRef }: { shown: boo
   }, [shown, filmKbps, videoRef, stalls, arrival]);
 
   if (!shown || !plan) return null;
-  const { video, audio } = deliveredParts(plan);
-  const { width, height } = plan.effective_recipe ?? {};
-  const profile = plan.source?.dolby_vision_profile;
-  const rows: Array<[string, string]> = [
-    ["Picture", [width && height ? `${width} × ${height}` : "", video.replace(/^\S+ · /, ""), profile ? `Profile ${profile} file` : ""].filter(Boolean).join(" · ")],
-    ["Video", [(plan.source?.video_codec || file?.codec_video)?.toUpperCase(), frameRateLabel(plan.effective_recipe?.frame_rate ?? plan.source?.frame_rate)].filter(Boolean).join(" · ")],
-    ["Sound", [audio, audioHandling(plan)].filter(Boolean).join(" · ")],
-    ["Output", live?.sound ?? ""],
-    ["File", [plan.stream.container?.toUpperCase(), fileSizeLabel(file?.file_size), filmKbps ? `${bitrateLabel(filmKbps)} average` : ""].filter(Boolean).join(" · ")],
-    ["From", [isDirectPlay(plan) ? "Direct play" : "Converted", fromDeliveryNode(session, plan) ? "delivery node" : "main server"].join(" · ")],
-    ["Buffer", live?.ahead == null ? "Not reported" : `${live.ahead.toFixed(1)} s ahead`],
-    ["Arriving", live?.kbps == null ? "Measuring…" : live.kbps > 0 ? `About ${bitrateLabel(live.kbps)}` : "Nothing new"],
-    ["Stalls", live?.stalls ?? ""],
-    ["Dropped", live?.dropped == null ? "" : `${live.dropped.toLocaleString()} frames`]
+  const direct = isDirectPlay(plan);
+  const { video, audio: sentAudio } = deliveredParts(plan);
+  const track = file?.video_tracks?.[0];
+  const recipe = plan.effective_recipe;
+  const source = plan.source;
+  // The file's own details, whichever way it is sent; what a conversion makes of it has a row of its own.
+  const groups: Array<Array<[string, string]>> = [
+    [
+      ["Video", videoFormat(track, source?.video_codec || file?.codec_video)],
+      ["Picture", pictureSize(track?.width ?? source?.width, track?.height ?? source?.height, track?.frame_rate ?? source?.frame_rate, track?.interlaced)],
+      ["Range", dynamicRange(track) || video.replace(/^\S+ · /, "")],
+      ["Colour", colourFormat(track)]
+    ],
+    [
+      ["Audio", audioFormat(audio) || sentAudio],
+      ["", audioSamples(audio)],
+      ["Output", [audioHandling(plan), live?.sound].filter(Boolean).join(" · ")],
+      ["Subtitles", subtitles]
+    ],
+    [
+      ["File", [(file?.container || plan.stream.container)?.toUpperCase(), fileSizeLabel(file?.file_size), filmKbps ? `${bitrateLabel(filmKbps)} average` : ""].filter(Boolean).join(" · ")],
+      ["Route", [direct ? "Direct play" : "Converted", fromDeliveryNode(session, plan) ? "delivery node" : "main server"].join(" · ")],
+      ["Sent", direct ? "" : [pictureSize(recipe?.width, recipe?.height, recipe?.frame_rate), video.replace(/^\S+ · /, ""), sentAudio, bitrateLabel(recipe?.bitrate_kbps)].filter(Boolean).join(" · ")],
+      ["Plan", plan.decision_reason ?? ""]
+    ],
+    [
+      ["Buffer", live?.ahead == null ? "Not reported" : `${live.ahead.toFixed(1)} s ahead`],
+      ["Arriving", live?.kbps == null ? "Measuring…" : live.kbps > 0 ? `About ${bitrateLabel(live.kbps)}` : "Nothing new"],
+      ["Stalls", live?.stalls ?? ""],
+      ["Dropped", live?.dropped == null ? "" : `${live.dropped.toLocaleString()} frames`]
+    ]
   ];
   return <dl className="nerd-stats" aria-hidden="true">
-    {rows.filter(([, value]) => value).map(([name, value]) => <div key={name}><dt>{name}</dt><dd>{value}</dd></div>)}
+    {groups.map((rows, index) => <div key={index} className="nerd-stats-group">
+      {rows.filter(([, value]) => value).map(([name, value]) => <div key={name}><dt>{name}</dt><dd>{value}</dd></div>)}
+    </div>)}
   </dl>;
 }

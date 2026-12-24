@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ArrivalRate, bitrateLabel, fileSizeLabel, StallCounter, stallsLabel } from "./nerdStats";
+import { ArrivalRate, audioFormat, audioSamples, bitrateLabel, colourFormat, dynamicRange, fileSizeLabel, pictureSize, StallCounter, stallsLabel, videoFormat } from "./nerdStats";
 
 describe("how fast the film arrives", () => {
   it("is the buffer's growth times the film's bitrate", () => {
@@ -48,4 +48,40 @@ it("writes sizes and rates as people do", () => {
   expect(bitrateLabel(0)).toBe("");
   expect(fileSizeLabel(56_800_000_000)).toBe("56.8 GB");
   expect(fileSizeLabel(undefined)).toBe("");
+});
+
+describe("the file's exact formats", () => {
+  const disc = {
+    codec: "hevc", profile: "Main 10", level: 153, width: 3840, height: 2160, frame_rate: "23.976", bit_depth: 10, pixel_format: "yuv420p10le",
+    color_range: "tv", color_primaries: "bt2020", color_space: "bt2020nc", color_transfer: "smpte2084",
+    dv_profile: 7, dv_level: 6, dv_bl_compat_id: 6, dv_bl_present: true, dv_rpu_present: true, dv_el_present: true, dv_enhancement_layer: "unknown"
+  };
+  it("a 4K disc's picture", () => {
+    expect(videoFormat(disc)).toBe("HEVC Main 10 · Level 5.1 · 10-bit 4:2:0");
+    expect(pictureSize(disc.width, disc.height, disc.frame_rate)).toBe("3840 × 2160 · 23.976 fps");
+    expect(colourFormat(disc)).toBe("BT.2020 · PQ (ST 2084) · BT.2020 NCL · Limited");
+    expect(dynamicRange(disc)).toBe("Dolby Vision Profile 7.6 · Level 6 · BL + EL + RPU");
+    expect(dynamicRange({ ...disc, dv_enhancement_layer: "FEL", hdr10_plus: true })).toBe("Dolby Vision Profile 7.6 · Level 6 · BL + FEL + RPU · HDR10+");
+  });
+  it("other ranges and codecs", () => {
+    expect(dynamicRange({ dv_profile: 5, dv_level: 6, dv_bl_compat_id: 0, dv_bl_present: true, dv_rpu_present: true })).toBe("Dolby Vision Profile 5 · Level 6 · BL + RPU");
+    expect(dynamicRange({ color_transfer: "smpte2084" })).toBe("HDR10");
+    expect(dynamicRange({ color_transfer: "smpte2084", hdr10_plus: true })).toBe("HDR10+");
+    expect(dynamicRange({ color_transfer: "arib-std-b67" })).toBe("HLG");
+    expect(dynamicRange({ color_transfer: "bt709" })).toBe("SDR");
+    expect(videoFormat({ codec: "h264", profile: "High", level: 41, pixel_format: "yuv420p" })).toBe("H.264 High · Level 4.1 · 8-bit 4:2:0");
+    expect(videoFormat({ codec: "av1", profile: "Main", level: 13, bit_depth: 10 })).toBe("AV1 Main · Level 5.1 · 10-bit");
+  });
+  it("the sound", () => {
+    const atmos = { codec: "truehd", profile: "Dolby TrueHD + Dolby Atmos", layout: "7.1", channels: 8, bitrate: 3198, sample_rate: 48000, bit_depth: 24 };
+    expect(audioFormat(atmos)).toBe("Dolby TrueHD + Dolby Atmos");
+    expect(audioSamples(atmos)).toBe("7.1 · 48 kHz · 24-bit · 3,198 kbps");
+    expect(audioFormat({ codec: "dts", profile: "DTS-HD MA" })).toBe("DTS-HD MA");
+    expect(audioFormat({ codec: "aac", profile: "LC" })).toBe("AAC LC");
+    expect(audioSamples({ layout: "5.1(side)", sample_rate: 44100 })).toBe("5.1 · 44.1 kHz");
+  });
+  it("says nothing where Silo says nothing, and keeps a name it doesn't know", () => {
+    expect([videoFormat(undefined), pictureSize(undefined, undefined, undefined), colourFormat({ color_range: "unknown" }), dynamicRange({}), audioFormat(undefined), audioSamples(undefined)]).toEqual(["", "", "", "", "", ""]);
+    expect(colourFormat({ color_primaries: "film" })).toBe("film");
+  });
 });
